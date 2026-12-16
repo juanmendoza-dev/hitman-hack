@@ -238,6 +238,7 @@ public:
 
 private:
     void OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent);
+    bool UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now);
     ProbeSnapshot CopyLiveSnapshot();
     void UpdateEspFrame();
     void DrawEspWindow();
@@ -266,7 +267,8 @@ private:
     );
     void ClearLookOutput();
     void UpdateNudge(
-        std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared, const AimKeyEdge& p_Key, bool p_HasFocus
+        std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared, bool p_FrameGap, const AimKeyEdge& p_Key,
+        bool p_HasFocus
     );
     void StartNudge(std::chrono::steady_clock::time_point p_Now);
     void StepNudge(std::chrono::steady_clock::time_point p_Now);
@@ -280,6 +282,7 @@ private:
     void PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
     NudgeStatus CopyNudgeStatus();
     void DrawNudgeStatus(const NudgeStatus& p_Status);
+    void LogOutputLifetime();
     void LogNudge();
     void DrawNudgeMarker(IRenderer* p_Renderer);
 
@@ -339,10 +342,14 @@ private:
     std::atomic<uint32_t> m_LookHitsHorizontal = 0;
     std::atomic<uint32_t> m_LookHitsVertical = 0;
     std::atomic<float> m_LookUserInput = 0.f;
+    // How long a published output stays fresh, in steady_clock ticks (about 1.5 measured frames, review F5).
+    std::atomic<int64_t> m_LookOutputLifetimeTicks =
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(50)).count();
 
     // Game thread only.
     NudgeRun m_Nudge;
     std::chrono::steady_clock::time_point m_LastFrameUpdate;
+    float m_FrameSeconds = 1.f / 60.f; // smoothed game-thread frame time
     bool m_NudgeWasEnabled = false;
     bool m_AimKeyWasHeld = false;
 

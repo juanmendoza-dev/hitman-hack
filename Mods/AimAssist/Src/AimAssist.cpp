@@ -62,11 +62,14 @@ namespace {
     constexpr const char* c_AimKeyBindings = "AimAssistInput={AimAssistAimKey=hold(ms,mb2);};";
 
     // Nudge test numbers, spec section 5 part 2 unless noted.
-    constexpr auto c_NudgeOutputMaxAge = std::chrono::milliseconds(50);
-    constexpr int64_t c_NudgeOutputMaxAgeTicks =
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(c_NudgeOutputMaxAge).count();
-    // A longer gap between game-thread frame updates means pause, menu or loading: the nudge ends and needs a new press.
-    constexpr auto c_NudgeMaxFrameGap = std::chrono::milliseconds(100);
+    // Review F5: a published delta stays fresh for about 1.5 game frames (measured), within these bounds, so one value
+    // can't be added on two or three of the game's frames after a hitch.
+    constexpr float c_OutputLifetimeFrames = 1.5f;
+    constexpr auto c_MinOutputLifetime = std::chrono::milliseconds(3);
+    constexpr auto c_MaxOutputLifetime = std::chrono::milliseconds(50);
+    constexpr float c_FrameTimeSmoothing = 0.1f;
+    // A longer gap between game-thread frame updates means pause, menu or loading: a run ends and needs a new press.
+    constexpr auto c_MaxFrameGap = std::chrono::milliseconds(100);
     constexpr float c_MaxCameraRollZ = 0.1f;
     constexpr float c_MaxCameraPitchDeg = 80.f;
     constexpr float c_MinTargetDistance = 0.5f;
@@ -905,12 +908,13 @@ void AimAssist::OnDrawMenu() {
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
 void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     const auto s_Now = std::chrono::steady_clock::now();
+    const bool s_FrameGap = UpdateFrameTiming(s_Now);
     const bool s_SceneCleared = m_SceneClearRequested.exchange(false);
     const bool s_HasFocus = m_UiHasFocus.load();
     const AimKeyEdge s_AimKey = ReadAimKeyEdge(s_HasFocus);
 
     HarvestLookInputs(s_Now);
-    UpdateNudge(s_Now, s_SceneCleared, s_AimKey, s_HasFocus);
+    UpdateNudge(s_Now, s_SceneCleared, s_FrameGap, s_AimKey, s_HasFocus);
 
     if (m_EspEnabled.load()) {
         UpdateEspFrame();
@@ -929,6 +933,35 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
 
     std::scoped_lock s_Lock(m_SnapshotMutex);
     m_Snapshot = std::move(s_Snapshot);
+}
+
+// Game thread, once per frame. Returns true after a gap over 100 ms (pause, menu, loading). Otherwise feeds the
+// smoothed frame time and publishes the output lifetime the detour checks (review F5).
+bool AimAssist::UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now) {
+    bool s_FrameGap = false;
+
+    if (m_LastFrameUpdate != std::chrono::steady_clock::time_point {}) {
+        const auto s_Elapsed = p_Now - m_LastFrameUpdate;
+        s_FrameGap = s_Elapsed > c_MaxFrameGap;
+
+        if (!s_FrameGap) {
+            const float s_Seconds = std::chrono::duration<float>(s_Elapsed).count();
+            m_FrameSeconds += c_FrameTimeSmoothing * (s_Seconds - m_FrameSeconds);
+        }
+    }
+
+    m_LastFrameUpdate = p_Now;
+
+    const auto s_Lifetime = std::clamp(
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::chrono::duration<float>(c_OutputLifetimeFrames * m_FrameSeconds)
+        ),
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(c_MinOutputLifetime),
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(c_MaxOutputLifetime)
+    );
+    m_LookOutputLifetimeTicks.store(s_Lifetime.count());
+
+    return s_FrameGap;
 }
 
 void AimAssist::UpdateEspFrame() {
@@ -1146,7 +1179,8 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
 }
 
 // Any thread. The delta for this call, or nothing when the name isn't one of the two look names, the output is older
-// than 50 ms (no game-thread update: pause, menu, loading), the owning feature is off or the SDK UI has focus.
+// than its lifetime (about 1.5 game frames; no game-thread update means pause, menu or loading), the owning feature is
+// off or the SDK UI has focus.
 std::optional<float> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
     if (!IsLookOwnerEnabled(m_LookOwner.load()) || m_UiHasFocus.load()) {
         return std::nullopt;
@@ -1154,7 +1188,7 @@ std::optional<float> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t 
 
     const int64_t s_Age = std::chrono::steady_clock::now().time_since_epoch().count() - p_OutputTicks;
 
-    if (s_Age > c_NudgeOutputMaxAgeTicks) {
+    if (s_Age > m_LookOutputLifetimeTicks.load()) {
         return std::nullopt;
     }
 
@@ -1648,12 +1682,10 @@ void AimAssist::DrawNudgeWindow() {
 // already on and the SDK UI not focused, so ticking the toggle with the button down, or holding it through a pause,
 // starts nothing.
 void AimAssist::UpdateNudge(
-    std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared, const AimKeyEdge& p_Key, bool p_HasFocus
+    std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared, bool p_FrameGap, const AimKeyEdge& p_Key,
+    bool p_HasFocus
 ) {
-    const bool s_FrameGap =
-        m_LastFrameUpdate != std::chrono::steady_clock::time_point {} && p_Now - m_LastFrameUpdate > c_NudgeMaxFrameGap;
-    m_LastFrameUpdate = p_Now;
-
+    const bool s_FrameGap = p_FrameGap;
     const bool s_SceneCleared = p_SceneCleared;
     const bool s_Enabled = m_NudgeEnabled.load();
     const bool s_HasFocus = p_HasFocus;
@@ -1996,6 +2028,16 @@ NudgeStatus AimAssist::CopyNudgeStatus() {
     return m_NudgeStatus;
 }
 
+// Render thread, on a dump button.
+void AimAssist::LogOutputLifetime() {
+    const auto s_Lifetime = std::chrono::steady_clock::duration(m_LookOutputLifetimeTicks.load());
+
+    Logger::Info(
+        "[AimAssist] delta lifetime {:.1f} ms (1.5 game frames, kept within 3 to 50 ms)",
+        std::chrono::duration<float, std::milli>(s_Lifetime).count()
+    );
+}
+
 // Render thread, on the button. Copies under the lock, logs outside it.
 void AimAssist::LogNudge() {
     NudgeStatus s_Status;
@@ -2043,6 +2085,7 @@ void AimAssist::LogNudge() {
         FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
         s_Result.m_CalibrationMouseInput, s_Result.m_LoopMouseInput
     );
+    LogOutputLifetime();
     Logger::Info(
         "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v):",
         s_Trace.size()

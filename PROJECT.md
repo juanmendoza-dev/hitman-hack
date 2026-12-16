@@ -10,7 +10,8 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 - Target features (decided by the user 2026-12-15): (1) an **aimbot**, head only (not a soft aim assist);
   (2) a **box ESP** that draws a highlighted box around every nearby NPC. Both offline only. Both must be
   efficient: performance is a stated goal, expect many iterations. Anything beyond these two is not decided.
-- Implemented so far: the read-only actor and camera probe only (see "Status and next steps" below).
+- Implemented so far: the read-only actor and camera probe, and the box ESP (built, not yet tested in-game). See
+  "Status and next steps" below.
 
 ### Ground rules
 
@@ -93,7 +94,11 @@ Open decisions and next steps:
    features build on the same reads.
 4. User: consider Steam's "Only update this game when I launch it" for HITMAN 3, so the game can't change version
    under the mod between sessions.
-5. Box ESP spec approved 2026-12-16 (`docs/specs/box-esp.md`): 2D box, 60 m cap, no boxes on dead NPCs, red default. Agent 2 needed. Next: Agent 1 prompt. Then box ESP (it reuses the probe's actor and camera reads), per the build order above.
+5. Box ESP spec approved 2026-12-16 (`docs/specs/box-esp.md`): 2D box, 60 m cap, no boxes on dead NPCs, red default.
+   Implemented 2026-12-16 on SDK branch `esp` (`probe..esp` = `2561117d..516e295b`, local only), built clean.
+   Report: `docs/reviews/box-esp-impl.md`. User decision: F11 hides the boxes too (the SDK stops all mod drawing
+   while the UI is hidden). Next: Agent 2 review of `probe..esp` (spec says needed), install the new
+   `AimAssist.dll` when the user says so, then the in-game test (report section 8).
 
 ## Environment (as of 2026-12-16)
 

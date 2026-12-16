@@ -69,7 +69,9 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 - SDK clone: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK` on local branch `aimassist`
   (to be moved or replaced; the upstream remote is someone else's repo and must not be pushed to).
 - Build: `build-aim.bat` in the SDK clone (CMake preset `x64-Release`, vcpkg dependencies; slow first build).
-  Not yet completed. The first dependency build was stopped on purpose.
+  First full build passed 2026-12-16 on branch `probe`. The SDK also needs Rust **nightly** (rustup installed via
+  winget, nightly toolchain added). Run the build with `RUSTUP_TOOLCHAIN=nightly` set, or the Rust header step
+  fails on stable. Details: `docs/reviews/actor-camera-probe-impl.md`, section 1.
 - GitHub: the `gh` login token is invalid. The user must run `gh auth login` before anything can be pushed.
 - Disk: about 25 GB free on C:. The vcpkg dependency build is large.
 

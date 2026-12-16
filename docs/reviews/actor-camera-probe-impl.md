@@ -4,7 +4,31 @@ Date: 2026-12-15. Spec: `docs/specs/actor-camera-probe.md`. SDK clone branch: `p
 
 ## 1. Built / not built
 
-Pending. `build-aim.bat` is running (first vcpkg dependency build). This section is filled in when it finishes.
+**Built.** Branch `probe` at `17418ea7`, preset `x64-Release` (RelWithDebInfo), 2026-12-16.
+
+- Command (Git Bash), from any folder:
+  `PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=nightly cmd //c "C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\build-aim.bat"`
+- Result: `BUILD OK`, exit 0. All 139 ninja steps, every target including `AimAssist`.
+- Warnings: none from `AimAssist.cpp`. The whole log has zero `warning C` lines. The only warnings are Rust ones
+  (`binrw` future-incompat note) and a CMake note about Corrosion, neither from our code.
+- DLL: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\_build\x64-Release\Mods\AimAssist\AimAssist.dll`
+  (exports `GetPluginInterface`, `CompiledSdkVersion`, `CompiledSdkAbiVersion`; imports only `ZHMModSDK.dll` and
+  `kernel32.dll`, checked with `dumpbin`).
+- `GAME_INSTALL_PATH` is empty in `CMakeCache.txt`, so `cmake --install` could not write into the game folder.
+  I did not run any install.
+
+Getting there needed a build prerequisite the project notes didn't list:
+
+- The SDK compiles a Rust helper crate (`ZHMModSDK/Rust`, via Corrosion) and needs Rust **nightly**. With the
+  user's OK I installed rustup (`winget install Rustlang.Rustup`) and `rustup toolchain install nightly --profile
+  minimal`. Default toolchain is stable; nightly is installed alongside.
+- The first configure ran before Rust existed and cached the stable `cargo`. I cleared it once with
+  `cmake --preset x64-Release -U "Rust_*"` (after `vcvars64`).
+- The header step (`ZHMModSDK_RustHeaders`) runs plain `cargo`, which follows rustup's default (stable), so the
+  build needs `RUSTUP_TOOLCHAIN=nightly` in the environment. Without it, `build-aim.bat` fails with
+  `E0554: #![feature] may not be used on the stable release channel`. I did not edit `build-aim.bat` (outside my
+  allowed files). Options for later: add `set RUSTUP_TOOLCHAIN=nightly` to `build-aim.bat`, or run
+  `rustup override set nightly` in the SDK clone folder.
 
 ## 2. What I changed
 
@@ -97,7 +121,7 @@ None of these is proven. The SDK headers' `static_assert`s prove nothing about t
 
 ## 5. Untested
 
-- Nothing has run in the game. No agent launched or injected anything.
+- Nothing has run in the game. No agent launched or injected anything. "Built" only means it compiles and links.
 - Every offset and slot in section 4.
 - The camera convention (forward = −ZAxis, right-handed) in the running game.
 - Whether `eUpdatePlayMode` really stops during loading, menus and pause.
@@ -109,7 +133,37 @@ None of these is proven. The SDK headers' `static_assert`s prove nothing about t
 
 ## 6. Install steps for the user
 
-Pending: exact file paths are taken from the finished build output.
+You do these; no agent touches the game folder. The README's install is "extract the release zip into `Retail`";
+that zip is the build's install tree. Below is the minimal set from this build, so the SDK and the mod come from the
+same commit (the loader marks a mod built against a different SDK ABI version as incompatible, `ModLoader.cpp:92`). No SDK is installed in the game
+folder today (checked read-only), so there is nothing to replace.
+
+Build folder `B` = `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\_build\x64-Release`
+Game folder `R` = `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail`
+
+1. Close the game.
+2. Copy into `R`:
+   - `B\DirectInputProxy\dinput8.dll` (the loader)
+   - `B\ZHMModSDK\ZHMModSDK.dll`
+   - `B\ResourceLib_HM3.dll` (`ZHMModSDK.dll` needs it at load, checked with `dumpbin /dependents`)
+3. Make the folder `R\mods` and copy `B\Mods\AimAssist\AimAssist.dll` into it. Don't copy the other sample mods:
+   some of them (OnlineTools, DiscordRichPresence) talk to online services.
+4. Create `R\mods.ini` with:
+   ```ini
+   [sdk]
+   crash_reporting = false
+   disable_update_check = true
+
+   [AimAssist]
+   ```
+   `crash_reporting = false` skips the first-run dialog and stops crash reports being sent to the SDK developers
+   (that would need `crashpad_handler.exe`, which is left out on purpose). `disable_update_check = true` stops the
+   SDK asking `api.github.com` for a newer SDK at start. `[AimAssist]` enables the mod (one section per enabled mod).
+5. Start the game offline (for example with the network disconnected) and continue offline when the game offers it.
+   Open the SDK panel with `~` (`^` on QWERTZ) and click "AIM ASSIST PROBE".
+
+To uninstall (README): delete `R\dinput8.dll`. To remove everything, also delete `ZHMModSDK.dll`,
+`ResourceLib_HM3.dll`, the `mods` folder, `mods.ini` and `ZHMModLoader.log` from `R`.
 
 ## 7. In-game test script
 

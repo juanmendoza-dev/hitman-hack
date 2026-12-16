@@ -7,8 +7,9 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 
 - The user does not write C++. All code is written by Claude agents ("vibe coded"), reviewed by another agent,
   and tested in-game by the user.
-- Target features (draft, to be decided in planning): aim assist (camera snap first, silent aim later), plus
-  possibly other offline conveniences. Scope is not locked yet.
+- Target features (decided by the user 2026-12-15): (1) an **aimbot**, head only (not a soft aim assist);
+  (2) a **box ESP** that draws a highlighted box around every nearby NPC. Both offline only. Both must be
+  efficient: performance is a stated goal, expect many iterations. Anything beyond these two is not decided.
 - Nothing is implemented yet. We are in the planning phase.
 
 ### Ground rules
@@ -47,6 +48,11 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
   installed game 3.300.0.0). Specs, reviews and tools stay in this repo. Not a submodule.
 - The SDK clone's `origin` is upstream (someone else's). Nobody pushes to it. Until the user creates a private
   repo and says so, SDK-clone commits stay local.
+- Build order: probe, then box ESP, then aimbot. The ESP reuses the probe's actor and camera reads. The aimbot
+  also needs a head position, and the SDK has no head-bone lookup (checked 2026-12-15), so that needs its own
+  research spec first.
+- Performance rule for all features: no heap allocation or per-frame scans beyond one pass over the actor array,
+  no pointer caching across frames, and work only for actors inside a distance cap.
 - First feature: read-only actor and camera probe (`docs/specs/actor-camera-probe.md`). No aim logic until the
   struct offsets it reads have been confirmed in-game.
 

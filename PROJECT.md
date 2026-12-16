@@ -101,6 +101,9 @@ Open decisions and next steps:
    section 9), built, not run. User decision: F11 hides the boxes too. **Next: install the new `AimAssist.dll`
    when the user says so (back up `Retail\mods\AimAssist.dll` first), then the in-game test (report section 8).**
    Still unseen in-game: `IsAlive` on a corpse, `DrawLine3D` on this install, whether the F2 guard ever fires.
+   **UPDATE 2026-12-16 evening: `aimtest` build installed, ESP tested by the user and works** (N 12, M 6, boxes
+   sit on NPCs; `DrawLine3D` confirmed). Still unconfirmed: corpse `IsAlive`, F2 guard, 200 m crowd. Nudge test
+   steps 1 to 3 not run yet. Backup of the old probe DLL: `Retail\AimAssist.dll.bak-probe`.
 6. Head position research done (`docs/specs/head-position-research.md`): the SDK has no bone lookup. Plan: head =
    foot + 1.65 m, skip dead NPCs; the `CalculateBounds` box top is worth one in-game test (DebugMod "Render position
    boxes" on a seated NPC, or a probe marker). Real bone data would need a disassembler or an offsets list for

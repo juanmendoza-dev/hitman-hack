@@ -300,3 +300,14 @@ value. Otherwise the previous value stays.
 - The still-camera case on the real projection (step 1). The simulation used a standard projection without skew.
 - A crowd of more than 100 alive NPCs in range (step 10), and frame rate with up to 500 candidates (step 7).
 - The copy cost was measured with a synthetic benchmark, not in the game.
+
+## In-game results (2026-12-16)
+
+Installed the `aimtest` build (2,082,304 bytes, 15:27) over the probe DLL; old probe saved as `Retail\AimAssist.dll.bak-probe`.
+User test, offline, distance slider lowered:
+
+- Box ESP works. User's words: "everything works perfectly". Boxes sit on NPCs.
+- One reading of the ESP window: Alive NPCs in range 12, boxes drawn 6. So N > M as expected (the rest were off screen).
+- Not reported: dead-NPC box behaviour (`IsAlive` on a corpse), F1/F2 behaviour, the 200 m crowd case (needs N > 100).
+  Treat these as unconfirmed, not failed.
+- `DrawLine3D` and `IsPointInsideViewFrustum` clearly work on this install (boxes drawn and visible).

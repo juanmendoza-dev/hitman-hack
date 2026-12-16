@@ -353,3 +353,8 @@ or the "x" won't be drawn.
 | Keeps turning in a menu or after a pause | The delta didn't expire. Bug, report. |
 
 Pass for A: steps 1, 3 and 4 behave as described, and steps 5 to 7 show no stray turning or crash.
+
+## In-game results (2026-12-16)
+
+Not run yet. The `aimtest` build is installed (it contains the nudge test), but the user only tested the ESP before
+leaving for work. Steps 1 to 3 (find look inputs, aim key held, 47 still aims with right mouse) are still to do.

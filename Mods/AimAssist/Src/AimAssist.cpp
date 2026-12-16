@@ -95,6 +95,13 @@ namespace {
     constexpr int c_MaxPulseAndSettleFrames = c_CalibrationPulseFrames + c_CalibrationSettleFrames;
     // Review F1: one frame of loop output turns the camera at most this far on its axis.
     constexpr float c_MaxFrameTurnDeg = 0.5f;
+    // Review F2, tracking stop: every 30 frames of output, the camera's turn against the turn the input the game
+    // received should have made. Skipped below 0.5 deg expected or when the user's own mouse moved.
+    constexpr int c_ProgressFrames = 30;
+    constexpr float c_ProgressMinExpectedDeg = 0.5f;
+    constexpr float c_NotConsumedRatio = 0.1f;
+    constexpr float c_MinGainRatio = 0.4f;
+    constexpr float c_MaxGainRatio = 2.5f;
     constexpr float c_LoopGain = 0.3f;
     constexpr float c_ConvergedDeg = 0.3f;
     constexpr auto c_NudgeMaxTime = std::chrono::seconds(2);
@@ -554,6 +561,58 @@ namespace {
         const float s_Limit = std::min(p_URef, c_MaxFrameTurnDeg / std::fabs(p_Gain));
 
         return std::clamp(p_Strength * p_Error / p_Gain, -s_Limit, s_Limit);
+    }
+
+    enum class ProgressVerdict {
+        None, // no window finished this frame, or it was skipped
+        Fine,
+        NotConsumed, // turned under 10% of the expected turn
+        GainOff, // turned under 40% or over 250% of it: the gain no longer fits
+    };
+
+    void BeginProgressWindow(ProgressWindow& p_Window, const CameraPose& p_Pose) {
+        p_Window.m_Frames = 0;
+        p_Window.m_StartYaw = p_Pose.m_Yaw;
+        p_Window.m_StartPitch = p_Pose.m_Pitch;
+        p_Window.m_ExpectedYaw = 0.f;
+        p_Window.m_ExpectedPitch = 0.f;
+        p_Window.m_UserMoved = false;
+    }
+
+    // Game thread, every frame of output, from the frame BeginProgressWindow was called. Input reported on frame m
+    // first shows in the pose of frame m + 1 (measured: published on n, taken by the game before n + 1, seen on n + 2),
+    // so this frame's input is added after the check and counts toward the window that sees it.
+    ProgressVerdict StepProgressWindow(
+        ProgressWindow& p_Window, const CameraPose& p_Pose, const LookFrame& p_Look, float p_GainYaw, float p_GainPitch
+    ) {
+        ProgressVerdict s_Verdict = ProgressVerdict::None;
+
+        if (p_Window.m_Frames >= c_ProgressFrames) {
+            const float s_ActualYaw = WrapDegrees(p_Pose.m_Yaw - p_Window.m_StartYaw);
+            const float s_ActualPitch = p_Pose.m_Pitch - p_Window.m_StartPitch;
+            const float s_ExpectedSquared =
+                p_Window.m_ExpectedYaw * p_Window.m_ExpectedYaw + p_Window.m_ExpectedPitch * p_Window.m_ExpectedPitch;
+
+            if (!p_Window.m_UserMoved && s_ExpectedSquared >= c_ProgressMinExpectedDeg * c_ProgressMinExpectedDeg) {
+                const float s_Ratio =
+                    (s_ActualYaw * p_Window.m_ExpectedYaw + s_ActualPitch * p_Window.m_ExpectedPitch) /
+                    s_ExpectedSquared;
+
+                p_Window.m_LastRatio = s_Ratio;
+                s_Verdict = s_Ratio < c_NotConsumedRatio                         ? ProgressVerdict::NotConsumed
+                            : s_Ratio < c_MinGainRatio || s_Ratio > c_MaxGainRatio ? ProgressVerdict::GainOff
+                                                                                 : ProgressVerdict::Fine;
+            }
+
+            BeginProgressWindow(p_Window, p_Pose);
+        }
+
+        p_Window.m_ExpectedYaw += p_GainYaw * p_Look.m_ConsumedHorizontal;
+        p_Window.m_ExpectedPitch += p_GainPitch * p_Look.m_ConsumedVertical;
+        p_Window.m_UserMoved = p_Window.m_UserMoved || p_Look.m_UserInput > 0.f;
+        ++p_Window.m_Frames;
+
+        return s_Verdict;
     }
 
     const char* FindNudgeStopReason(bool p_Enabled, bool p_SceneCleared, bool p_FrameGap, bool p_Held, bool p_HasFocus) {
@@ -1057,7 +1116,7 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     s_Frame.m_AimKey = ReadAimKeyEdge(s_Frame.m_HasFocus);
     s_Frame.m_Look = TakeLookFrame();
 
-    HarvestLookInputs(s_Now);
+    HarvestLookInputs(s_Now, s_Frame.m_AimKey.m_Held);
     UpdateNudge(s_Frame);
 
     if (m_EspEnabled.load()) {
@@ -1447,11 +1506,12 @@ const ActionName* AimAssist::FindReadyName(int p_Slot) const {
 
 // Game thread, every frame update. Takes the detour's counts since the last update ("one frame"), keeps one-second
 // totals per name, publishes them once a second, and feeds u_ref from the chosen horizontal name.
-void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now) {
+void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now, bool p_AimKeyHeld) {
     const int s_HorizontalSlot = m_HorizontalChoice.load();
     const int s_VerticalSlot = m_VerticalChoice.load();
-    // Frozen while the nudge test is on, so u_ref can't change under a nudge or pick up fast aiming moves.
-    const bool s_SampleURef = m_FindLookInputs.load() && !m_NudgeEnabled.load();
+    // Frozen while the nudge test is on, so u_ref can't change under a nudge or pick up fast aiming moves, and while
+    // right mouse is held (review F1).
+    const bool s_SampleURef = m_FindLookInputs.load() && !m_NudgeEnabled.load() && !p_AimKeyHeld;
     float s_HorizontalPeak = 0.f;
     float s_VerticalPeak = 0.f;
 
@@ -1536,10 +1596,12 @@ void AimAssist::AddURefSample(float p_Value) {
     m_URef.store(m_URefSampleCount >= c_URefMinSamples ? *s_Middle : 0.f);
 }
 
-// Game thread. Reads our right-mouse action while the nudge test is on, and also while the nudge window is open so
-// the window can show the key before any nudge is armed. Digital is called with our own ZInputAction only.
+// Game thread. Reads our right-mouse action while the nudge test is on, while the nudge window is open so the window
+// can show the key before any nudge is armed, and while look inputs are recorded so u_ref skips aimed frames.
+// Digital is called with our own ZInputAction only.
 bool AimAssist::ReadAimKey() {
-    const bool s_Read = m_AimKeyBound.load() && (m_NudgeEnabled.load() || m_ShowNudgeWindow.load());
+    const bool s_Read = m_AimKeyBound.load() &&
+                        (m_NudgeEnabled.load() || m_ShowNudgeWindow.load() || m_FindLookInputs.load());
     const bool s_Held = s_Read && Functions::ZInputAction_Digital->Call(&m_AimKeyAction, -1);
 
     m_AimKeyState.store(!s_Read ? AimKeyState::NotRead : s_Held ? AimKeyState::Held : AimKeyState::Released);
@@ -1670,9 +1732,10 @@ void AimAssist::DrawNudgeStatus(const NudgeStatus& p_Status) {
         "Vertical pulse: %s", DescribeCalibration(s_Result.m_CalibrationPitch, "pitch", "yaw").c_str()
     );
     ImGui::Text(
-        "Closed loop: %d frames, %s", s_Result.m_LoopFrames,
+        "Closed loop: %d frames, %s, last 30-frame turn ratio %s", s_Result.m_LoopFrames,
         s_Result.m_FramesToConverge >= 0 ? std::format("converged after {} frames", s_Result.m_FramesToConverge).c_str()
-                                         : "not converged"
+                                         : "not converged",
+        FormatMeasured(s_Result.m_ProgressRatio, "").c_str()
     );
     ImGui::Text(
         "Error: yaw %s, pitch %s. Largest overshoot: yaw %.3f deg, pitch %.3f deg. Total turn %.2f deg",
@@ -1761,7 +1824,8 @@ void AimAssist::DrawLookInputs() {
     else if (s_URef > 0.f) {
         ImGui::Text(
             "u_ref: %.4g (median per-frame |value| of %s over its last %u moving frames)%s", s_URef,
-            s_Horizontal->m_Chars, s_Samples, m_NudgeEnabled.load() ? ", frozen while Nudge test is on" : ""
+            s_Horizontal->m_Chars, s_Samples,
+            m_NudgeEnabled.load() ? ", frozen while Nudge test is on" : ", not sampled while right mouse is held"
         );
     }
     else {
@@ -1973,7 +2037,7 @@ void AimAssist::StepNudge(const FrameInput& p_Frame) {
     }
 
     if (m_Nudge.m_Status.m_Phase == NudgePhase::ClosedLoop) {
-        StepClosedLoop(p_Frame);
+        StepClosedLoop(*s_Pose, p_Frame);
     }
     else {
         StepCalibration(*s_Pose, p_Frame);
@@ -2030,21 +2094,33 @@ void AimAssist::StepCalibration(const CameraPose& p_Pose, const FrameInput& p_Fr
 
     m_Nudge.m_Status.m_Phase = NudgePhase::ClosedLoop;
     m_Nudge.m_Status.m_Message = "turning toward the x";
-    StepClosedLoop(p_Frame);
+    StepClosedLoop(p_Pose, p_Frame);
 }
 
 // Game thread. The shared control law with k = 0.3, using this frame's errors (review F1: at most 0.5 deg a frame).
-void AimAssist::StepClosedLoop(const FrameInput& p_Frame) {
+void AimAssist::StepClosedLoop(const CameraPose& p_Pose, const FrameInput& p_Frame) {
     NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
     const float s_ErrorYaw = s_Result.m_ErrorYaw;
     const float s_ErrorPitch = s_Result.m_ErrorPitch;
+    const float s_GainYaw = s_Result.m_CalibrationYaw.m_Gain;
+    const float s_GainPitch = s_Result.m_CalibrationPitch.m_Gain;
 
     if (s_Result.m_LoopFrames == 0) {
         m_Nudge.m_InitialErrorSignYaw = s_ErrorYaw < 0.f ? -1.f : 1.f;
         m_Nudge.m_InitialErrorSignPitch = s_ErrorPitch < 0.f ? -1.f : 1.f;
+        BeginProgressWindow(m_Nudge.m_Progress, p_Pose);
     }
 
     ++s_Result.m_LoopFrames;
+
+    const ProgressVerdict s_Progress =
+        StepProgressWindow(m_Nudge.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch);
+    s_Result.m_ProgressRatio = m_Nudge.m_Progress.m_LastRatio;
+
+    if (s_Progress == ProgressVerdict::NotConsumed) {
+        StopNudge("stopped: look input not consumed", "camera turned under 10% of the expected turn over 30 frames");
+        return;
+    }
     s_Result.m_OvershootYaw = std::max(s_Result.m_OvershootYaw, -m_Nudge.m_InitialErrorSignYaw * s_ErrorYaw);
     s_Result.m_OvershootPitch = std::max(s_Result.m_OvershootPitch, -m_Nudge.m_InitialErrorSignPitch * s_ErrorPitch);
 
@@ -2065,8 +2141,6 @@ void AimAssist::StepClosedLoop(const FrameInput& p_Frame) {
     }
 
     const float s_URef = s_Result.m_URef;
-    const float s_GainYaw = s_Result.m_CalibrationYaw.m_Gain;
-    const float s_GainPitch = s_Result.m_CalibrationPitch.m_Gain;
 
     PublishNudgeOutput(
         ComputeLookOutput(c_LoopGain, s_ErrorYaw, s_GainYaw, s_URef),
@@ -2188,10 +2262,10 @@ void AimAssist::LogNudge() {
     );
     Logger::Info(
         "[AimAssist] closed loop {} frames, frames to converge {}, final error yaw {} pitch {}, overshoot yaw {:.3f} "
-        "pitch {:.3f} deg, total turn {:.2f} deg",
+        "pitch {:.3f} deg, total turn {:.2f} deg, last 30-frame turn ratio {}",
         s_Result.m_LoopFrames, s_Result.m_FramesToConverge, FormatMeasured(s_Result.m_ErrorYaw, " deg"),
         FormatMeasured(s_Result.m_ErrorPitch, " deg"), s_Result.m_OvershootYaw, s_Result.m_OvershootPitch,
-        s_Result.m_TotalTurn
+        s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "")
     );
     Logger::Info(
         "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} loop {:.4g}",

@@ -309,7 +309,7 @@ private:
     void RecordLookInput(const ActionName& p_Name, float p_Value);
     int FindOrClaimLookSlot(const ActionName& p_Name, bool p_MayClaim);
     const ActionName* FindReadyName(int p_Slot) const;
-    void HarvestLookInputs(std::chrono::steady_clock::time_point p_Now);
+    void HarvestLookInputs(std::chrono::steady_clock::time_point p_Now, bool p_AimKeyHeld);
     void ChooseDefaultName(int p_Slot, const ActionName& p_Name);
     void AddURefSample(float p_Value);
     bool ReadAimKey();
@@ -334,7 +334,7 @@ private:
     bool HasSettled(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
     void BeginCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
     void StepCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
-    void StepClosedLoop(const FrameInput& p_Frame);
+    void StepClosedLoop(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
     void StopNudge(const char* p_Reason, const char* p_Detail = "");
     void PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);

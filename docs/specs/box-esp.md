@@ -34,9 +34,13 @@ memory.
 ## Drawing
 
 - `IRenderer` has no 2D rectangle call (only `DrawText2D` and 3D primitives). Agent 1 must find a mechanism that
-  draws a 2D rectangle and works **with the SDK UI hidden (F11)**. Candidate: the ImGui foreground or background
+  draws a 2D rectangle. Candidate: the ImGui foreground or background
   draw list. Check which SDK mod hook runs every frame on the right thread and verify the choice against the SDK
   source. If no safe option exists, stop and ask the user.
+- Changed 2026-12-16 (user decision): boxes are **not** required to draw with the SDK UI hidden (F11). The SDK
+  turns off all mod drawing while F11 hides the UI (`ModSDK::OnPresent`, upstream commit `3726be64`), so that would
+  need an SDK patch or our own Present hook. Boxes draw while the UI is visible, including with the panel closed
+  (Insert). F11 hides them along with the UI.
 - Draw only when ESP is on and the game is live (`no game update` states from the probe mean skip drawing).
 
 ## Edge cases (none may crash)
@@ -82,7 +86,8 @@ running every frame. Scope the review to the `esp` branch diff against `probe`.
 1. Open the SDK panel (Insert), tick ESP on. Boxes appear on nearby NPCs, feet to head.
 2. Move the distance slider down: far NPCs lose their boxes at the set distance.
 3. Change the colour: boxes change colour.
-4. Press F11 to hide the SDK UI: boxes still draw. Press F11 again to restore.
+4. Press Insert to close the SDK panel: boxes still draw. Press F11: boxes hide along with the SDK UI. Press F11
+   again: they come back.
 5. Pacify or kill an NPC: its box disappears. A body on the floor has no box.
 6. Turn away: boxes for NPCs behind you vanish, no flicker or stray boxes at screen edges.
 7. Frame rate looks the same with ESP on and off.

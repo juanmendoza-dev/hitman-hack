@@ -51,6 +51,9 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 - Build order: probe, then box ESP, then aimbot. The ESP reuses the probe's actor and camera reads. The aimbot
   also needs a head position, and the SDK has no head-bone lookup (checked 2026-12-15), so that needs its own
   research spec first.
+- UI: one basic ImGui window (the SDK already uses ImGui, same as the probe). Controls for now: ESP on/off, ESP
+  box colour, aimbot on/off, aimbot smoothing slider (0 = instant snap). Looks and extra options improve over
+  later iterations.
 - Performance rule for all features: no heap allocation or per-frame scans beyond one pass over the actor array,
   no pointer caching across frames, and work only for actors inside a distance cap.
 - First feature: read-only actor and camera probe (`docs/specs/actor-camera-probe.md`). No aim logic until the

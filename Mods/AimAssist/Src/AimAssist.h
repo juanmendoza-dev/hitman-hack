@@ -137,6 +137,7 @@ struct CameraPose {
     float m_Yaw = 0.f; // atan2(forward.y, forward.x)
     float m_Pitch = 0.f; // asin(forward.z)
     float m_RightYaw = 0.f; // atan2(right.y, right.x) of the camera's XAxis
+    uintptr_t m_CameraId = 0; // the camera entity's address as a number, compared only
 };
 
 // What the detour did since the last game frame, taken once per frame by the game thread.
@@ -361,6 +362,8 @@ struct AimbotResult {
     float m_MaxErrorAfterOnTarget = 0.f; // largest max(|yaw|, |pitch|) error after that
     float m_TotalTurn = 0.f; // angle between the forward at the lock and now
     float m_ProgressRatio = c_NotMeasured; // last 30-frame window, actual / expected turn
+    int m_CameraChanges = 0; // times the current camera entity changed after the lock (diagnostic only)
+    float m_CameraToPlayer = c_NotMeasured; // camera to 47's head point, latest
     float m_CallsPerFrameHorizontal = c_NotMeasured;
     float m_CallsPerFrameVertical = c_NotMeasured;
     float m_Seconds = 0.f; // since the press
@@ -392,6 +395,11 @@ struct AimbotRun {
     float m_LastErrorYaw = c_NotMeasured;
     float m_LastErrorPitch = c_NotMeasured;
     float m_LastUserInput = 0.f;
+    bool m_HasLastCamera = false; // the camera fields below are set (from the first frame after the lock)
+    SVector3 m_LastCameraPosition;
+    SVector3 m_LastForward;
+    float m_LastExpectedTurn = 0.f; // deg the input reported last frame should turn the camera
+    uintptr_t m_CameraId = 0;
     uint32_t m_SentHistory = 0; // bit n: output sent n frames ago
     int m_AwayFrames = 0;
     bool m_InDeadZone = false;
@@ -481,6 +489,7 @@ private:
     void StepAimbot(const FrameInput& p_Frame);
     bool LockTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     bool UpdateLockedTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot);
+    bool CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look);
     void StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);

@@ -138,6 +138,12 @@ namespace {
     // Growth stop for a moving target: the camera moved away from the target (by more than 0.01 deg along the error)
     // on 6 frames in a row, while output went out in the last 3 frames and the error was outside the dead zone.
     constexpr uint32_t c_SentHistoryMask = 0b111;
+    // Cutscene / other-camera backstop (no confirmed "player has control" read): stop when the camera is over 10 m
+    // from 47, moves over 1 m in one frame, or its forward jumps by more than max(5 deg, 3x the turn the input explains).
+    constexpr float c_MaxCameraToPlayer = 10.f;
+    constexpr float c_MaxCameraStep = 1.f;
+    constexpr float c_MinCameraJumpDeg = 5.f;
+    constexpr float c_CameraJumpFactor = 3.f;
     constexpr float c_TurnedAwayDeg = 0.01f;
     constexpr float c_DegreesPerRadian = 180.f / std::numbers::pi_v<float>;
     const SVector4 c_TargetMarkerColor(0.f, 1.f, 1.f, 1.f);
@@ -453,7 +459,8 @@ namespace {
             s_Forward,
             std::atan2(s_Forward.y, s_Forward.x) * c_DegreesPerRadian,
             s_Pitch,
-            std::atan2(s_Right.y, s_Right.x) * c_DegreesPerRadian
+            std::atan2(s_Right.y, s_Right.x) * c_DegreesPerRadian,
+            reinterpret_cast<uintptr_t>(s_Camera)
         };
     }
 
@@ -2824,6 +2831,10 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
     m_Aimbot.m_Pitch = s_Pose->m_Pitch;
 
+    if (!CheckCamera(*s_Pose, s_PlayerFoot, p_Frame.m_Look)) {
+        return;
+    }
+
     if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Settling) {
         const bool s_TimedOut = p_Frame.m_Now - m_Aimbot.m_PressTime >= c_SettleMaxTime;
 
@@ -2903,6 +2914,68 @@ bool AimAssist::LockTarget(
     s_Status.m_Phase = AimbotPhase::Calibrating;
     s_Status.m_Message = "measuring the look gain";
     BeginCalibrationRun(m_Aimbot.m_Calibration, p_Pose, s_Result.m_URef);
+    return true;
+}
+
+// Game thread, every frame of a press. The cutscene backstop: camera far from 47 in every phase; from the first frame
+// after the lock, a camera jump in position, or in forward beyond what the input explains (once the gain is known).
+// A change of camera entity is only counted. False when it stopped the press.
+bool AimAssist::CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look) {
+    AimbotRun& s_Run = m_Aimbot;
+    AimbotResult& s_Result = s_Run.m_Status.m_Result;
+
+    s_Result.m_CameraToPlayer =
+        (p_Pose.m_Position - HeadPosition(p_PlayerFoot, s_Result.m_Settings.m_HeadHeight)).Length();
+
+    if (!(s_Result.m_CameraToPlayer <= c_MaxCameraToPlayer)) {
+        StopAimbot("stopped: camera far from 47", "over 10 m away: cutscene or another camera?");
+        return false;
+    }
+
+    const bool s_IsLocked = s_Run.m_Status.m_Phase == AimbotPhase::Calibrating ||
+        s_Run.m_Status.m_Phase == AimbotPhase::Tracking;
+
+    if (!s_IsLocked) {
+        return true;
+    }
+
+    // What this frame's reported input will turn: our output and, on either axis, the user's own mouse. Unknown
+    // until the gain is (first calibration), and then the forward check is skipped.
+    const bool s_GainKnown = std::isfinite(s_Result.m_GainYaw) && std::isfinite(s_Result.m_GainPitch);
+    const float s_ExpectedTurn = s_GainKnown
+                                     ? std::hypot(
+                                           std::fabs(s_Result.m_GainYaw) *
+                                               (std::fabs(p_Look.m_ConsumedHorizontal) + p_Look.m_UserInput),
+                                           std::fabs(s_Result.m_GainPitch) *
+                                               (std::fabs(p_Look.m_ConsumedVertical) + p_Look.m_UserInput)
+                                       )
+                                     : 0.f;
+
+    if (s_Run.m_HasLastCamera) {
+        if (p_Pose.m_CameraId != s_Run.m_CameraId) {
+            ++s_Result.m_CameraChanges;
+        }
+
+        if (!((p_Pose.m_Position - s_Run.m_LastCameraPosition).Length() <= c_MaxCameraStep)) {
+            StopAimbot("stopped: camera jumped", "moved over 1 m in one frame: cut or another camera?");
+            return false;
+        }
+
+        const float s_Limit = std::max(
+            c_MinCameraJumpDeg, c_CameraJumpFactor * std::max(s_Run.m_LastExpectedTurn, s_ExpectedTurn)
+        );
+
+        if (s_GainKnown && AngleBetweenDeg(s_Run.m_LastForward, p_Pose.m_Forward) > s_Limit) {
+            StopAimbot("stopped: camera jumped", "turned more in one frame than the input explains: cut?");
+            return false;
+        }
+    }
+
+    s_Run.m_HasLastCamera = true;
+    s_Run.m_LastCameraPosition = p_Pose.m_Position;
+    s_Run.m_LastForward = p_Pose.m_Forward;
+    s_Run.m_LastExpectedTurn = s_ExpectedTurn;
+    s_Run.m_CameraId = p_Pose.m_CameraId;
     return true;
 }
 
@@ -3349,6 +3422,10 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         "Your mouse input while it ran: calibration %.4g, tracking %.4g", s_Result.m_CalibrationMouseInput,
         s_Result.m_TrackingMouseInput
     );
+    ImGui::Text(
+        "Camera: %s from 47's head point, camera entity changed %d times after the lock",
+        FormatMeasured(s_Result.m_CameraToPlayer, " m").c_str(), s_Result.m_CameraChanges
+    );
 }
 
 // Render thread, on the button. Copies under the lock, logs outside it.
@@ -3415,6 +3492,10 @@ void AimAssist::LogAimbot() {
         "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} tracking {:.4g}",
         FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
         s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput
+    );
+    Logger::Info(
+        "[AimAssist] camera: {} from 47's head point last frame, camera entity changed {} times after the lock",
+        FormatMeasured(s_Result.m_CameraToPlayer, " m"), s_Result.m_CameraChanges
     );
     if (m_CheckActorType.load()) {
         ActorTypeCheck s_Check;

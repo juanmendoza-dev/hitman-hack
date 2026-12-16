@@ -81,18 +81,54 @@ Treat these as true until the user or a re-check says otherwise. Anything not on
 1. **You + the user** brainstorm one feature at a time and write a short spec to `docs/specs/<feature>.md`: what it
    does, which SDK hooks and structs it needs, the exact in-game test, and what "done" means.
 2. **Agent 1** implements the spec, builds it, and reports what it did and what is untested.
-3. **Agent 2** reviews the diff against the spec: correctness, crashes (null and dangling pointers are the main
-   risk in an injected DLL), game-update fragility, and the ground rules. It reports findings to
-   `docs/reviews/<feature>.md`; Agent 1 fixes them.
-4. Repeat 3 until Agent 2 is satisfied.
-5. **The user** tests in-game, offline, and reports back to you.
+3. **You decide whether Agent 2 runs** (see "Deciding when Agent 2 is needed"). If yes, Agent 2 reviews the diff
+   against the spec: correctness, crashes (null and dangling pointers are the main risk in an injected DLL),
+   game-update fragility, and the ground rules. It reports findings to `docs/reviews/<feature>.md`; Agent 1
+   fixes them, then you decide whether another pass is worth it.
+4. **The user** tests in-game, offline, and reports back to you.
 
-Open questions you should help settle early (propose a default, get a yes, then record it in `PROJECT.md`):
+Decisions already made are in `PROJECT.md` (the "Decisions" section). Read them, don't re-ask. Record new
+decisions there as they are made.
 
-- Where specs and reviews live (suggested: `docs/specs/`, `docs/reviews/`).
-- Branch per feature, and who commits (suggested: Agent 1 commits, Agent 2 never edits implementation files).
-- One repo (a private fork of ZHMModSDK) or this folder plus the SDK clone as a submodule.
-- Which aim-assist behavior to spec first.
+## Deciding when Agent 2 is needed
+
+Agent 2 is a full extra session on Opus 5.5 at extra-high effort. It costs about as much as Agent 1's own work.
+The user pays for it, so it is not the default. You make the call for each feature, state it in one line with the
+reason, and let the user overrule you.
+
+**Run Agent 2 when the change could crash the game or corrupt state silently:**
+- Writes to game memory, camera, input, or any game structure (the aimbot is the first such feature).
+- Hooks or detours on game functions.
+- Reads of struct offsets not yet confirmed in-game.
+- New pointer chains, array walks or vtable calls that can see null or stale data (scene unload, loading, death).
+- Anything near online features or the ground rules.
+- A previous in-game test crashed or showed wrong data and the cause isn't obvious.
+
+**Skip Agent 2 when the worst failure is cosmetic or loud and obvious:**
+- UI changes: layout, colours, sliders, labels, new settings that only feed existing code.
+- Tuning constants (smoothing values, distance caps, thresholds).
+- Renames, moves, formatting.
+- Re-using reads that already passed the in-game test, with no new pointer or offset.
+
+**In between (new read-only code on offsets already confirmed in-game):** skip Agent 2 and rely on Agent 1's
+self-check checklist plus the user's in-game test. Escalate to Agent 2 if the self-check report is thin or Agent 1
+flags something it couldn't resolve.
+
+Rules for you:
+- Before writing any Agent 2 prompt, tell the user in one line: "Agent 2 needed because X" or "skipping Agent 2
+  because Y".
+- When Agent 2 is needed, scope it: point it at the exact diff range and the specific risks above, not the whole
+  repo. A narrow review is a cheaper review.
+- Don't ask for a second Agent 2 pass unless the first found a Critical or High finding that Agent 1 had to
+  fix in non-trivial ways.
+- Every Agent 1 prompt must require a **self-check** section in its report: null checks on each pointer, loop
+  bounds, no pointers kept across frames, no allocation in per-frame code, files touched within scope, no writes to
+  game memory (or each write listed and justified). This is the cheap first line of defence.
+- The user's in-game test is a free check. Design specs so that wrong offsets or conventions fail visibly there.
+
+Master prompt: once the standing Agent 1 prompt exists (`docs/handoff-prompts/agent-1-master.md`), per-feature
+Agent 1 prompts are short pointers to a spec, not full rewrites. Keep ground rules, environment and report format
+in the master.
 
 ## Session start (do this every time)
 

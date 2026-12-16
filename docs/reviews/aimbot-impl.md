@@ -205,7 +205,8 @@ The model setup:
 | 60, 10 m | 11.0 / 12.0, 10.9 / 11.8, 10.9 / 11.8 cm | 0 / 0 / 0 |
 | 60, 50 m | 9.0 / 9.2, 9.0 / 9.0, 9.0 / 9.2 cm | 0 / 0 / 0 |
 
-- **It converges** in every case, with no overshoot or growth stop. Every 30-frame progress verdict is "fine".
+- **Static targets converge** in every case. **Walking targets settle to a steady lag** (the 60 fps rows never get
+  inside the restart bound and hold 9 to 11 cm behind). No case shows a growth stop or a bad progress verdict.
 - **The dead zone doesn't chatter at the measured latency** (L = 2): at most 0.5 changes per second.
   - At L = 3 and 50 m it toggles about 22 times a second, but inside a 3 to 9 cm band (under half a head).
   - A head is about 20 to 25 cm tall and 15 cm wide.
@@ -420,6 +421,7 @@ Estimates from the code, not measured.
 | Standing NPC head ≈ foot + 1.65 m | The probe dump and spec | "x" on the head (step 4), slider (step 10) |
 | Camera orbit radius about 4.1 m (aim-in camera closer) | Probe dump | The "1.5 m beyond 47" rule rejecting a reachable NPC right next to 47 |
 | Latency: published on n, seen on n+2 | Nudge trace | Progress check firing "gain no longer fits" with a fresh gain |
+| The detour reads a published delta within 1.5 measured frames (F5) | L = 2 fits two orderings. If `Analog` runs after our update in the same frame, the read age is about 0. If it runs early in the next frame, the age is about 1 frame, which leaves only half a frame of margin, and the smoothed frame time won't widen it for one slow frame. Then a frame over 1.5× the average drops that frame's delta. This applies to the nudge test too, which worked in-game with the old 50 ms window. | "Calls per frame" in either dump clearly under 1.0. Hits are counted only after the age check, so this shows expired deltas directly. Turning gets slower; the gain and the progress check stay right because both use the input actually consumed. |
 | Camera turns only from look input while aiming (no game smoothing or assist) | Nudge result (no overshoot) | "gain no longer fits" or "camera jumped" with hands off |
 | The aim-in camera stays within 10 m of 47 | Probe distances | "camera far from 47" in normal play |
 | The outfit actor-type read | Section 6a | Step 12 (opt-in only) |
@@ -448,6 +450,7 @@ This DLL contains the probe, the box ESP, the nudge test and the aimbot. Everyth
   map after an unload.
 - Scoped weapons, cover, ladders, crowds of 50+ NPCs in the cone.
 - The first-press calibration jerk with a real target: 3 to 5 deg per axis, then the turn back.
+- The F5 lifetime (section 8). It changes the proven nudge path too. Steps 2b and 4 check "calls per frame".
 
 **Least sure about:** the 30-frame progress check while tracking (D4).
 
@@ -459,6 +462,8 @@ This DLL contains the probe, the box ESP, the nudge test and the aimbot. Everyth
   again (a jerk).
 - If that shows up in the test, the dump shows the ratio. The fix would be to widen the band or make gain-off only
   drop the cache without stopping.
+- Close second: the F5 lifetime (section 8). At worst it slows turning rather than breaking it, and "calls per
+  frame" shows it at once.
 
 ## 11. In-game test script
 
@@ -479,6 +484,13 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
      (about 30 last time). Untick **Find look inputs**.
 2. Close the panel and hold right mouse. Both "Aim key (right mouse) held" and "Game's own aim (eIAKBMAim,
    cross-check only) held" should say yes, and both say no when you let go.
+   - 2a. **ESP unchanged:** open **BOX ESP**, tick it at the defaults, close the panel. Boxes and the N/M counts look
+     as before. Untick it.
+   - 2b. **Nudge test still works** (it shares the changed machinery): open **AIM NUDGE TEST**, tick **Nudge test**,
+     close the panel, hold right mouse with your hand off the mouse. Expect "stopped, done: both errors under 0.3
+     deg", now with a short pause before each pulse (drift frames) and smaller pulses. Press **Dump nudge result to
+     log** and check "calls per frame" is about 1.0. If the nudge fails here, the shared code is at fault, not the
+     aimbot. Untick **Nudge test**.
 3. Tick **Aimbot** (the Nudge test gets unticked if it was on) and close the panel. Point at a wall with no NPC
    inside the cone. Hold right mouse: nothing turns, and the status says "stopped, no target: ...". Let go.
 4. Stand 10 to 20 m from a standing NPC and put them near the crosshair (inside about 15 deg). Hold right mouse,
@@ -487,7 +499,8 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
      turns to the head. The cyan "x" sits on the head, and the status reads "tracking, on the head".
    - Fire once: the shot goes where the "x" is.
    - Let go: the "x" disappears.
-   - Press Insert, then **Dump aimbot result to log**. "Cached gain" should now say "measured this scene".
+   - Press Insert, then **Dump aimbot result to log**. "Cached gain" should now say "measured this scene", and
+     "calls per frame" should be about 1.0.
 5. Press again on another NPC: no twitch this time ("Gain used ... (cached)").
 6. Two NPCs in the cone: the one nearer the crosshair is picked. Let go and press again: it picks again (aim
    differently to see it switch).
@@ -517,7 +530,9 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
 
 | What you see | What it means |
 |---|---|
+| Log says "key bindings (hold right mouse, tap End for panic): failed", or the window says the binding failed | `AddBindings` rejected the block. The string changed from the one tested in-game (End was added), and both the nudge test and the aimbot need it. Report. |
 | 47 doesn't aim with right mouse, even with everything off | Our binding block (now with End) takes the button. Restore the DLL and report. |
+| "Calls per frame" clearly under 1.0 in a dump | Deltas expire before the game reads them: the F5 lifetime is too tight (section 8). Report the dump. |
 | "Game's own aim" stays "no" while 47 aims | The F7 cross-check doesn't read on this install. Harmless (display only). Report. |
 | End does nothing with Aimbot ticked | `tap(kb,end)` didn't bind. Report. Untick by hand instead. |
 | "no target" with an NPC plainly near the crosshair | Check the FOV and range sliders. The NPC may be under 1.5 m from 47 or between the camera and 47. The dump shows the candidate count. |
@@ -532,6 +547,7 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
 **Pass:**
 
 - Step 0 is normal.
+- Steps 2a and 2b behave as before.
 - Steps 3 to 7 behave as described.
 - Steps 8 and 9 show no stray turning.
 - Step 13 shows no crash.

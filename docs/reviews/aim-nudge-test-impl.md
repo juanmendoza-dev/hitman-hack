@@ -6,7 +6,7 @@ sources). Prompt: `docs/handoff-prompts/agent-1-aim-nudge-test.md`. SDK clone br
 
 ## 1. Built / not built
 
-**Built.** Branch `aimtest` at `39250ba0`, preset `x64-Release`, incremental build.
+**Built.** Branch `aimtest` at `1d783e49`, preset `x64-Release`, incremental build.
 
 - Command (Git Bash): `PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=nightly cmd //c "C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\build-aim.bat"`
 - Run after each commit, so each commit builds on its own. Each time: `BUILD OK`, exit 0, zero `warning C` lines.
@@ -18,7 +18,7 @@ sources). Prompt: `docs/handoff-prompts/agent-1-aim-nudge-test.md`. SDK clone br
 
 ## 2. What I changed
 
-Commit range for Agent 2: **`cfaf2fb9..39250ba0`** (`esp..aimtest`) in
+Commit range for Agent 2: **`cfaf2fb9..1d783e49`** (`esp..aimtest`) in
 `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK`. All commits signed (`G`), no trailers.
 
 | Commit | What |
@@ -26,8 +26,9 @@ Commit range for Agent 2: **`cfaf2fb9..39250ba0`** (`esp..aimtest`) in
 | `423b5e85` | Part 1: the `ZInputAction::Analog` detour (read-only), the 64-slot name table, u_ref, the window list and "Dump look inputs to log" |
 | `fcf0d53d` | Our `hold(ms,mb2)` action through `AddBindings`, the live "aim key held" line, the two look-name pickers |
 | `39250ba0` | Part 2: the nudge test (settle, calibrate, closed loop, every stop), the delta in the detour, the scene-clear detour, the "x" marker, "Dump nudge result to log" |
+| `1d783e49` | Fix found during the final check: u_ref only samples frames where the horizontal value is more than twice the vertical one |
 
-Files: only `Mods/AimAssist/Src/AimAssist.h` and `AimAssist.cpp` (+1,419, -1). Probe and ESP code paths are
+Files: only `Mods/AimAssist/Src/AimAssist.h` and `AimAssist.cpp` (+1,433, -1). Probe and ESP code paths are
 unchanged. The only edits to shared functions are a call or two at the top of `OnFrameUpdate`, `OnDrawUI`,
 `OnDraw3D`, a third menu button, and the new `Init()`.
 
@@ -65,8 +66,9 @@ unchanged. The only edits to shared functions are a call or two at the top of `O
   - Once a second the game thread publishes calls per frame and the peak |value| of the window that just ended.
 - **Chosen names** are slot indices in atomics (-1 = none). When `eIAKBMLookHorizontal` / `eIAKBMLookVertical` are
   first seen and nothing is picked yet, the game thread picks them.
-- **u_ref** is the median of the last 128 non-zero per-frame peaks of the chosen horizontal name, kept in a fixed
-  ring. It needs at least 30 such frames, else 0 = not measured.
+- **u_ref** is the median of the last 128 per-frame peaks of the chosen horizontal name, kept in a fixed ring. A
+  frame counts only if that peak is above 0 and more than twice the vertical name's peak in the same frame (a
+  sideways move). It needs at least 30 such frames, else 0 = not measured.
   - It is sampled only while "Find look inputs" is on and "Nudge test" is off. It is frozen during the test.
   - Changing the horizontal name resets it.
 - **Aim key.** `OnEngineInitialized` calls
@@ -144,7 +146,7 @@ Checked with a scratch Python model of the same state machine (not in any repo):
 | No pointers across frames | None kept. Slots hold copied names. Chosen names are indices. The camera is re-read every frame. P is a world point (`SVector3`). |
 | No per-frame heap allocation in the game-thread and detour paths | Fixed arrays in the plugin object (table about 5 KB, trace 16 KB), `std::array` copies on the stack (u_ref median). The window formats small `std::string`s like the probe window does (mostly short enough to stay off the heap). The dump buttons allocate (render thread, on click only). |
 | Locking | Detour: no locks (atomics only). Status and trace: one short `m_NudgeMutex` scope per game-thread frame, one per render frame for the window and one for the marker. No game call and no ImGui call while holding it. |
-| Files in scope | Only `Mods/AimAssist/Src/AimAssist.h` and `.cpp` (`git diff --stat cfaf2fb9..39250ba0`). |
+| Files in scope | Only `Mods/AimAssist/Src/AimAssist.h` and `.cpp` (`git diff --stat cfaf2fb9..1d783e49`). |
 | Game-memory writes | **One besides the hook's return value:** `AddBindings` (prompt-mandated, the FreeCam mechanism) adds to the input manager's bind memory counter, sets its current block pointer to the root, parses our block into the action tree and increments the binding sequence number. `Digital` writes only our own `ZInputAction` member's `m_pkMap`/`m_iSeq`. Nothing else is written. **Agent 2: please look at this one.** |
 | OS input | None. No `SendInput`, no hooks, no raw input. Right mouse is read only through the game's own input system. |
 | Online | Nothing touches the network or online features. `Mods/Hitmen` not touched or built. |
@@ -189,7 +191,7 @@ The first two of these, plus the stamp age, stop the delta even if the game thre
 | D1 | Extend the probe window | Separate "AIM NUDGE TEST" window and menu button | Keeps the probe window and its code paths untouched (a must-not-change). The probe's per-frame actor scan and sort don't run during the test. The new controls would otherwise sit under a 15-row actor table. |
 | D2 | Read right mouse "each frame" when nudging | Read while "Nudge test" is ticked **or** the window is open | So the user can check "aim key held" with nothing armed (test step 3). Reads only our own action. |
 | D3 | 6 frames horizontal, then 6 vertical | 6 pulse frames + **3 zero frames** per axis before measuring | One or two frames of latency would cut the measured gain and leak the yaw tail into the pitch pulse. The model in section 3 shows the 3 frames give the exact gain at latency 1 to 3. Calibration takes 18 frames instead of 12. |
-| D4 | "Typical" per-frame value for u_ref | Median of the last 128 non-zero per-frame peaks, at least 30, frozen while "Nudge test" is on | The spec named no statistic. The median ignores a few fast flicks. Freezing keeps the bound fixed during a nudge. |
+| D4 | "Typical" per-frame value for u_ref | Median of the last 128 sideways frames (horizontal peak above 0 and more than twice the vertical peak), at least 30, frozen while "Nudge test" is on | The spec named no statistic. The median ignores a few fast flicks. An up-down hand move leaks small horizontal values on many frames; counting those would pull u_ref low, shrink the calibration pulse and could fake "look input not consumed" (fixed in `1d783e49`). Freezing keeps the bound fixed during a nudge. |
 | D5 | Peak over the last second | Peak and calls per frame of the last full one-second window, updated once a second | No ring per slot. Same information, a second behind. |
 | D6 | A slot per name seen | A slot per name on its **first non-zero value** | 64 slots could fill with names that never move (the game polls many analog actions). Calls per frame count from that first value. |
 | D7 | Stop on pause via the 50 ms expiry | 50 ms expiry **plus** "a game-thread gap over 100 ms ends the run" | The expiry alone would let the run continue after the pause (spec test step 6). 100 ms, not 50, so one slow frame doesn't end a nudge. |
@@ -339,7 +341,7 @@ or the "x" won't be drawn.
 | 47 doesn't aim with right mouse with this DLL installed (even with Nudge test off) | Our binding takes the button from the game. Bug, report. |
 | Status "can't start: ..." | Follow the message: pick both names, measure u_ref (step 1), or the camera reason shown. |
 | View turns to the "x" smoothly and stops by itself, "done" | A works. |
-| "look input not consumed" and nothing moves | The camera doesn't use this value. A is out. |
+| "look input not consumed" and nothing moves | First check u_ref in the dump. If it is tiny next to the peak values in the look-input list, redo step 1 with a steadier left-right move and retry. If it fails again with a sensible u_ref, the camera doesn't use this value: A is out. |
 | "stopped: 2 s elapsed", the view turned part of the way | Turning works but slowly: u_ref is small (very slow mouse in step 1). Report the numbers. Optional retry: untick Nudge test, move the mouse a little faster for 3 seconds, tick it again. |
 | 47 walks or strafes during the nudge | Wrong name picked (movement, not look). Stop, report. |
 | Turns, then snaps back | Something else drives the camera. Report the numbers. |

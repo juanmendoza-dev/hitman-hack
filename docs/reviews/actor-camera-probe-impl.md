@@ -4,7 +4,7 @@ Date: 2026-12-15. Spec: `docs/specs/actor-camera-probe.md`. SDK clone branch: `p
 
 ## 1. Built / not built
 
-**Built.** Branch `probe` at `17418ea7`, preset `x64-Release` (RelWithDebInfo), 2026-12-16.
+**Built.** Branch `probe` at `2561117d`, preset `x64-Release` (RelWithDebInfo), 2026-12-16.
 
 - Command (Git Bash), from any folder:
   `PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=nightly cmd //c "C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\build-aim.bat"`
@@ -16,6 +16,11 @@ Date: 2026-12-15. Spec: `docs/specs/actor-camera-probe.md`. SDK clone branch: `p
   `kernel32.dll`, checked with `dumpbin`).
 - `GAME_INSTALL_PATH` is empty in `CMakeCache.txt`, so `cmake --install` could not write into the game folder.
   I did not run any install.
+- After the full build at `17418ea7` I fixed one bug (`2561117d`, see "Markers" below) and rebuilt incrementally:
+  `BUILD OK`, no warnings.
+- The Rust header step runs `cargo test` inside the source tree and leaves `ZHMModSDK/Rust/target/` and
+  `ZHMModSDK/Rust/zhmmodsdk_rs.h` behind. Both are git-ignored upstream. No tracked file changed
+  (`git status` on `probe` is clean).
 
 Getting there needed a build prerequisite the project notes didn't list:
 
@@ -32,7 +37,7 @@ Getting there needed a build prerequisite the project notes didn't list:
 
 ## 2. What I changed
 
-Commit range for Agent 2: `a3e3621f..17418ea7` on branch `probe` in
+Commit range for Agent 2: `a3e3621f..2561117d` on branch `probe` in
 `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK`.
 
 - `Mods/AimAssist/Src/AimAssist.h`: snapshot structs (plain values only) and the plugin class.
@@ -58,6 +63,7 @@ Commit range for Agent 2: `a3e3621f..17418ea7` on branch `probe` in
     can lag one game update.
   - `m_sActorName` is read by `const&` and copied as bytes (max 128). Copying a `ZString` bumps the game's
     refcount. `ZActor::GetActorName()` is not used (it returns a `ZString` by value and does a resource lookup).
+    Bytes outside printable ASCII become `?` (see "Markers").
   - Marker text goes to `DrawText2D` as a non-owning `ZString(std::string_view)`. A string literal would pick the
     allocating `ZString` constructor, which uses the game's allocator.
   - The only write is the one frame-update registration, the SDK's normal mod mechanism.
@@ -74,6 +80,14 @@ Commit range for Agent 2: `a3e3621f..17418ea7` on branch `probe` in
   `WorldToScreen` returns swapchain pixels and `DrawText2D` draws in the same space. ImGui uses the window's client
   rect, which can differ. Green = alive, red = dead. A yellow "o" marks the point 10 m along the camera forward
   vector, which should sit at the screen centre.
+  - `DrawText2D` is called by no existing mod and not by the SDK itself. I checked its setup: `m_Font`,
+    `m_SpriteBatch` and `m_ResourceDescriptors` are created unconditionally in `SetupRenderer`
+    (`DirectXTKRenderer.cpp:807-820`), and `OnDraw3D` only runs after setup succeeds.
+  - I parsed the embedded font (`Fonts/RobotoRegularSpritefont.cpp`): 95 glyphs, exactly 0x20 to 0x7E, no default
+    character. DirectXTK throws on a character it has no glyph for, and that would crash the render thread. The
+    first build passed bytes ≥ 0x80 through to marker text, so a garbage name (wrong offset) or an accented one
+    could crash the game. Fixed in `2561117d`: `ReadActorName` keeps 0x20 to 0x7E and turns everything else into
+    `?`. Side effect: accented letters show as `?` in the window and log too.
 - **No camera.** The actor table still lists up to 15 valid actors, in array order, with distance and screen shown
   as "-". No markers are drawn.
 - **Extra diagnostics** (cheap, read-only): raw `|ZAxis|` and the 3x3 determinant of the camera matrix, the
@@ -115,7 +129,7 @@ None of these is proven. The SDK headers' `static_assert`s prove nothing about t
 | Raw `m_mTransform` instead of `GetObjectToWorldMatrix()` | Cache may be one update old. | At most a one-frame lag. If positions freeze while NPCs move, suspect the offset first, then the cache. |
 | `Functions::GetCurrentCamera` + forward = −ZAxis | Pattern resolves (scan). Convention per section 3. | Yellow "o" not at the screen centre; "Point 10 m ahead projects to" far from "window centre"; det about −1 (mirrored); raw \|Z\| far from 1 (wrong matrix). |
 | `RenderManager->m_pDevice` (0x14180) `->m_Constants` (0x400) `.cameraViewToClip.m22` | Same data `WorldToScreen` uses every frame. | FOV far outside about 30 to 100 degrees. If these were wrong, the SDK's own 3D drawing would be off too. |
-| `WorldToScreen` / `DrawText2D` | SDK renderer, swapchain pixels. `DrawText2D` is used by no existing mod. | Markers off the NPCs while positions look plausible. Markers tiny or huge (font scale unknown). |
+| `WorldToScreen` / `DrawText2D` | SDK renderer, swapchain pixels. `DrawText2D` is used by no existing mod; setup and glyph set checked (section 2, "Markers"). | Markers off the NPCs while positions look plausible. Markers tiny or huge (font scale unknown). |
 | `eUpdatePlayMode` stops in menus and loading | Assumption from the enum (`eUpdatePaused` is separate). | If it keeps ticking during loading, the window shows "live" there. Still safe: reads stay on the game thread. |
 | `SDK()->GetLocalPlayer()` | SDK internals (`PlayerRegistry`). | "no player" in a mission, or a player position that doesn't follow 47. |
 
@@ -175,10 +189,13 @@ Offline, a Hitman 1 mission (Paris or Sapienza). The spec's list, with what I le
 2. Walk around: player and camera position change. Camera is near the player (a few metres, third-person).
 3. Turn the camera: forward vector changes, stays unit length (about 1.0), points where you look.
    *The shown forward is normalised, so check "raw |Z|" instead: it should stay about 1.000. "det" should stay
-   about +1.000. The yellow "o" should sit at the screen centre, and "Point 10 m ahead projects to" should be close to
-   "window centre". Look up: forward z goes positive. Look down: negative. The FOV line should show a plausible
+   about +1.000. The yellow "o" sitting at the screen centre is the check that counts. "Point 10 m ahead projects
+   to" should be close to "window centre", but those two numbers use different pixel spaces (render size versus
+   window size), so a constant scale difference between them is not a camera failure. Look up: forward z goes
+   positive. Look down: negative. The FOV line should show a plausible
    vertical FOV (roughly 40 to 80 degrees).*
 4. Look at NPCs: markers sit on them. Names are readable words. Nearest-first order matches reality.
+   *Accented letters show as `?` (the marker font has only plain ASCII). A name that is mostly `?` means garbage.*
    *The "+" marks the actor's origin, normally at the feet, not the head. Green = alive, red = dead. In the Actors
    line, "size" should be in the same range as the number of NPCs loaded nearby, and "skipped" should normally be 0.*
 5. Walk toward one: its distance falls smoothly in metres.

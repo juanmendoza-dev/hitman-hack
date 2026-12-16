@@ -583,15 +583,23 @@ namespace {
         const float s_Top = std::min(s_FootPixel.y, s_HeadPixel.y);
         const float s_Bottom = std::max(s_FootPixel.y, s_HeadPixel.y);
 
-        const SVector3 s_TopLeft = s_Plane->ToWorld(s_CentreX - s_HalfWidth, s_Top);
-        const SVector3 s_TopRight = s_Plane->ToWorld(s_CentreX + s_HalfWidth, s_Top);
-        const SVector3 s_BottomRight = s_Plane->ToWorld(s_CentreX + s_HalfWidth, s_Bottom);
-        const SVector3 s_BottomLeft = s_Plane->ToWorld(s_CentreX - s_HalfWidth, s_Bottom);
+        const SVector3 s_Corners[] = {
+            s_Plane->ToWorld(s_CentreX - s_HalfWidth, s_Top),
+            s_Plane->ToWorld(s_CentreX + s_HalfWidth, s_Top),
+            s_Plane->ToWorld(s_CentreX + s_HalfWidth, s_Bottom),
+            s_Plane->ToWorld(s_CentreX - s_HalfWidth, s_Bottom)
+        };
 
-        p_Renderer->DrawLine3D(s_TopLeft, s_TopRight, p_Color, p_Color);
-        p_Renderer->DrawLine3D(s_TopRight, s_BottomRight, p_Color, p_Color);
-        p_Renderer->DrawLine3D(s_BottomRight, s_BottomLeft, p_Color, p_Color);
-        p_Renderer->DrawLine3D(s_BottomLeft, s_TopLeft, p_Color, p_Color);
+        // No partial boxes in v1: a box that would be cut off at the left or right screen edge is skipped.
+        if (!std::ranges::all_of(
+            s_Corners, [p_Renderer](const SVector3& p_Corner) { return p_Renderer->IsPointInsideViewFrustum(p_Corner); }
+        )) {
+            return false;
+        }
+
+        for (size_t i = 0; i < std::size(s_Corners); ++i) {
+            p_Renderer->DrawLine3D(s_Corners[i], s_Corners[(i + 1) % std::size(s_Corners)], p_Color, p_Color);
+        }
 
         return true;
     }

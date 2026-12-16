@@ -16,6 +16,7 @@
 #include <Glacier/ZCameraEntity.h>
 #include <Glacier/ZGameLoopManager.h>
 #include <Glacier/ZHitman5.h>
+#include <Glacier/ZInputActionManager.h>
 #include <Glacier/ZRender.h>
 #include <Glacier/ZSpatialEntity.h>
 
@@ -54,6 +55,9 @@ namespace {
     };
     constexpr std::string_view c_DefaultHorizontalName = "eIAKBMLookHorizontal";
     constexpr std::string_view c_DefaultVerticalName = "eIAKBMLookVertical";
+
+    // Same grammar as FreeCam's bindings (FreeCam.cpp:136-140); mb2 is right mouse (FreeCam.cpp:628, "RMB" at :68).
+    constexpr const char* c_AimKeyBindings = "AimAssistInput={AimAssistAimKey=hold(ms,mb2);};";
 
     // Any thread. Reads at most 47 bytes through the game's pointer, stopping at the first NUL (no strlen on it).
     // Bytes outside printable ASCII become '?', as in ReadActorName.
@@ -699,6 +703,14 @@ void AimAssist::Init() {
 void AimAssist::OnEngineInitialized() {
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
+
+    // Adds our own right-mouse action, the way FreeCam adds its keys (FreeCam.cpp:136-147). AddBindings is the SDK's
+    // mechanism for this and writes the input manager's binding state; AddBindings dereferences these three globals.
+    if (Globals::InputActionManager && Globals::InputActionManager_BindMem && Globals::InputActionManager_Seq) {
+        m_AimKeyBound.store(ZInputActionManager::AddBindings(c_AimKeyBindings));
+    }
+
+    Logger::Info("[AimAssist] aim key binding (hold right mouse): {}", m_AimKeyBound.load() ? "added" : "failed");
 }
 
 void AimAssist::OnDrawMenu() {
@@ -720,6 +732,7 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     const auto s_Now = std::chrono::steady_clock::now();
 
     HarvestLookInputs(s_Now);
+    ReadAimKey();
 
     if (m_EspEnabled.load()) {
         UpdateEspFrame();
@@ -815,7 +828,9 @@ void AimAssist::DrawEspWindow() {
     }
 }
 
-void AimAssist::OnDrawUI(bool) {
+void AimAssist::OnDrawUI(bool p_HasFocus) {
+    m_UiHasFocus.store(p_HasFocus);
+
     if (m_ShowEspWindow.load()) {
         DrawEspWindow();
     }
@@ -1065,6 +1080,73 @@ void AimAssist::AddURefSample(float p_Value) {
     m_URef.store(m_URefSampleCount >= c_URefMinSamples ? *s_Middle : 0.f);
 }
 
+// Game thread. Reads our right-mouse action only while the nudge window is open, so the window can show the key
+// before any nudge is armed. Digital is called with our own ZInputAction, never with one of the game's.
+bool AimAssist::ReadAimKey() {
+    const bool s_Read = m_AimKeyBound.load() && m_ShowNudgeWindow.load();
+    const bool s_Held = s_Read && Functions::ZInputAction_Digital->Call(&m_AimKeyAction, -1);
+
+    m_AimKeyState.store(!s_Read ? AimKeyState::NotRead : s_Held ? AimKeyState::Held : AimKeyState::Released);
+
+    return s_Held;
+}
+
+// Render thread. Lists every recorded name; picking one stores its slot index.
+void AimAssist::DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice) {
+    const int s_Choice = p_Choice.load();
+    const ActionName* s_Current = FindReadyName(s_Choice);
+
+    if (!ImGui::BeginCombo(p_Label, s_Current ? s_Current->m_Chars : "<pick a name>")) {
+        return;
+    }
+
+    for (size_t i = 0; i < m_LookInputs.size(); ++i) {
+        const ActionName* s_Name = FindReadyName(static_cast<int>(i));
+
+        if (!s_Name) {
+            break;
+        }
+
+        const bool s_IsSelected = static_cast<int>(i) == s_Choice;
+
+        ImGui::PushID(static_cast<int>(i));
+
+        if (ImGui::Selectable(s_Name->m_Chars, s_IsSelected)) {
+            p_Choice.store(static_cast<int>(i));
+        }
+
+        if (s_IsSelected) {
+            ImGui::SetItemDefaultFocus();
+        }
+
+        ImGui::PopID();
+    }
+
+    ImGui::EndCombo();
+}
+
+void AimAssist::DrawNudgeControls() {
+    DrawNameCombo("Horizontal look name", m_HorizontalChoice);
+    DrawNameCombo("Vertical look name", m_VerticalChoice);
+
+    if (!m_AimKeyBound.load()) {
+        ImGui::TextUnformatted("Aim key binding failed (see log): the nudge test can't run.");
+        return;
+    }
+
+    switch (m_AimKeyState.load()) {
+        case AimKeyState::Held:
+            ImGui::TextUnformatted("Aim key (right mouse) held: yes");
+            break;
+        case AimKeyState::Released:
+            ImGui::TextUnformatted("Aim key (right mouse) held: no");
+            break;
+        default:
+            ImGui::TextUnformatted("Aim key (right mouse) held: not read (no game update)");
+            break;
+    }
+}
+
 // Render thread. Ready slot names never change, so they are read without a lock; everything else is atomics.
 void AimAssist::DrawLookInputs() {
     bool s_Find = m_FindLookInputs.load();
@@ -1195,6 +1277,8 @@ void AimAssist::DrawNudgeWindow() {
 
     if (s_IsExpanded) {
         DrawLookInputs();
+        ImGui::Separator();
+        DrawNudgeControls();
     }
 
     ImGui::PopFont();

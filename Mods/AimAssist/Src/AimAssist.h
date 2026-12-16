@@ -71,6 +71,12 @@ struct ActionName {
     std::string_view View() const { return { m_Chars, m_Length }; }
 };
 
+enum class AimKeyState : uint32_t {
+    NotRead,
+    Released,
+    Held,
+};
+
 enum class LookInputSlotState : uint32_t {
     Empty,
     Writing,
@@ -123,8 +129,11 @@ private:
     void HarvestLookInputs(std::chrono::steady_clock::time_point p_Now);
     void ChooseDefaultName(int p_Slot, const ActionName& p_Name);
     void AddURefSample(float p_Value);
+    bool ReadAimKey();
     void DrawNudgeWindow();
     void DrawLookInputs();
+    void DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice);
+    void DrawNudgeControls();
     void LogLookInputs();
 
     std::atomic<bool> m_ShowWindow = false;
@@ -159,6 +168,14 @@ private:
     // Published by the game thread. 0 = not measured yet.
     std::atomic<float> m_URef = 0.f;
     std::atomic<uint32_t> m_URefSamplesUsed = 0;
+
+    // Our own right-mouse action, added with AddBindings. Game thread only: ZInputAction::Digital updates its
+    // m_pkMap and m_iSeq.
+    ZInputAction m_AimKeyAction { "AimAssistAimKey" };
+    std::atomic<bool> m_AimKeyBound = false;
+    std::atomic<AimKeyState> m_AimKeyState = AimKeyState::NotRead;
+    // From OnDrawUI. OnDrawUI doesn't run while F11 hides the SDK UI, so this can be stale; stale "true" only blocks.
+    std::atomic<bool> m_UiHasFocus = false;
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

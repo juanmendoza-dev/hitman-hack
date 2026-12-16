@@ -31,6 +31,12 @@ namespace {
 
     constexpr float c_EspMinDistance = 10.f;
     constexpr float c_EspMaxDistanceLimit = 200.f;
+    constexpr float c_EspBoxHeight = 1.8f;
+    constexpr float c_EspBoxWidthRatio = 0.45f;
+    constexpr float c_EspMinBoxHeightPixels = 2.f;
+    constexpr float c_EspMinPixelsPerMetre = 1e-3f;
+    // Shorter than the probe's 0.5 s, so boxes from a mission's last update don't linger on a loading screen.
+    constexpr auto c_EspFrameMaxAge = std::chrono::milliseconds(200);
 
     struct ActorCandidate {
         ZActor* m_Actor;
@@ -478,6 +484,115 @@ namespace {
         DrawScreenText(p_Renderer, "+", *s_Screen, s_Color, TextAlignment::Middle);
         DrawScreenText(p_Renderer, p_Row.m_Name, s_NamePosition, s_Color, TextAlignment::Top);
     }
+
+    struct RenderCameraAxes {
+        SVector3 m_Right;
+        SVector3 m_Up;
+    };
+
+    // Render thread. DirectXTKRenderer::OnPresent builds the WorldToScreen view matrix from these same constants
+    // (DirectXTKRenderer.cpp:104-121) just before it calls OnDraw3D.
+    std::optional<RenderCameraAxes> ReadRenderCameraAxes() {
+        const ZRenderManager* s_RenderManager = Globals::RenderManager;
+
+        if (!s_RenderManager || !s_RenderManager->m_pDevice) {
+            return std::nullopt;
+        }
+
+        const SVector3 s_Right = s_RenderManager->m_pDevice->m_Constants.cameraRight;
+        const SVector3 s_Up = s_RenderManager->m_pDevice->m_Constants.cameraUp;
+
+        if (!IsFinite(s_Right) || !IsFinite(s_Up)) {
+            return std::nullopt;
+        }
+
+        return RenderCameraAxes { s_Right, s_Up };
+    }
+
+    // The plane through m_Origin spanned by the render camera's right and up axes. The view matrix maps those axes
+    // to view x and y, so the whole plane has the origin's view depth and the projection on it is linear: 1 m along
+    // right moves the pixel by m_PixelsPerMetreRight in x, 1 m along up by m_PixelsPerMetreUp in y. ToWorld inverts
+    // that. A line between two points on the plane projects to the straight line between their pixels.
+    struct ScreenPlane {
+        SVector3 m_Origin;
+        SVector2 m_OriginPixel;
+        RenderCameraAxes m_Axes;
+        float m_PixelsPerMetreRight;
+        float m_PixelsPerMetreUp;
+
+        SVector3 ToWorld(float p_X, float p_Y) const {
+            return m_Origin + m_Axes.m_Right * ((p_X - m_OriginPixel.x) / m_PixelsPerMetreRight) +
+                m_Axes.m_Up * ((p_Y - m_OriginPixel.y) / m_PixelsPerMetreUp);
+        }
+    };
+
+    std::optional<ScreenPlane> MakeScreenPlane(
+        const SVector3& p_Origin, const SVector2& p_OriginPixel, const RenderCameraAxes& p_Axes
+    ) {
+        SVector2 s_RightPixel;
+        SVector2 s_UpPixel;
+
+        if (!SDK()->WorldToScreen(p_Origin + p_Axes.m_Right, s_RightPixel) ||
+            !SDK()->WorldToScreen(p_Origin + p_Axes.m_Up, s_UpPixel)) {
+            return std::nullopt;
+        }
+
+        const float s_PixelsPerMetreRight = s_RightPixel.x - p_OriginPixel.x;
+        const float s_PixelsPerMetreUp = s_UpPixel.y - p_OriginPixel.y;
+
+        // Written so that NaN fails too.
+        if (!(std::fabs(s_PixelsPerMetreRight) > c_EspMinPixelsPerMetre) ||
+            !(std::fabs(s_PixelsPerMetreUp) > c_EspMinPixelsPerMetre)) {
+            return std::nullopt;
+        }
+
+        return ScreenPlane { p_Origin, p_OriginPixel, p_Axes, s_PixelsPerMetreRight, s_PixelsPerMetreUp };
+    }
+
+    // Units are metres and world Z is up: the probe dump on 3.300.1.0 has actor positions at foot level and the camera
+    // 1.74 m above the player's position on Z. Foot = actor position, head = foot + 1.8 m on Z. WorldToScreen gives
+    // swapchain pixels, x right and y down. h = |y_foot - y_head|, w = 0.45 h, centred on the mean x of the two.
+    // DirectXTK has no 2D line, so the edges are DrawLine3D calls between points on the foot's ScreenPlane.
+    void DrawEspBox(
+        IRenderer* p_Renderer, const SVector3& p_Foot, const RenderCameraAxes& p_Axes, const SVector4& p_Color
+    ) {
+        const SVector3 s_Head = p_Foot + SVector3(0.f, 0.f, c_EspBoxHeight);
+
+        // WorldToScreen only fails behind the camera, so the frustum test is what skips off-screen actors. With both
+        // points on screen, h can't exceed the screen height, which covers the spec's "h > 3 x screen height" skip.
+        if (!p_Renderer->IsPointInsideViewFrustum(p_Foot) || !p_Renderer->IsPointInsideViewFrustum(s_Head)) {
+            return;
+        }
+
+        SVector2 s_FootPixel;
+        SVector2 s_HeadPixel;
+
+        if (!SDK()->WorldToScreen(p_Foot, s_FootPixel) || !SDK()->WorldToScreen(s_Head, s_HeadPixel)) {
+            return;
+        }
+
+        const float s_Height = std::fabs(s_FootPixel.y - s_HeadPixel.y);
+        const std::optional<ScreenPlane> s_Plane = MakeScreenPlane(p_Foot, s_FootPixel, p_Axes);
+
+        if (!(s_Height >= c_EspMinBoxHeightPixels) || !s_Plane) {
+            return;
+        }
+
+        const float s_HalfWidth = s_Height * c_EspBoxWidthRatio * 0.5f;
+        const float s_CentreX = (s_FootPixel.x + s_HeadPixel.x) * 0.5f;
+        const float s_Top = std::min(s_FootPixel.y, s_HeadPixel.y);
+        const float s_Bottom = std::max(s_FootPixel.y, s_HeadPixel.y);
+
+        const SVector3 s_TopLeft = s_Plane->ToWorld(s_CentreX - s_HalfWidth, s_Top);
+        const SVector3 s_TopRight = s_Plane->ToWorld(s_CentreX + s_HalfWidth, s_Top);
+        const SVector3 s_BottomRight = s_Plane->ToWorld(s_CentreX + s_HalfWidth, s_Bottom);
+        const SVector3 s_BottomLeft = s_Plane->ToWorld(s_CentreX - s_HalfWidth, s_Bottom);
+
+        p_Renderer->DrawLine3D(s_TopLeft, s_TopRight, p_Color, p_Color);
+        p_Renderer->DrawLine3D(s_TopRight, s_BottomRight, p_Color, p_Color);
+        p_Renderer->DrawLine3D(s_BottomRight, s_BottomLeft, p_Color, p_Color);
+        p_Renderer->DrawLine3D(s_BottomLeft, s_TopLeft, p_Color, p_Color);
+    }
 }
 
 AimAssist::~AimAssist() {
@@ -617,8 +732,41 @@ void AimAssist::OnDrawUI(bool) {
     }
 }
 
+// Render thread. ModSDK::OnPresent only runs OnDraw3D while the SDK UI is visible, so F11 hides the boxes too.
+// ImGui draw lists would also hide with F11, and are faded to 30% alpha while the SDK panel is closed.
+void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
+    if (!m_EspEnabled.load()) {
+        return;
+    }
+
+    EspFrame s_Frame;
+    SVector4 s_Color;
+
+    {
+        std::scoped_lock s_Lock(m_EspMutex);
+        s_Frame = m_EspFrame;
+        s_Color = SVector4(m_EspColor[0], m_EspColor[1], m_EspColor[2], m_EspColor[3]);
+    }
+
+    if (std::chrono::steady_clock::now() - s_Frame.m_Time > c_EspFrameMaxAge) {
+        return;
+    }
+
+    const std::optional<RenderCameraAxes> s_Axes = ReadRenderCameraAxes();
+
+    if (!s_Axes) {
+        return;
+    }
+
+    for (size_t i = 0; i < s_Frame.m_Count; ++i) {
+        DrawEspBox(p_Renderer, s_Frame.m_FootPositions[i], *s_Axes, s_Color);
+    }
+}
+
 // Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.
 void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
+    DrawEspBoxes(p_Renderer);
+
     if (!m_ShowWindow.load()) {
         return;
     }

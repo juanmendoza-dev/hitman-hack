@@ -22,7 +22,7 @@ that are in view, and F2, a cheap guard against skewed boxes. The Lows can ride 
 | F2 | Medium | `AimAssist.cpp:502-503` (used at 575, 586-591) | The mod reads `m_Constants.cameraRight/Up` a second time and assumes they equal the values `DirectXTKRenderer::OnPresent` built `m_View` from (`DirectXTKRenderer.cpp:105-115`). Nobody has checked whether the game rewrites these constants from another thread during Present. If it does, the plane is no longer at constant view depth and the corners miss their targets. In my float32 simulation that is 13 px for a 3° camera turn between the two reads and 45 px for 10°: a skewed box that still looks plausible, during fast pans. | After building the corners, re-project each with `WorldToScreen` and skip the box if any corner is more than about 1 px off its target. That turns a silent skew into a visible "boxes drawn" < "in range". |
 | F3 | Low | `AimAssist.cpp:39`, `768` | When play mode stops (pause, loading, menu), the last frame is still drawn for up to 200 ms. The spec says "draw nothing" there. With the camera constants changing under it (loading camera), a few frames of wrong boxes can flash. | Accept it and note it in the spec, or shorten the window to about 100 ms. A clean fix needs a play-mode signal on the render thread, which the SDK doesn't provide. |
 | F4 | Low | `AimAssist.cpp:778`, `687-688`; report section 8, step 5 | "Alive NPCs in range" is the candidate count, capped at 100, and it includes NPCs off screen. Test step 5 says "N should drop by one" after a kill. If N sits at 100, it won't drop, so the `IsAlive` pass/fail check passes or fails for the wrong reason. | In the test script, lower the slider until N is below 100 before the kill check, or show "100+" when the cap is hit. |
-| F5 | Low | `AimAssist.cpp:692-699` | Ctrl+click text entry on the slider could store NaN ("nan" parses as a float, and a NaN slips past min/max clamping). Then `offset² > NaN` is always false, so the distance cap is off and `IsAlive` runs on every actor. Not verified against the vendored ImGui: only its headers are in the build tree. | Store the slider value only when it is finite. |
+| F5 | Low | `AimAssist.cpp:692-699` | Hardening only, probably unreachable. If a NaN ever reached `m_EspMaxDistance`, `offset² > NaN` would always be false, so the distance cap would be off and `IsAlive` would run on every actor. Recent ImGui filters Ctrl+click entry on float sliders to number characters, and `AlwaysClamp` pins ±inf to 10 or 200, so typing one in is unlikely. Not verified against the vendored ImGui: only its headers are in the build tree. | Store the slider value only when it is finite. |
 
 **Pre-existing, outside the diff, not counted in the verdict:** unloading the mod races the game thread. The render
 thread is safe: `ModLoader::UnloadMod` takes the unique lock (`ModLoader.cpp:334`), and `OnDraw3D`/`OnDrawUI` run
@@ -139,7 +139,7 @@ Edge cases:
 | Spec item | Result |
 |---|---|
 | Default off | OK (`AimAssist.h:76`) |
-| Slider 10 to 200 m, default 60, typed values clamped | OK (`AimAssist.h:77`, cpp 694-699, `AlwaysClamp`); see F5 for NaN |
+| Slider 10 to 200 m, default 60, typed values clamped | OK (`AimAssist.h:77`, cpp 694-699, `AlwaysClamp`); F5 is hardening only |
 | Colour default red (1, 0, 0, 1) | OK (`AimAssist.h:80`) |
 | Dead skipped | Via `IsAlive` (256); dead case unverified in game |
 | Distance check before `IsAlive`, squared | OK: `\|\|` short-circuits on the squared test first (256) |

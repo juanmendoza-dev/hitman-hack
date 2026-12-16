@@ -170,16 +170,19 @@ Game folder `R` = `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail
 4. Create `R\mods.ini` with:
    ```ini
    [sdk]
+   console_key = 0x52
    crash_reporting = false
    disable_update_check = true
 
    [AimAssist]
    ```
+   `console_key = 0x52` makes Insert open the SDK panel instead of `~` (user's choice). The SDK compares only the
+   8-bit scan code (`ImGuiRenderer.cpp:1293`), so Numpad 0 with NumLock off (same code, no extended flag) also opens it.
    `crash_reporting = false` skips the first-run dialog and stops crash reports being sent to the SDK developers
    (that would need `crashpad_handler.exe`, which is left out on purpose). `disable_update_check = true` stops the
    SDK asking `api.github.com` for a newer SDK at start. `[AimAssist]` enables the mod (one section per enabled mod).
 5. Start the game offline (for example with the network disconnected) and continue offline when the game offers it.
-   Open the SDK panel with `~` (`^` on QWERTZ) and click "AIM ASSIST PROBE".
+   Open the SDK panel with Insert and click "AIM ASSIST PROBE".
 
 To uninstall (README): delete `R\dinput8.dll`. To remove everything, also delete `ZHMModSDK.dll`,
 `ResourceLib_HM3.dll`, the `mods` folder, `mods.ini` and `ZHMModLoader.log` from `R`.
@@ -189,7 +192,7 @@ To uninstall (README): delete `R\dinput8.dll`. To remove everything, also delete
 Offline, a Hitman 1 mission (Paris or Sapienza). The spec's list, with what I learned added in *italics*.
 
 1. Start the game offline, load a mission, open the SDK menu, enable the AimAssist probe window.
-   *Open the SDK panel with `~` (`^` on QWERTZ); F11 shows or hides the SDK UI. Click "AIM ASSIST PROBE". Close the
+   *Open the SDK panel with Insert; F11 shows or hides the SDK UI. Click "AIM ASSIST PROBE". Close the
    SDK panel: the window stays on screen while you play. The first line should read "Status: live".*
 2. Walk around: player and camera position change. Camera is near the player (a few metres, third-person).
 3. Turn the camera: forward vector changes, stays unit length (about 1.0), points where you look.
@@ -213,7 +216,7 @@ Offline, a Hitman 1 mission (Paris or Sapienza). The spec's list, with what I le
    stay on "no game update". Pass = no crash, and no old actor rows or markers left after loading.*
 8. Press the dump button once, paste the log lines back to Agent 0.
    *Open the SDK panel so the window takes mouse input, then click "Dump snapshot to log". The lines start with
-   `[AimAssist]` and appear in the SDK console (`~`) and in `ZHMModLoader.log`, written to the game's working folder
+   `[AimAssist]` and appear in the SDK console (Insert) and in `ZHMModLoader.log`, written to the game's working folder
    (normally `Retail`; search the `HITMAN 3` folder if it isn't there). The SDK truncates that file at every game
    start, so copy the lines before relaunching.*
 

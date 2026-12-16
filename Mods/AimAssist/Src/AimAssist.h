@@ -434,6 +434,8 @@ private:
     bool ReadAimKey();
     AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);
     void DrawAimKeyState();
+    void HandlePanicKey();
+    void ReadGameAimKey();
     void DrawNudgeWindow();
     void DrawLookInputs();
     void DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice);
@@ -517,8 +519,11 @@ private:
     // Our own right-mouse action, added with AddBindings. Game thread only: ZInputAction::Digital updates its
     // m_pkMap and m_iSeq.
     ZInputAction m_AimKeyAction { "AimAssistAimKey" };
-    std::atomic<bool> m_AimKeyBound = false;
+    ZInputAction m_PanicKeyAction { "AimAssistPanicKey" }; // added by the same AddBindings call
+    ZInputAction m_GameAimAction { "eIAKBMAim" }; // the game's own, read-only cross-check (review F7)
+    std::atomic<bool> m_AimKeyBound = false; // both of our actions
     std::atomic<AimKeyState> m_AimKeyState = AimKeyState::NotRead;
+    std::atomic<AimKeyState> m_GameAimState = AimKeyState::NotRead;
     // From OnDrawUI. OnDrawUI doesn't run while F11 hides the SDK UI, so this can be stale; stale "true" only blocks.
     std::atomic<bool> m_UiHasFocus = false;
 

@@ -59,7 +59,9 @@ namespace {
     constexpr std::string_view c_DefaultVerticalName = "eIAKBMLookVertical";
 
     // Same grammar as FreeCam's bindings (FreeCam.cpp:136-140); mb2 is right mouse (FreeCam.cpp:628, "RMB" at :68).
-    constexpr const char* c_AimKeyBindings = "AimAssistInput={AimAssistAimKey=hold(ms,mb2);};";
+    // One AddBindings call: right mouse (hold) for the nudge test and the aimbot, End (tap) as the aimbot's panic key.
+    constexpr const char* c_AimKeyBindings =
+        "AimAssistInput={AimAssistAimKey=hold(ms,mb2);AimAssistPanicKey=tap(kb,end);};";
 
     // Nudge test numbers, spec section 5 part 2 unless noted.
     // Review F5: a published delta stays fresh for about 1.5 game frames (measured), within these bounds, so one value
@@ -1311,7 +1313,9 @@ void AimAssist::OnEngineInitialized() {
         m_AimKeyBound.store(ZInputActionManager::AddBindings(c_AimKeyBindings));
     }
 
-    Logger::Info("[AimAssist] aim key binding (hold right mouse): {}", m_AimKeyBound.load() ? "added" : "failed");
+    Logger::Info(
+        "[AimAssist] key bindings (hold right mouse, tap End for panic): {}", m_AimKeyBound.load() ? "added" : "failed"
+    );
 }
 
 void AimAssist::OnDrawMenu() {
@@ -1345,6 +1349,8 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
 
     HarvestLookInputs(s_Now, s_Frame.m_AimKey.m_Held);
     UpdateNudge(s_Frame);
+    HandlePanicKey();
+    ReadGameAimKey();
     UpdateAimbot(s_Frame);
 
     const bool s_EspEnabled = m_EspEnabled.load();
@@ -1856,6 +1862,38 @@ bool AimAssist::ReadAimKey() {
     m_AimKeyState.store(!s_Read ? AimKeyState::NotRead : s_Held ? AimKeyState::Held : AimKeyState::Released);
 
     return s_Held;
+}
+
+// Game thread, every frame while the aimbot is on (so with it off, End does nothing). Spec: the panic key switches the
+// toggle off and stops any turn. Digital is called with our own ZInputAction only.
+void AimAssist::HandlePanicKey() {
+    if (!m_AimKeyBound.load() || !m_AimbotEnabled.load() ||
+        !Functions::ZInputAction_Digital->Call(&m_PanicKeyAction, -1)) {
+        return;
+    }
+
+    m_AimbotEnabled.store(false);
+
+    if (IsAimbotActive(m_Aimbot.m_Status.m_Phase)) {
+        StopAimbot("stopped: panic key (End)", "Aimbot unticked");
+    }
+    else {
+        m_Aimbot.m_Status.m_Phase = AimbotPhase::Stopped;
+        m_Aimbot.m_Status.m_Message = "panic key (End)";
+        m_Aimbot.m_Status.m_Detail = "Aimbot unticked";
+    }
+}
+
+// Game thread, while the AIMBOT window is open. Review F7: the game's own aim action, shown next to ours as a
+// cross-check only; nothing acts on it.
+void AimAssist::ReadGameAimKey() {
+    if (!m_ShowAimbotWindow.load()) {
+        m_GameAimState.store(AimKeyState::NotRead);
+        return;
+    }
+
+    const bool s_Held = Functions::ZInputAction_Digital->Call(&m_GameAimAction, -1);
+    m_GameAimState.store(s_Held ? AimKeyState::Held : AimKeyState::Released);
 }
 
 // Game thread, once per frame. Review F3: while the SDK panel has focus the game's input is off and the key reads
@@ -3080,6 +3118,18 @@ void AimAssist::DrawAimbotControls() {
         ImGui::TextUnformatted("Aim key binding failed (see log): the aimbot can't run.");
     }
 
+    switch (m_GameAimState.load()) {
+        case AimKeyState::Held:
+            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only) held: yes");
+            break;
+        case AimKeyState::Released:
+            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only) held: no");
+            break;
+        default:
+            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only): not read (no game update)");
+            break;
+    }
+
     const int s_Horizontal = m_HorizontalChoice.load();
     const int s_Vertical = m_VerticalChoice.load();
     const bool s_IsReady = s_IsBound && FindReadyName(s_Horizontal) && FindReadyName(s_Vertical) &&
@@ -3105,6 +3155,7 @@ void AimAssist::DrawAimbotControls() {
 
     ImGui::TextUnformatted("While ticked: close the panel, then hold right mouse. One lock per press, on the head");
     ImGui::TextUnformatted("nearest the crosshair inside the cone. Sliders apply from the next press.");
+    ImGui::TextUnformatted("Panic key: End (unticks Aimbot and stops any turn).");
 
     DrawClampedSlider("FOV half-angle (deg)", m_AimbotFovDeg, c_AimbotMinFovDeg, c_AimbotMaxFovDeg, "%.0f");
     DrawClampedSlider("Range (m from 47)", m_AimbotRange, c_AimbotMinRange, c_AimbotMaxRange, "%.0f");

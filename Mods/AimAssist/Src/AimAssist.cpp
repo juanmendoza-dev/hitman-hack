@@ -691,10 +691,11 @@ void AimAssist::DrawEspWindow() {
 
         float s_MaxDistance = m_EspMaxDistance.load();
 
+        // A NaN cap would make every squared-distance test false, so IsAlive would run on every actor.
         if (ImGui::SliderFloat(
             "Max distance", &s_MaxDistance, c_EspMinDistance, c_EspMaxDistanceLimit, "%.0f m",
             ImGuiSliderFlags_AlwaysClamp
-        )) {
+        ) && std::isfinite(s_MaxDistance)) {
             m_EspMaxDistance.store(s_MaxDistance);
         }
 

@@ -56,6 +56,22 @@ struct EspFrame {
     std::array<SVector3, c_EspMaxTargets> m_FootPositions;
 };
 
+// One alive actor within range, from the shared per-frame pass (ESP and aimbot). m_Id is the ZActor's address as a
+// number: compared between frames to find the same actor again, never turned back into a pointer.
+struct ActorSample {
+    SVector3 m_Foot;
+    float m_PlayerDistanceSquared = 0.f;
+    uintptr_t m_Id = 0;
+};
+
+// Game thread only. Rebuilt every frame the ESP or the aimbot needs it.
+struct ActorFrame {
+    bool m_Valid = false; // player, camera and actor array were all there
+    SVector3 m_PlayerFoot;
+    size_t m_Count = 0;
+    std::array<ActorSample, c_EspMaxTargets> m_Actors;
+};
+
 // Analog action names the look-input finder can hold. Fixed size, so the ZInputAction::Analog detour never allocates.
 constexpr size_t c_LookInputSlotCount = 64;
 // 47 characters plus the terminating NUL.
@@ -301,7 +317,7 @@ private:
     void OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent);
     bool UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now);
     ProbeSnapshot CopyLiveSnapshot();
-    void UpdateEspFrame();
+    void UpdateEspFrame(float p_MaxDistance);
     void DrawEspWindow();
     void DrawEspBoxes(IRenderer* p_Renderer);
 
@@ -408,6 +424,7 @@ private:
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(50)).count();
 
     // Game thread only.
+    ActorFrame m_ActorFrame;
     NudgeRun m_Nudge;
     std::chrono::steady_clock::time_point m_LastFrameUpdate;
     float m_FrameSeconds = 1.f / 60.f; // smoothed game-thread frame time

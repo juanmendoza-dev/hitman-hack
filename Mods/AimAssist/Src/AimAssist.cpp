@@ -318,20 +318,21 @@ namespace {
         }
     }
 
-    std::optional<SVector3> ReadPlayerPosition() {
+    // Game thread. The player's spatial entity, if it has a finite position. Valid only inside this frame's call.
+    const ZSpatialEntity* ReadPlayerSpatial() {
         const auto s_Player = SDK()->GetLocalPlayer();
 
         if (!s_Player) {
-            return std::nullopt;
+            return nullptr;
         }
 
         const auto* s_Spatial = s_Player.m_entityRef.QueryInterface<ZSpatialEntity>();
 
         if (!s_Spatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {
-            return std::nullopt;
+            return nullptr;
         }
 
-        return s_Spatial->m_mTransform.Trans;
+        return s_Spatial;
     }
 
     bool IsNudgeActive(NudgePhase p_Phase) {
@@ -660,14 +661,17 @@ namespace {
         "EspFrame must hold the whole actor array"
     );
 
-    // Game thread. One pass over the activated actors, in array order, keeping every alive one in range; the box cap
-    // is applied when drawing. Squared distance to the player comes before the IsAlive call. No player, camera or
-    // valid actor array: empty frame.
-    void CollectEspTargets(float p_MaxDistance, EspFrame& p_Frame) {
-        const std::optional<SVector3> s_PlayerPosition = ReadPlayerPosition();
+    // Game thread. One pass over the activated actors, in array order, keeping every alive one within p_MaxDistance
+    // of the player (feet), for the ESP and the aimbot. Squared distance to the player comes before the IsAlive call.
+    // The player's own entity is skipped. No player, camera or valid actor array: empty frame, m_Valid false.
+    void CollectActors(float p_MaxDistance, ActorFrame& p_Frame) {
+        p_Frame.m_Valid = false;
+        p_Frame.m_Count = 0;
+
+        const ZSpatialEntity* s_PlayerSpatial = ReadPlayerSpatial();
         const ZActorManager* s_Manager = Globals::ActorManager;
 
-        if (!s_PlayerPosition || !Functions::GetCurrentCamera->Call() || !s_Manager) {
+        if (!s_PlayerSpatial || !Functions::GetCurrentCamera->Call() || !s_Manager) {
             return;
         }
 
@@ -678,25 +682,32 @@ namespace {
             return;
         }
 
+        const SVector3 s_PlayerPosition = s_PlayerSpatial->m_mTransform.Trans;
         const float s_MaxDistanceSquared = p_MaxDistance * p_MaxDistance;
 
-        for (size_t i = 0; i < s_ActorCount && p_Frame.m_Count < p_Frame.m_FootPositions.size(); ++i) {
+        p_Frame.m_Valid = true;
+        p_Frame.m_PlayerFoot = s_PlayerPosition;
+
+        for (size_t i = 0; i < s_ActorCount && p_Frame.m_Count < p_Frame.m_Actors.size(); ++i) {
             const auto& s_Entry = s_Actors[i];
             const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry);
 
             // FindActorSpatial returns null when the entry's ZActor pointer is null, so IsAlive below has an actor.
-            if (!s_Spatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {
+            if (!s_Spatial || s_Spatial == s_PlayerSpatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {
                 continue;
             }
 
             const SVector3 s_Position = s_Spatial->m_mTransform.Trans;
-            const SVector3 s_Offset = s_Position - *s_PlayerPosition;
+            const SVector3 s_Offset = s_Position - s_PlayerPosition;
+            const float s_DistanceSquared = s_Offset.Dot(s_Offset);
 
-            if (s_Offset.Dot(s_Offset) > s_MaxDistanceSquared || !s_Entry.m_pInterfaceRef->IsAlive()) {
+            if (!(s_DistanceSquared <= s_MaxDistanceSquared) || !s_Entry.m_pInterfaceRef->IsAlive()) {
                 continue;
             }
 
-            p_Frame.m_FootPositions[p_Frame.m_Count++] = s_Position;
+            p_Frame.m_Actors[p_Frame.m_Count++] = ActorSample {
+                s_Position, s_DistanceSquared, reinterpret_cast<uintptr_t>(s_Entry.m_pInterfaceRef)
+            };
         }
     }
 
@@ -1119,8 +1130,12 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     HarvestLookInputs(s_Now, s_Frame.m_AimKey.m_Held);
     UpdateNudge(s_Frame);
 
-    if (m_EspEnabled.load()) {
-        UpdateEspFrame();
+    const bool s_EspEnabled = m_EspEnabled.load();
+    const float s_EspMaxDistance = m_EspMaxDistance.load();
+
+    if (s_EspEnabled) {
+        CollectActors(s_EspMaxDistance, m_ActorFrame);
+        UpdateEspFrame(s_EspMaxDistance);
     }
 
     if (!m_ShowWindow.load()) {
@@ -1167,11 +1182,20 @@ bool AimAssist::UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now) {
     return s_FrameGap;
 }
 
-void AimAssist::UpdateEspFrame() {
+// Game thread. The ESP's part of this frame's actors: those within its own range, in the same order.
+void AimAssist::UpdateEspFrame(float p_MaxDistance) {
     EspFrame s_Frame;
     s_Frame.m_Time = std::chrono::steady_clock::now();
 
-    CollectEspTargets(m_EspMaxDistance.load(), s_Frame);
+    const float s_MaxDistanceSquared = p_MaxDistance * p_MaxDistance;
+
+    for (size_t i = 0; i < m_ActorFrame.m_Count && s_Frame.m_Count < s_Frame.m_FootPositions.size(); ++i) {
+        const ActorSample& s_Actor = m_ActorFrame.m_Actors[i];
+
+        if (s_Actor.m_PlayerDistanceSquared <= s_MaxDistanceSquared) {
+            s_Frame.m_FootPositions[s_Frame.m_Count++] = s_Actor.m_Foot;
+        }
+    }
 
     std::scoped_lock s_Lock(m_EspMutex);
     m_EspFrame = s_Frame;

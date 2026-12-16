@@ -1,6 +1,6 @@
 # Spec: aimbot v1 (head, hold right mouse)
 
-Status: DRAFT 2026-12-16, written by Agent 0. Needs the user's OK on the "Questions" at the end. Offline, single-player only.
+Status: APPROVED by the user 2026-12-16 (answers at the end). Written by Agent 0. Offline, single-player only.
 
 ## What it does
 
@@ -107,9 +107,40 @@ support, saving settings, target switching while held, ignoring civilians or gua
    - Change head height slider: "x" moves.
 4. Report what the "x" does on a seated NPC and a dead NPC (answers the corpse `IsAlive` and head-height questions).
 
-## Questions for the user
+## Target filter (user decision 2026-12-16)
 
-1. Defaults: FOV 15 deg half-angle, range 50 m, strength 0.3, panic key End. OK?
-2. Gain cached across presses (fewer visible jerks) or measured every press (already proven)? Recommended: cached.
-3. Lock on press (recommended) or re-pick the nearest every frame while held?
-4. Target civilians and guards alike (default), or add an "ignore civilians" tickbox?
+- UI combo "Aim at": **Everyone** (default), **Hostiles only** (guards and targets), **Civilians only**. Applies to
+  the candidate test above.
+- No confirmed read exists for "hostile or civilian". Agent 1 researches it in the SDK source (actor/character type,
+  affiliation, or a flag in `ZActor`/`ZHM5Actor`), uses it only if it reads cleanly on a live actor, and says how
+  sure it is. If there is no safe read: ship with Everyone only, show the other two greyed out with "not available",
+  and report. Do not guess offsets. The probe/dump window may get an extra read-only line so the user can check the
+  read on a guard and a civilian in-game.
+
+## Fixes carried over from the Agent 2 review of the nudge test (`docs/reviews/aim-nudge-test.md`)
+
+All apply to the aimbot's code, which reuses the same machinery:
+
+- F1: cap u_ref (and so `u`) so one frame never turns the view more than 0.5 deg. During a calibration pulse, stop
+  sending once that axis has turned 2 deg, and compute g from the input actually sent. Stop sampling u_ref while the
+  aim key is held. In the closed loop clamp u to min(u_ref, 0.5 deg / |g|).
+- F2: before each calibration pulse hold 0 for 3 frames and measure drift per frame. Subtract it from the pulse
+  turn. "Not consumed" unless corrected turn >= max(0.05, 3 * |drift over 9 frames|). Add a tracking stop: error
+  shrank under 10% in 30 loop frames, input not consumed. Log the drift. Note the in-game nudge worked without
+  this, it is a guard against a false result, not a known failure.
+- F3: don't update the "was held" flag while the SDK panel has focus, so closing the panel while holding right
+  mouse doesn't start a new lock.
+- F4: names cut at 47 bytes are never matched or given a slot.
+- F5: tie the delta's freshness window to the measured frame time (about 1.5 frames) instead of a fixed 50 ms.
+  Show calls per frame in the dump.
+- F7: add a second, read-only "aim held" line from the game's own `eIAKBMAim` via `Digital` (as Clumsy does with
+  `eIAKBMCover`, `Clumsy.cpp:209-210`). The `mb2` binding worked in-game (47 aimed normally, readout correct), so
+  keep it as the trigger. The second line is only a cross-check.
+- F6: keep "don't unload or reload AimAssist mid-session" in the test notes.
+
+## Answers from the user (2026-12-16)
+
+1. Defaults OK: FOV 15 deg half-angle, range 50 m, strength 0.3, panic key End.
+2. Gain caching: a small jerk is fine. Use the cached gain (re-measure on a new scene or when the growth stop trips).
+3. Lock on press, not re-pick while held.
+4. Target filter is a UI option, see "Target filter" above. Default Everyone.

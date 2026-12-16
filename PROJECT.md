@@ -103,7 +103,7 @@ Open decisions and next steps:
    Still unseen in-game: `IsAlive` on a corpse, `DrawLine3D` on this install, whether the F2 guard ever fires.
    **UPDATE 2026-12-16 evening: `aimtest` build installed, ESP tested by the user and works** (N 12, M 6, boxes
    sit on NPCs; `DrawLine3D` confirmed). Still unconfirmed: corpse `IsAlive`, F2 guard, 200 m crowd. Nudge test
-   nudge test ran: look names seen (`eIAKBMLookHorizontal/Vertical`), the camera turned to the target in 0.26 s with no overshoot (gain about -0.06 deg per unit). Approach A works. Open: aim-key readout, 47 aiming normally, steps 5 to 7. Log copy in `docs/logs/`. Backup of the old probe DLL: `Retail\AimAssist.dll.bak-probe`.
+   nudge test ran: look names seen (`eIAKBMLookHorizontal/Vertical`), the camera turned to the target in 0.26 s with no overshoot (gain about -0.06 deg per unit). Approach A works. User confirmed everything ran fine (aim key, 47 aiming, steps 5 to 7). Log copy in `docs/logs/`. Backup of the old probe DLL: `Retail\AimAssist.dll.bak-probe`.
 6. Head position research done (`docs/specs/head-position-research.md`): the SDK has no bone lookup. Plan: head =
    foot + 1.65 m, skip dead NPCs; the `CalculateBounds` box top is worth one in-game test (DebugMod "Render position
    boxes" on a seated NPC, or a probe marker). Real bone data would need a disassembler or an offsets list for
@@ -118,6 +118,11 @@ Open decisions and next steps:
 8. Next: Agent 1 builds the nudge test (prompt `docs/handoff-prompts/agent-1-aim-nudge-test.md`, branch
    `aimtest` off `esp`), then Agent 2 reviews it (hook plus changed input values: yes), then the user tests at home
    (spec section 5). The aimbot spec is drafted after the result.
+
+9. 2026-12-16: Agent 2 reviewed the nudge test (`docs/reviews/aim-nudge-test.md`): FIX THEN OK (F1 u_ref cap, F2 drift,
+   five Lows). The nudge ran fine in-game anyway. Aimbot v1 spec approved (`docs/specs/aimbot.md`, user answers at
+   its end, includes a target-filter UI option). Next: Agent 1 builds it on branch `aimbot` (prompt
+   `docs/handoff-prompts/agent-1-aimbot.md`), then Agent 2 reviews, then install and test.
 
 ## Environment (as of 2026-12-16)
 

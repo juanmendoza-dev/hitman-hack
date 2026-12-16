@@ -185,7 +185,7 @@ Game folder `R` = `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail
    Open the SDK panel with Insert and click "AIM ASSIST PROBE".
 
 To uninstall (README): delete `R\dinput8.dll`. To remove everything, also delete `ZHMModSDK.dll`,
-`ResourceLib_HM3.dll`, the `mods` folder, `mods.ini` and `ZHMModLoader.log` from `R`.
+`ResourceLib_HM3.dll`, the `mods` folder, `mods.ini` from `R`, and `ZHMModLoader.log` from the `HITMAN 3` folder (one level above `R`).
 
 ## 7. In-game test script
 
@@ -217,7 +217,7 @@ Offline, a Hitman 1 mission (Paris or Sapienza). The spec's list, with what I le
 8. Press the dump button once, paste the log lines back to Agent 0.
    *Open the SDK panel so the window takes mouse input, then click "Dump snapshot to log". The lines start with
    `[AimAssist]` and appear in the SDK console (Insert) and in `ZHMModLoader.log`, written to the game's working folder
-   (normally `Retail`; search the `HITMAN 3` folder if it isn't there). The SDK truncates that file at every game
+   (found at `HITMAN 3\ZHMModLoader.log`, the game root, not `Retail`). The SDK truncates that file at every game
    start, so copy the lines before relaunching.*
 
 Also check:
@@ -227,3 +227,22 @@ Also check:
   near NPCs first exercises `m_activatedActors`, `m_sActorName` and `IsAlive`.
 
 Any failed check means that offset or convention is wrong. Report which one, using the table in section 4.
+
+## 8. In-game test result (2026-12-16)
+
+- **User reports all eight checks in section 7 passed**, offline, no crash.
+- **Game version at test time was 3.300.1.0, not 3.300.0.0.** Steam updated `HITMAN3.exe` at 2026-12-16 00:19:21,
+  one minute after the install and before the test. Now: size 41,930,632 bytes, SHA-256
+  `2856380E426639AF0F3326140CC8081CD08B943FFAB002FED2F5AEF0FDF24F8F`, file version 3.300.1.0.
+  `docs/version-check.md` still describes 3.300.0.0. So the probe's offsets passed on **3.300.1.0**, with an SDK
+  built from `a3e3621f` (made for 3.300.0.0).
+- **No dump numbers yet.** `HITMAN 3\ZHMModLoader.log` (the game root, not `Retail`) had no `[AimAssist]` lines
+  when read at 00:34. The SDK truncates it at every launch, and the game had been started again at about 00:30.
+- Other log lines, none affecting the probe:
+  - `Could not locate address for function 'ZWorldInventory_DestroyItem'`: the 3.300.1.0 change the version
+    check predicted. Only the Editor mod uses it (not installed). Upstream `d5aa0173` updates this pattern.
+  - `Could not patch SetUnhandledExceptionFilter. Crash reporting will not work.` A `PatchCode` pattern, probably
+    not covered by the version check's scan. Crash reporting is off anyway.
+  - EOS (Epic Games build only) and "No SMF deployment found" (Simple Mod Framework not installed): expected.
+- For Agent 0: record the probed offsets against 3.300.1.0, and decide whether to move the SDK base to `d5aa0173`
+  and re-run `tools/verify_patterns.py`, as `docs/version-check.md` recommends after an update.

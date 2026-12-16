@@ -827,6 +827,34 @@ namespace {
         );
     }
 
+    // Render thread, on a dump button.
+    void LogTrace(const std::vector<TraceRow>& p_Trace) {
+        Logger::Info(
+            "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v):",
+            p_Trace.size()
+        );
+
+        for (const TraceRow& s_Row : p_Trace) {
+            Logger::Info(
+                "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g}", s_Row.m_Seconds, s_Row.m_Phase,
+                s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""), FormatMeasured(s_Row.m_ErrorPitch, ""),
+                s_Row.m_OutputHorizontal, s_Row.m_OutputVertical
+            );
+        }
+    }
+
+    // Render thread. Only ever stores a finite value inside the slider's range.
+    void DrawClampedSlider(
+        const char* p_Label, std::atomic<float>& p_Value, float p_Min, float p_Max, const char* p_Format
+    ) {
+        float s_Value = p_Value.load();
+
+        if (ImGui::SliderFloat(p_Label, &s_Value, p_Min, p_Max, p_Format, ImGuiSliderFlags_AlwaysClamp) &&
+            std::isfinite(s_Value)) {
+            p_Value.store(std::clamp(s_Value, p_Min, p_Max));
+        }
+    }
+
     static_assert(
         sizeof(decltype(ZActorManager::m_activatedActors)::m_data) / sizeof(TEntityRef<ZActor>) == c_EspMaxTargets,
         "EspFrame must hold the whole actor array"
@@ -1298,6 +1326,10 @@ void AimAssist::OnDrawMenu() {
     if (ImGui::Button(ICON_MD_MOUSE " AIM NUDGE TEST")) {
         m_ShowNudgeWindow.store(!m_ShowNudgeWindow.load());
     }
+
+    if (ImGui::Button(ICON_MD_MY_LOCATION " AIMBOT")) {
+        m_ShowAimbotWindow.store(!m_ShowAimbotWindow.load());
+    }
 }
 
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
@@ -1462,6 +1494,10 @@ void AimAssist::OnDrawUI(bool p_HasFocus) {
         DrawNudgeWindow();
     }
 
+    if (m_ShowAimbotWindow.load()) {
+        DrawAimbotWindow();
+    }
+
     if (!m_ShowWindow.load()) {
         return;
     }
@@ -1521,6 +1557,7 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
 void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
     DrawEspBoxes(p_Renderer);
     DrawNudgeMarker(p_Renderer);
+    DrawAimbotMarker(p_Renderer);
 
     if (!m_ShowWindow.load()) {
         return;
@@ -1869,17 +1906,8 @@ void AimAssist::DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice) {
     ImGui::EndCombo();
 }
 
-// Render thread. The checkbox can't be ticked until both names, u_ref and the binding are there; it can always be
-// unticked. The game thread checks the same things again when a press starts a nudge.
-void AimAssist::DrawNudgeControls() {
-    DrawNameCombo("Horizontal look name", m_HorizontalChoice);
-    DrawNameCombo("Vertical look name", m_VerticalChoice);
-
-    if (!m_AimKeyBound.load()) {
-        ImGui::TextUnformatted("Aim key binding failed (see log): the nudge test can't run.");
-        return;
-    }
-
+// Render thread. Our right-mouse action as the game thread last read it.
+void AimAssist::DrawAimKeyState() {
     switch (m_AimKeyState.load()) {
         case AimKeyState::Held:
             ImGui::TextUnformatted("Aim key (right mouse) held: yes");
@@ -1891,6 +1919,20 @@ void AimAssist::DrawNudgeControls() {
             ImGui::TextUnformatted("Aim key (right mouse) held: not read (no game update)");
             break;
     }
+}
+
+// Render thread. The checkbox can't be ticked until both names, u_ref and the binding are there; it can always be
+// unticked. The game thread checks the same things again when a press starts a nudge.
+void AimAssist::DrawNudgeControls() {
+    DrawNameCombo("Horizontal look name", m_HorizontalChoice);
+    DrawNameCombo("Vertical look name", m_VerticalChoice);
+
+    if (!m_AimKeyBound.load()) {
+        ImGui::TextUnformatted("Aim key binding failed (see log): the nudge test can't run.");
+        return;
+    }
+
+    DrawAimKeyState();
 
     const int s_Horizontal = m_HorizontalChoice.load();
     const int s_Vertical = m_VerticalChoice.load();
@@ -1900,8 +1942,13 @@ void AimAssist::DrawNudgeControls() {
 
     ImGui::BeginDisabled(!s_IsEnabled && !s_IsReady);
 
+    // The nudge test and the aimbot share the look output, so ticking one unticks the other.
     if (ImGui::Checkbox("Nudge test", &s_IsEnabled)) {
         m_NudgeEnabled.store(s_IsEnabled);
+
+        if (s_IsEnabled) {
+            m_AimbotEnabled.store(false);
+        }
     }
 
     ImGui::EndDisabled();
@@ -2475,18 +2522,7 @@ void AimAssist::LogNudge() {
         s_Result.m_CalibrationMouseInput, s_Result.m_LoopMouseInput
     );
     LogOutputLifetime();
-    Logger::Info(
-        "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v):",
-        s_Trace.size()
-    );
-
-    for (const TraceRow& s_Row : s_Trace) {
-        Logger::Info(
-            "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g}", s_Row.m_Seconds,
-            s_Row.m_Phase, s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""),
-            FormatMeasured(s_Row.m_ErrorPitch, ""), s_Row.m_OutputHorizontal, s_Row.m_OutputVertical
-        );
-    }
+    LogTrace(s_Trace);
 }
 
 // Render thread. The x sits at the nudge target from the end of settling until right mouse is let go.
@@ -2997,5 +3033,220 @@ void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_cloc
                 m_Aimbot.m_OutputVertical
             }
         );
+    }
+}
+
+AimbotStatus AimAssist::CopyAimbotStatus() {
+    std::scoped_lock s_Lock(m_AimbotMutex);
+    return m_AimbotStatus;
+}
+
+void AimAssist::DrawAimbotWindow() {
+    bool s_ShowWindow = true;
+
+    ImGui::PushFont(SDK()->GetImGuiBlackFont());
+    const bool s_IsExpanded = ImGui::Begin(ICON_MD_MY_LOCATION " AIMBOT", &s_ShowWindow);
+    ImGui::PushFont(SDK()->GetImGuiRegularFont());
+
+    if (s_IsExpanded) {
+        DrawAimbotControls();
+    }
+
+    ImGui::PopFont();
+    ImGui::End();
+    ImGui::PopFont();
+
+    if (!s_ShowWindow) {
+        m_ShowAimbotWindow.store(false);
+    }
+}
+
+// Render thread. Same readiness rule as the nudge test: the toggle can't be ticked until both names, u_ref and the
+// binding are there, and can always be unticked.
+void AimAssist::DrawAimbotControls() {
+    if (ImGui::CollapsingHeader("Look inputs (pick both names and measure u_ref once per session)")) {
+        DrawLookInputs();
+        DrawNameCombo("Horizontal look name", m_HorizontalChoice);
+        DrawNameCombo("Vertical look name", m_VerticalChoice);
+        ImGui::Separator();
+    }
+
+    const bool s_IsBound = m_AimKeyBound.load();
+
+    if (s_IsBound) {
+        DrawAimKeyState();
+    }
+    else {
+        ImGui::TextUnformatted("Aim key binding failed (see log): the aimbot can't run.");
+    }
+
+    const int s_Horizontal = m_HorizontalChoice.load();
+    const int s_Vertical = m_VerticalChoice.load();
+    const bool s_IsReady = s_IsBound && FindReadyName(s_Horizontal) && FindReadyName(s_Vertical) &&
+        s_Horizontal != s_Vertical && m_URef.load() > 0.f;
+    bool s_IsEnabled = m_AimbotEnabled.load();
+
+    ImGui::BeginDisabled(!s_IsEnabled && !s_IsReady);
+
+    // The nudge test and the aimbot share the look output, so ticking one unticks the other.
+    if (ImGui::Checkbox("Aimbot", &s_IsEnabled)) {
+        m_AimbotEnabled.store(s_IsEnabled);
+
+        if (s_IsEnabled) {
+            m_NudgeEnabled.store(false);
+        }
+    }
+
+    ImGui::EndDisabled();
+
+    if (!s_IsReady && !s_IsEnabled) {
+        ImGui::TextUnformatted("Needs two different look names picked and u_ref measured (Look inputs above).");
+    }
+
+    ImGui::TextUnformatted("While ticked: close the panel, then hold right mouse. One lock per press, on the head");
+    ImGui::TextUnformatted("nearest the crosshair inside the cone. Sliders apply from the next press.");
+
+    DrawClampedSlider("FOV half-angle (deg)", m_AimbotFovDeg, c_AimbotMinFovDeg, c_AimbotMaxFovDeg, "%.0f");
+    DrawClampedSlider("Range (m from 47)", m_AimbotRange, c_AimbotMinRange, c_AimbotMaxRange, "%.0f");
+    DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
+    DrawClampedSlider("Head height (m)", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f");
+
+    ImGui::Separator();
+    DrawAimbotStatus(CopyAimbotStatus());
+
+    if (ImGui::Button("Dump aimbot result to log")) {
+        LogAimbot();
+    }
+}
+
+void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
+    const AimbotResult& s_Result = p_Status.m_Result;
+    const GainCache& s_Cache = p_Status.m_Cache;
+
+    ImGui::Text(
+        "Status: %s%s%s%s%s", AimbotPhaseName(p_Status.m_Phase), *p_Status.m_Message ? ", " : "",
+        p_Status.m_Message, *p_Status.m_Detail ? ": " : "", p_Status.m_Detail
+    );
+    ImGui::Text(
+        "Cached gain: yaw %s, pitch %s deg per unit (%s)", FormatMeasured(s_Cache.m_Yaw, "").c_str(),
+        FormatMeasured(s_Cache.m_Pitch, "").c_str(), s_Cache.m_Note
+    );
+
+    if (p_Status.m_Phase == AimbotPhase::Idle) {
+        return;
+    }
+
+    ImGui::Text(
+        "Last press: %.2f s, %d in the cone, locked %s from 47 and %s off the crosshair", s_Result.m_Seconds,
+        s_Result.m_Candidates, FormatMeasured(s_Result.m_LockDistance, " m").c_str(),
+        FormatMeasured(s_Result.m_LockAngle, " deg").c_str()
+    );
+    ImGui::Text(
+        "Target: %s from 47, %s from the camera, %s off the crosshair, error yaw %s pitch %s",
+        FormatMeasured(s_Result.m_Distance, " m").c_str(), FormatMeasured(s_Result.m_CameraDistance, " m").c_str(),
+        FormatMeasured(s_Result.m_Angle, " deg").c_str(), FormatMeasured(s_Result.m_ErrorYaw, " deg").c_str(),
+        FormatMeasured(s_Result.m_ErrorPitch, " deg").c_str()
+    );
+    ImGui::Text(
+        "Gain used: yaw %s, pitch %s deg per unit (%s)", FormatMeasured(s_Result.m_GainYaw, "").c_str(),
+        FormatMeasured(s_Result.m_GainPitch, "").c_str(), s_Result.m_GainSource
+    );
+    ImGui::TextWrapped(
+        "Tracking: %d frames, %d on the head, %d dead-zone changes, first on the head after %s, largest error after "
+        "that %.3f deg, total turn %.2f deg, last 30-frame turn ratio %s",
+        s_Result.m_TrackingFrames, s_Result.m_DeadZoneFrames, s_Result.m_DeadZoneChanges,
+        FormatMeasured(s_Result.m_FirstOnTargetSeconds, " s").c_str(), s_Result.m_MaxErrorAfterOnTarget,
+        s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "").c_str()
+    );
+    ImGui::Text(
+        "Your mouse input while it ran: calibration %.4g, tracking %.4g", s_Result.m_CalibrationMouseInput,
+        s_Result.m_TrackingMouseInput
+    );
+}
+
+// Render thread, on the button. Copies under the lock, logs outside it.
+void AimAssist::LogAimbot() {
+    AimbotStatus s_Status;
+    std::vector<TraceRow> s_Trace;
+
+    {
+        std::scoped_lock s_Lock(m_AimbotMutex);
+        s_Status = m_AimbotStatus;
+        s_Trace.assign(m_AimbotTrace.m_Rows.begin(), m_AimbotTrace.m_Rows.begin() + m_AimbotTrace.m_Count);
+    }
+
+    const AimbotResult& s_Result = s_Status.m_Result;
+    const AimbotSettings& s_Settings = s_Result.m_Settings;
+    const ActionName* s_Horizontal = FindReadyName(s_Result.m_HorizontalSlot);
+    const ActionName* s_Vertical = FindReadyName(s_Result.m_VerticalSlot);
+
+    Logger::Info("[AimAssist] ---- aimbot ----");
+    Logger::Info(
+        "[AimAssist] status: {}, {}{}{}", AimbotPhaseName(s_Status.m_Phase), s_Status.m_Message,
+        *s_Status.m_Detail ? ": " : "", s_Status.m_Detail
+    );
+    Logger::Info(
+        "[AimAssist] settings: FOV {:.1f} deg, range {:.0f} m, strength {:.2f}, head height {:.2f} m",
+        s_Settings.m_FovDeg, s_Settings.m_Range, s_Settings.m_Strength, s_Settings.m_HeadHeight
+    );
+    Logger::Info(
+        "[AimAssist] names {} / {}, u_ref {}, {:.3f} s since the press",
+        s_Horizontal ? s_Horizontal->View() : std::string_view("-"),
+        s_Vertical ? s_Vertical->View() : std::string_view("-"), FormatMeasured(s_Result.m_URef, ""), s_Result.m_Seconds
+    );
+    Logger::Info(
+        "[AimAssist] lock: {} candidates in the cone, target {} from 47, {} off the crosshair",
+        s_Result.m_Candidates, FormatMeasured(s_Result.m_LockDistance, " m"),
+        FormatMeasured(s_Result.m_LockAngle, " deg")
+    );
+    Logger::Info(
+        "[AimAssist] target last frame: {} from 47, {} from the camera, {} off the crosshair, error yaw {} pitch {}",
+        FormatMeasured(s_Result.m_Distance, " m"), FormatMeasured(s_Result.m_CameraDistance, " m"),
+        FormatMeasured(s_Result.m_Angle, " deg"), FormatMeasured(s_Result.m_ErrorYaw, " deg"),
+        FormatMeasured(s_Result.m_ErrorPitch, " deg")
+    );
+    Logger::Info(
+        "[AimAssist] gain used: yaw {} pitch {} deg per unit ({}); cache now: yaw {} pitch {} ({})",
+        FormatMeasured(s_Result.m_GainYaw, ""), FormatMeasured(s_Result.m_GainPitch, ""), s_Result.m_GainSource,
+        FormatMeasured(s_Status.m_Cache.m_Yaw, ""), FormatMeasured(s_Status.m_Cache.m_Pitch, ""),
+        s_Status.m_Cache.m_Note
+    );
+    Logger::Info(
+        "[AimAssist] horizontal pulse: {}", DescribeCalibration(s_Result.m_CalibrationYaw, "yaw", "pitch")
+    );
+    Logger::Info(
+        "[AimAssist] vertical pulse: {}", DescribeCalibration(s_Result.m_CalibrationPitch, "pitch", "yaw")
+    );
+    Logger::Info(
+        "[AimAssist] tracking {} frames, {} on the head, {} dead-zone changes, first on the head after {}, largest "
+        "error after that {:.3f} deg, total turn {:.2f} deg, last 30-frame turn ratio {}",
+        s_Result.m_TrackingFrames, s_Result.m_DeadZoneFrames, s_Result.m_DeadZoneChanges,
+        FormatMeasured(s_Result.m_FirstOnTargetSeconds, " s"), s_Result.m_MaxErrorAfterOnTarget, s_Result.m_TotalTurn,
+        FormatMeasured(s_Result.m_ProgressRatio, "")
+    );
+    Logger::Info(
+        "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} tracking {:.4g}",
+        FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
+        s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput
+    );
+    LogOutputLifetime();
+    LogTrace(s_Trace);
+}
+
+void AimAssist::DrawAimbotMarker(IRenderer* p_Renderer) {
+    SVector3 s_Head;
+
+    {
+        std::scoped_lock s_Lock(m_AimbotMutex);
+
+        if (!m_AimbotStatus.m_HasTarget) {
+            return;
+        }
+
+        s_Head = m_AimbotStatus.m_Head;
+    }
+
+    if (const auto s_Screen = ProjectToScreen(s_Head)) {
+        DrawScreenText(p_Renderer, "x", *s_Screen, c_TargetMarkerColor, TextAlignment::Middle);
     }
 }

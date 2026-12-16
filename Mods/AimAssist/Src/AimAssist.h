@@ -433,6 +433,7 @@ private:
     void AddURefSample(float p_Value);
     bool ReadAimKey();
     AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);
+    void DrawAimKeyState();
     void DrawNudgeWindow();
     void DrawLookInputs();
     void DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice);
@@ -473,6 +474,12 @@ private:
     void StopAimbot(const char* p_Reason, const char* p_Detail = "");
     void DropCachedGain(const char* p_Note);
     void PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
+    AimbotStatus CopyAimbotStatus();
+    void DrawAimbotWindow();
+    void DrawAimbotControls();
+    void DrawAimbotStatus(const AimbotStatus& p_Status);
+    void LogAimbot();
+    void DrawAimbotMarker(IRenderer* p_Renderer);
 
     std::atomic<bool> m_ShowWindow = false;
     std::mutex m_SnapshotMutex;

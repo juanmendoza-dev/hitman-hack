@@ -80,6 +80,12 @@ enum class AimKeyState : uint32_t {
     Held,
 };
 
+// Right mouse this game frame. Pressed = held now and not held at the last unfocused frame.
+struct AimKeyEdge {
+    bool m_Held = false;
+    bool m_Pressed = false;
+};
+
 enum class LookInputSlotState : uint32_t {
     Empty,
     Writing,
@@ -245,6 +251,7 @@ private:
     void ChooseDefaultName(int p_Slot, const ActionName& p_Name);
     void AddURefSample(float p_Value);
     bool ReadAimKey();
+    AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);
     void DrawNudgeWindow();
     void DrawLookInputs();
     void DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice);
@@ -258,7 +265,9 @@ private:
         LookOwner p_Owner, float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now
     );
     void ClearLookOutput();
-    void UpdateNudge(std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared);
+    void UpdateNudge(
+        std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared, const AimKeyEdge& p_Key, bool p_HasFocus
+    );
     void StartNudge(std::chrono::steady_clock::time_point p_Now);
     void StepNudge(std::chrono::steady_clock::time_point p_Now);
     bool HasSettled(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);

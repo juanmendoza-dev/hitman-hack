@@ -906,9 +906,11 @@ void AimAssist::OnDrawMenu() {
 void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     const auto s_Now = std::chrono::steady_clock::now();
     const bool s_SceneCleared = m_SceneClearRequested.exchange(false);
+    const bool s_HasFocus = m_UiHasFocus.load();
+    const AimKeyEdge s_AimKey = ReadAimKeyEdge(s_HasFocus);
 
     HarvestLookInputs(s_Now);
-    UpdateNudge(s_Now, s_SceneCleared);
+    UpdateNudge(s_Now, s_SceneCleared, s_AimKey, s_HasFocus);
 
     if (m_EspEnabled.load()) {
         UpdateEspFrame();
@@ -1356,6 +1358,20 @@ bool AimAssist::ReadAimKey() {
     return s_Held;
 }
 
+// Game thread, once per frame. Review F3: while the SDK panel has focus the game's input is off and the key reads
+// "released", so the last-held state isn't updated then. Closing the panel while still holding is not a new press: a
+// real release has to come first.
+AimKeyEdge AimAssist::ReadAimKeyEdge(bool p_HasFocus) {
+    const bool s_Held = ReadAimKey();
+    const AimKeyEdge s_Edge { s_Held, s_Held && !m_AimKeyWasHeld };
+
+    if (!p_HasFocus) {
+        m_AimKeyWasHeld = s_Held;
+    }
+
+    return s_Edge;
+}
+
 // Render thread. Lists every recorded name; picking one stores its slot index.
 void AimAssist::DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice) {
     const int s_Choice = p_Choice.load();
@@ -1631,19 +1647,20 @@ void AimAssist::DrawNudgeWindow() {
 // Game thread, every frame update. Stops come first; a nudge only starts on a new right-mouse press with the toggle
 // already on and the SDK UI not focused, so ticking the toggle with the button down, or holding it through a pause,
 // starts nothing.
-void AimAssist::UpdateNudge(std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared) {
+void AimAssist::UpdateNudge(
+    std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared, const AimKeyEdge& p_Key, bool p_HasFocus
+) {
     const bool s_FrameGap =
         m_LastFrameUpdate != std::chrono::steady_clock::time_point {} && p_Now - m_LastFrameUpdate > c_NudgeMaxFrameGap;
     m_LastFrameUpdate = p_Now;
 
     const bool s_SceneCleared = p_SceneCleared;
     const bool s_Enabled = m_NudgeEnabled.load();
-    const bool s_HasFocus = m_UiHasFocus.load();
-    const bool s_Held = ReadAimKey();
-    const bool s_Pressed = s_Enabled && m_NudgeWasEnabled && s_Held && !m_AimKeyWasHeld;
+    const bool s_HasFocus = p_HasFocus;
+    const bool s_Held = p_Key.m_Held;
+    const bool s_Pressed = s_Enabled && m_NudgeWasEnabled && p_Key.m_Pressed;
 
     m_NudgeWasEnabled = s_Enabled;
-    m_AimKeyWasHeld = s_Held;
     m_Nudge.m_OutputHorizontal = 0.f;
     m_Nudge.m_OutputVertical = 0.f;
 

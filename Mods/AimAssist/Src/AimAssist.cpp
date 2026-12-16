@@ -494,6 +494,10 @@ void AimAssist::OnDrawMenu() {
     if (ImGui::Button(ICON_MD_GPS_FIXED " AIM ASSIST PROBE")) {
         m_ShowWindow.store(!m_ShowWindow.load());
     }
+
+    if (ImGui::Button(ICON_MD_CROP_FREE " BOX ESP")) {
+        m_ShowEspWindow.store(!m_ShowEspWindow.load());
+    }
 }
 
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
@@ -538,7 +542,57 @@ ProbeSnapshot AimAssist::CopyLiveSnapshot() {
     return m_Snapshot;
 }
 
+// The settings live in atomics and behind m_EspMutex because the game and render threads read them.
+void AimAssist::DrawEspWindow() {
+    bool s_ShowWindow = true;
+
+    ImGui::PushFont(SDK()->GetImGuiBlackFont());
+    const bool s_IsExpanded = ImGui::Begin(ICON_MD_CROP_FREE " BOX ESP", &s_ShowWindow);
+    ImGui::PushFont(SDK()->GetImGuiRegularFont());
+
+    if (s_IsExpanded) {
+        bool s_IsEnabled = m_EspEnabled.load();
+
+        if (ImGui::Checkbox("ESP on", &s_IsEnabled)) {
+            m_EspEnabled.store(s_IsEnabled);
+        }
+
+        float s_MaxDistance = m_EspMaxDistance.load();
+
+        if (ImGui::SliderFloat(
+            "Max distance", &s_MaxDistance, c_EspMinDistance, c_EspMaxDistanceLimit, "%.0f m",
+            ImGuiSliderFlags_AlwaysClamp
+        )) {
+            m_EspMaxDistance.store(s_MaxDistance);
+        }
+
+        float s_Color[4];
+
+        {
+            std::scoped_lock s_Lock(m_EspMutex);
+            std::ranges::copy(m_EspColor, s_Color);
+        }
+
+        if (ImGui::ColorEdit4("Box colour", s_Color)) {
+            std::scoped_lock s_Lock(m_EspMutex);
+            std::ranges::copy(s_Color, m_EspColor);
+        }
+    }
+
+    ImGui::PopFont();
+    ImGui::End();
+    ImGui::PopFont();
+
+    if (!s_ShowWindow) {
+        m_ShowEspWindow.store(false);
+    }
+}
+
 void AimAssist::OnDrawUI(bool) {
+    if (m_ShowEspWindow.load()) {
+        DrawEspWindow();
+    }
+
     if (!m_ShowWindow.load()) {
         return;
     }

@@ -222,8 +222,14 @@ namespace {
         return s_Spatial->m_mTransform.Trans;
     }
 
-    // Game thread. One pass over the activated actors, in array order, until c_EspMaxBoxes are found. Squared
-    // distance to the player comes before the IsAlive call. No player, camera or valid actor array: empty frame.
+    static_assert(
+        sizeof(decltype(ZActorManager::m_activatedActors)::m_data) / sizeof(TEntityRef<ZActor>) == c_EspMaxTargets,
+        "EspFrame must hold the whole actor array"
+    );
+
+    // Game thread. One pass over the activated actors, in array order, keeping every alive one in range; the box cap
+    // is applied when drawing. Squared distance to the player comes before the IsAlive call. No player, camera or
+    // valid actor array: empty frame.
     void CollectEspTargets(float p_MaxDistance, EspFrame& p_Frame) {
         const std::optional<SVector3> s_PlayerPosition = ReadPlayerPosition();
         const ZActorManager* s_Manager = Globals::ActorManager;
@@ -241,7 +247,7 @@ namespace {
 
         const float s_MaxDistanceSquared = p_MaxDistance * p_MaxDistance;
 
-        for (size_t i = 0; i < s_ActorCount && p_Frame.m_Count < c_EspMaxBoxes; ++i) {
+        for (size_t i = 0; i < s_ActorCount && p_Frame.m_Count < p_Frame.m_FootPositions.size(); ++i) {
             const auto& s_Entry = s_Actors[i];
             const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry);
 
@@ -771,7 +777,8 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
     size_t s_DrawnCount = 0;
 
     if (s_Axes) {
-        for (size_t i = 0; i < s_Frame.m_Count; ++i) {
+        // The cap counts boxes drawn, so actors off screen or behind the camera don't use up the slots.
+        for (size_t i = 0; i < s_Frame.m_Count && s_DrawnCount < c_EspMaxBoxes; ++i) {
             s_DrawnCount += DrawEspBox(p_Renderer, s_Frame.m_FootPositions[i], *s_Axes, s_Color) ? 1 : 0;
         }
     }

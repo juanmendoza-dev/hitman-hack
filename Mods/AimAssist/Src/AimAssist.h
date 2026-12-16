@@ -39,14 +39,17 @@ struct ProbeSnapshot {
     bool HasCamera() const { return m_CameraProblem == nullptr; }
 };
 
+// Cap on boxes actually drawn per frame, counted on the render thread after the on-screen tests.
 constexpr size_t c_EspMaxBoxes = 100;
+// Capacity of ZActorManager::m_activatedActors (static_assert in AimAssist.cpp), so every alive actor in range fits.
+constexpr size_t c_EspMaxTargets = 500;
 
-// Foot positions (metres, world Z up) of the actors to box, collected on the game thread. Fixed size, so the
-// per-frame path never allocates.
+// Foot positions (metres, world Z up) of every alive actor in range, collected on the game thread. Fixed size, so
+// the per-frame path never allocates.
 struct EspFrame {
     std::chrono::steady_clock::time_point m_Time;
     size_t m_Count = 0;
-    std::array<SVector3, c_EspMaxBoxes> m_FootPositions;
+    std::array<SVector3, c_EspMaxTargets> m_FootPositions;
 };
 
 // Single-player, read-only probe: shows the player, camera and nearest actors so their struct offsets can be

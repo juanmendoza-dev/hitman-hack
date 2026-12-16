@@ -35,6 +35,8 @@ namespace {
     constexpr float c_EspBoxWidthRatio = 0.45f;
     constexpr float c_EspMinBoxHeightPixels = 2.f;
     constexpr float c_EspMinPixelsPerMetre = 1e-3f;
+    // A box is skipped if any corner re-projects further than this from its target pixel (review F2).
+    constexpr float c_EspMaxCornerErrorPixels = 1.f;
     // Shorter than the probe's 0.5 s, so boxes from a mission's last update don't linger on a loading screen.
     constexpr auto c_EspFrameMaxAge = std::chrono::milliseconds(200);
 
@@ -555,6 +557,23 @@ namespace {
         return ScreenPlane { p_Origin, p_OriginPixel, p_Axes, s_PixelsPerMetreRight, s_PixelsPerMetreUp };
     }
 
+    // ReadRenderCameraAxes reads the camera constants after the SDK built WorldToScreen's view matrix from them. If the
+    // game changed them in between, the plane is off and the corners miss their pixels. DrawLine3D rasterises with
+    // the same matrices as WorldToScreen, so re-projecting a corner shows where it really lands. Euclidean distance,
+    // written so that NaN fails too.
+    bool LandsOnPixel(const SVector3& p_Corner, const SVector2& p_Pixel) {
+        SVector2 s_Projected;
+
+        if (!SDK()->WorldToScreen(p_Corner, s_Projected)) {
+            return false;
+        }
+
+        const float s_DeltaX = s_Projected.x - p_Pixel.x;
+        const float s_DeltaY = s_Projected.y - p_Pixel.y;
+
+        return s_DeltaX * s_DeltaX + s_DeltaY * s_DeltaY <= c_EspMaxCornerErrorPixels * c_EspMaxCornerErrorPixels;
+    }
+
     // Units are metres and world Z is up: the probe dump on 3.300.1.0 has actor positions at foot level and the camera
     // 1.74 m above the player's position on Z. Foot = actor position, head = foot + 1.8 m on Z. WorldToScreen gives
     // swapchain pixels, x right and y down. h = |y_foot - y_head|, w = 0.45 h, centred on the mean x of the two.
@@ -589,18 +608,21 @@ namespace {
         const float s_Top = std::min(s_FootPixel.y, s_HeadPixel.y);
         const float s_Bottom = std::max(s_FootPixel.y, s_HeadPixel.y);
 
-        const SVector3 s_Corners[] = {
-            s_Plane->ToWorld(s_CentreX - s_HalfWidth, s_Top),
-            s_Plane->ToWorld(s_CentreX + s_HalfWidth, s_Top),
-            s_Plane->ToWorld(s_CentreX + s_HalfWidth, s_Bottom),
-            s_Plane->ToWorld(s_CentreX - s_HalfWidth, s_Bottom)
+        const float s_Left = s_CentreX - s_HalfWidth;
+        const float s_Right = s_CentreX + s_HalfWidth;
+        const SVector2 s_CornerPixels[] = {
+            { s_Left, s_Top }, { s_Right, s_Top }, { s_Right, s_Bottom }, { s_Left, s_Bottom }
         };
+        SVector3 s_Corners[std::size(s_CornerPixels)];
 
-        // No partial boxes in v1: a box that would be cut off at the left or right screen edge is skipped.
-        if (!std::ranges::all_of(
-            s_Corners, [p_Renderer](const SVector3& p_Corner) { return p_Renderer->IsPointInsideViewFrustum(p_Corner); }
-        )) {
-            return false;
+        for (size_t i = 0; i < std::size(s_Corners); ++i) {
+            s_Corners[i] = s_Plane->ToWorld(s_CornerPixels[i].x, s_CornerPixels[i].y);
+
+            // No partial boxes in v1: a box that would be cut off at the left or right screen edge is skipped. So is a
+            // box with a corner that misses its pixel, instead of being drawn skewed.
+            if (!p_Renderer->IsPointInsideViewFrustum(s_Corners[i]) || !LandsOnPixel(s_Corners[i], s_CornerPixels[i])) {
+                return false;
+            }
         }
 
         for (size_t i = 0; i < std::size(s_Corners); ++i) {

@@ -79,12 +79,22 @@ namespace {
     constexpr float c_TargetDistance = 10.f;
     constexpr float c_TargetYawOffsetDeg = 5.f;
     constexpr float c_TargetPitchOffsetDeg = 3.f;
+    // Review F2: zero-input frames before each pulse, to measure the camera's own turn per frame.
+    constexpr int c_DriftFrames = 3;
     constexpr int c_CalibrationPulseFrames = 6;
     // Not in the spec: zero-input frames after each pulse, so a camera that answers a frame or two late still shows
     // the whole turn before it is measured.
     constexpr int c_CalibrationSettleFrames = 3;
     constexpr float c_CalibrationPulseScale = 0.5f;
+    // Review F1: the pulse ends early once its axis has turned this far (u_ref may be larger than it looked).
+    constexpr float c_PulseStopDeg = 2.f;
+    // Review F2: a pulse counts as consumed only if its drift-corrected turn is at least the larger of 0.05 deg and 3
+    // times the drift over the longest pulse plus settle (9 frames).
     constexpr float c_NotConsumedDeg = 0.05f;
+    constexpr float c_NotConsumedDriftFactor = 3.f;
+    constexpr int c_MaxPulseAndSettleFrames = c_CalibrationPulseFrames + c_CalibrationSettleFrames;
+    // Review F1: one frame of loop output turns the camera at most this far on its axis.
+    constexpr float c_MaxFrameTurnDeg = 0.5f;
     constexpr float c_LoopGain = 0.3f;
     constexpr float c_ConvergedDeg = 0.3f;
     constexpr auto c_NudgeMaxTime = std::chrono::seconds(2);
@@ -426,6 +436,126 @@ namespace {
         return AimError { WrapDegrees(s_TargetYaw - p_Pose.m_Yaw), s_TargetPitch - p_Pose.m_Pitch };
     }
 
+    enum class CalibrationOutcome {
+        Running,
+        Done,
+        NotConsumed,
+    };
+
+    // One frame of a calibration: what to publish, and whether it finished.
+    struct CalibrationStep {
+        CalibrationOutcome m_Outcome = CalibrationOutcome::Running;
+        float m_Horizontal = 0.f;
+        float m_Vertical = 0.f;
+    };
+
+    void RestartCalibrationStage(CalibrationRun& p_Run, CalibrationStage p_Stage, const CameraPose& p_Pose) {
+        p_Run.m_Stage = p_Stage;
+        p_Run.m_Frame = 0;
+        p_Run.m_StartYaw = p_Pose.m_Yaw;
+        p_Run.m_StartPitch = p_Pose.m_Pitch;
+    }
+
+    // Game thread. The first StepCalibrationRun call belongs to the same frame.
+    void BeginCalibrationRun(CalibrationRun& p_Run, const CameraPose& p_Pose, float p_URef) {
+        p_Run = CalibrationRun {};
+        p_Run.m_Pulse = c_CalibrationPulseScale * p_URef;
+        RestartCalibrationStage(p_Run, CalibrationStage::Drift, p_Pose);
+    }
+
+    // The camera's change since the current stage started: on the axis being calibrated, and on the other one.
+    std::pair<float, float> FindCalibrationChange(const CalibrationRun& p_Run, const CameraPose& p_Pose) {
+        const float s_YawChange = WrapDegrees(p_Pose.m_Yaw - p_Run.m_StartYaw);
+        const float s_PitchChange = p_Pose.m_Pitch - p_Run.m_StartPitch;
+
+        return p_Run.m_IsPitch ? std::pair { s_PitchChange, s_YawChange } : std::pair { s_YawChange, s_PitchChange };
+    }
+
+    // Game thread, once per frame. Spec section 4 with review F1 and F2, per axis (yaw, then pitch):
+    // 3 frames of 0 to measure the drift; up to 6 frames of 0.5 u_ref, ended early once the axis turned 2 deg;
+    // 3 frames of 0 so a camera that answers late still shows the whole turn; then
+    // gain = (turn - drift * frames) / input the game received. The gain carries the sign, so nothing is assumed about
+    // which way a positive value turns or whether the user inverted Y.
+    CalibrationStep StepCalibrationRun(CalibrationRun& p_Run, const CameraPose& p_Pose, const LookFrame& p_Look) {
+        AxisCalibration& s_Axis = p_Run.m_IsPitch ? p_Run.m_Pitch : p_Run.m_Yaw;
+
+        p_Run.m_UserInput = std::max(p_Run.m_UserInput, p_Look.m_UserInput);
+
+        // The input reported this frame went to the game since the last frame, so it belongs to the pulse or settle.
+        if (p_Run.m_Stage != CalibrationStage::Drift) {
+            s_Axis.m_Input += p_Run.m_IsPitch ? p_Look.m_ConsumedVertical : p_Look.m_ConsumedHorizontal;
+        }
+
+        if (p_Run.m_Stage == CalibrationStage::Drift) {
+            if (p_Run.m_Frame < c_DriftFrames) {
+                ++p_Run.m_Frame;
+                return {};
+            }
+
+            s_Axis.m_DriftPerFrame = FindCalibrationChange(p_Run, p_Pose).first / static_cast<float>(c_DriftFrames);
+            RestartCalibrationStage(p_Run, CalibrationStage::Pulse, p_Pose);
+        }
+
+        if (p_Run.m_Stage == CalibrationStage::Pulse) {
+            const float s_Turn = FindCalibrationChange(p_Run, p_Pose).first;
+
+            if (p_Run.m_Frame < c_CalibrationPulseFrames && !(std::fabs(s_Turn) >= c_PulseStopDeg)) {
+                ++p_Run.m_Frame;
+
+                return CalibrationStep {
+                    CalibrationOutcome::Running, p_Run.m_IsPitch ? 0.f : p_Run.m_Pulse,
+                    p_Run.m_IsPitch ? p_Run.m_Pulse : 0.f
+                };
+            }
+
+            // The settle keeps the pulse's start angles: the turn is measured from the first pulse frame.
+            s_Axis.m_PulseFrames = p_Run.m_Frame;
+            p_Run.m_Stage = CalibrationStage::Settle;
+            p_Run.m_Frame = 0;
+        }
+
+        if (p_Run.m_Frame < c_CalibrationSettleFrames) {
+            ++p_Run.m_Frame;
+            return {};
+        }
+
+        const auto [s_Turn, s_Cross] = FindCalibrationChange(p_Run, p_Pose);
+        const float s_Frames = static_cast<float>(s_Axis.m_PulseFrames + c_CalibrationSettleFrames);
+        const float s_Threshold = std::max(
+            c_NotConsumedDeg, c_NotConsumedDriftFactor * std::fabs(s_Axis.m_DriftPerFrame) *
+                                  static_cast<float>(c_MaxPulseAndSettleFrames)
+        );
+
+        s_Axis.m_Turn = s_Turn;
+        s_Axis.m_Cross = s_Cross;
+        s_Axis.m_CorrectedTurn = s_Turn - s_Axis.m_DriftPerFrame * s_Frames;
+        s_Axis.m_Gain = s_Axis.m_CorrectedTurn / s_Axis.m_Input;
+
+        if (!(std::fabs(s_Axis.m_CorrectedTurn) >= s_Threshold) || !std::isfinite(s_Axis.m_Gain) ||
+            s_Axis.m_Gain == 0.f) {
+            s_Axis.m_Gain = c_NotMeasured;
+            return CalibrationStep { CalibrationOutcome::NotConsumed };
+        }
+
+        if (p_Run.m_IsPitch) {
+            return CalibrationStep { CalibrationOutcome::Done };
+        }
+
+        // This frame is the pitch drift's first.
+        p_Run.m_IsPitch = true;
+        RestartCalibrationStage(p_Run, CalibrationStage::Drift, p_Pose);
+
+        return StepCalibrationRun(p_Run, p_Pose, LookFrame {});
+    }
+
+    // Spec section 4 with review F1: u = clamp(k e / g) per axis, the limit being the smaller of u_ref and the input
+    // that turns 0.5 deg. The gain is finite and non-zero (checked by the calibration).
+    float ComputeLookOutput(float p_Strength, float p_Error, float p_Gain, float p_URef) {
+        const float s_Limit = std::min(p_URef, c_MaxFrameTurnDeg / std::fabs(p_Gain));
+
+        return std::clamp(p_Strength * p_Error / p_Gain, -s_Limit, s_Limit);
+    }
+
     const char* FindNudgeStopReason(bool p_Enabled, bool p_SceneCleared, bool p_FrameGap, bool p_Held, bool p_HasFocus) {
         if (!p_Enabled) {
             return "stopped: Nudge test unticked";
@@ -453,6 +583,17 @@ namespace {
 
     std::string FormatMeasured(float p_Value, const char* p_Unit) {
         return std::isnan(p_Value) ? std::string("-") : std::format("{:.4g}{}", p_Value, p_Unit);
+    }
+
+    // One calibration axis for the window and the log, e.g. "yaw 2.9 deg (drift 0.001 deg/frame, corrected 2.89),
+    // pitch 0.01 deg, 4 pulse frames, input 45, gain -0.0645 deg per unit".
+    std::string DescribeCalibration(const AxisCalibration& p_Axis, const char* p_TurnName, const char* p_CrossName) {
+        return std::format(
+            "{} {} (drift {}/frame, corrected {}), {} {}, {} pulse frames, input {:.4g}, gain {} deg per unit",
+            p_TurnName, FormatMeasured(p_Axis.m_Turn, " deg"), FormatMeasured(p_Axis.m_DriftPerFrame, " deg"),
+            FormatMeasured(p_Axis.m_CorrectedTurn, ""), p_CrossName, FormatMeasured(p_Axis.m_Cross, " deg"),
+            p_Axis.m_PulseFrames, p_Axis.m_Input, FormatMeasured(p_Axis.m_Gain, "")
+        );
     }
 
     static_assert(
@@ -908,13 +1049,16 @@ void AimAssist::OnDrawMenu() {
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
 void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     const auto s_Now = std::chrono::steady_clock::now();
-    const bool s_FrameGap = UpdateFrameTiming(s_Now);
-    const bool s_SceneCleared = m_SceneClearRequested.exchange(false);
-    const bool s_HasFocus = m_UiHasFocus.load();
-    const AimKeyEdge s_AimKey = ReadAimKeyEdge(s_HasFocus);
+    FrameInput s_Frame;
+    s_Frame.m_Now = s_Now;
+    s_Frame.m_FrameGap = UpdateFrameTiming(s_Now);
+    s_Frame.m_SceneCleared = m_SceneClearRequested.exchange(false);
+    s_Frame.m_HasFocus = m_UiHasFocus.load();
+    s_Frame.m_AimKey = ReadAimKeyEdge(s_Frame.m_HasFocus);
+    s_Frame.m_Look = TakeLookFrame();
 
     HarvestLookInputs(s_Now);
-    UpdateNudge(s_Now, s_SceneCleared, s_FrameGap, s_AimKey, s_HasFocus);
+    UpdateNudge(s_Frame);
 
     if (m_EspEnabled.load()) {
         UpdateEspFrame();
@@ -1152,7 +1296,7 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
         return HookResult<float>(HookAction::Continue());
     }
 
-    const std::optional<float> s_Delta = s_OutputTicks != 0 ? FindLookDelta(s_Name, s_OutputTicks) : std::nullopt;
+    const std::optional<LookDelta> s_Delta = s_OutputTicks != 0 ? FindLookDelta(s_Name, s_OutputTicks) : std::nullopt;
 
     if (!s_Record && !s_Delta) {
         return HookResult<float>(HookAction::Continue());
@@ -1171,17 +1315,21 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
 
     StoreMax(m_LookUserInput, std::fabs(s_Value));
 
-    if (*s_Delta == 0.f || !std::isfinite(*s_Delta)) {
+    if (s_Delta->m_Value == 0.f || !std::isfinite(s_Delta->m_Value)) {
         return HookResult<float>(HookAction::Return(), s_Value);
     }
 
-    return HookResult<float>(HookAction::Return(), s_Value + *s_Delta);
+    // What the game actually received, for the calibration and the progress check (review F1, F2).
+    (s_Delta->m_IsVertical ? m_LookConsumedVertical : m_LookConsumedHorizontal)
+        .fetch_add(s_Delta->m_Value, std::memory_order_relaxed);
+
+    return HookResult<float>(HookAction::Return(), s_Value + s_Delta->m_Value);
 }
 
 // Any thread. The delta for this call, or nothing when the name isn't one of the two look names, the output is older
 // than its lifetime (about 1.5 game frames; no game-thread update means pause, menu or loading), the owning feature is
 // off or the SDK UI has focus.
-std::optional<float> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
+std::optional<LookDelta> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
     if (!IsLookOwnerEnabled(m_LookOwner.load()) || m_UiHasFocus.load()) {
         return std::nullopt;
     }
@@ -1196,17 +1344,24 @@ std::optional<float> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t 
 
     if (s_Horizontal && IsSameName(*s_Horizontal, p_Name)) {
         m_LookHitsHorizontal.fetch_add(1, std::memory_order_relaxed);
-        return m_LookOutputHorizontal.load();
+        return LookDelta { m_LookOutputHorizontal.load(), false };
     }
 
     const ActionName* s_Vertical = FindReadyName(m_LookVerticalSlot.load());
 
     if (s_Vertical && IsSameName(*s_Vertical, p_Name)) {
         m_LookHitsVertical.fetch_add(1, std::memory_order_relaxed);
-        return m_LookOutputVertical.load();
+        return LookDelta { m_LookOutputVertical.load(), true };
     }
 
     return std::nullopt;
+}
+
+// Game thread, once per frame: what the detour did since the last frame.
+LookFrame AimAssist::TakeLookFrame() {
+    return LookFrame {
+        m_LookConsumedHorizontal.exchange(0.f), m_LookConsumedVertical.exchange(0.f), m_LookUserInput.exchange(0.f)
+    };
 }
 
 // Any thread.
@@ -1508,14 +1663,11 @@ void AimAssist::DrawNudgeStatus(const NudgeStatus& p_Status) {
         "Last nudge: names %s / %s, u_ref %s, %.2f s since the press", s_Horizontal ? s_Horizontal->m_Chars : "-",
         s_Vertical ? s_Vertical->m_Chars : "-", FormatMeasured(s_Result.m_URef, "").c_str(), s_Result.m_Seconds
     );
-    ImGui::Text(
-        "Horizontal pulse: yaw %s, pitch %s, g_yaw %s deg per unit", FormatMeasured(s_Result.m_YawPulseTurn, " deg").c_str(),
-        FormatMeasured(s_Result.m_YawPulseCross, " deg").c_str(), FormatMeasured(s_Result.m_GainYaw, "").c_str()
+    ImGui::TextWrapped(
+        "Horizontal pulse: %s", DescribeCalibration(s_Result.m_CalibrationYaw, "yaw", "pitch").c_str()
     );
-    ImGui::Text(
-        "Vertical pulse: pitch %s, yaw %s, g_pitch %s deg per unit",
-        FormatMeasured(s_Result.m_PitchPulseTurn, " deg").c_str(), FormatMeasured(s_Result.m_PitchPulseCross, " deg").c_str(),
-        FormatMeasured(s_Result.m_GainPitch, "").c_str()
+    ImGui::TextWrapped(
+        "Vertical pulse: %s", DescribeCalibration(s_Result.m_CalibrationPitch, "pitch", "yaw").c_str()
     );
     ImGui::Text(
         "Closed loop: %d frames, %s", s_Result.m_LoopFrames,
@@ -1681,16 +1833,12 @@ void AimAssist::DrawNudgeWindow() {
 // Game thread, every frame update. Stops come first; a nudge only starts on a new right-mouse press with the toggle
 // already on and the SDK UI not focused, so ticking the toggle with the button down, or holding it through a pause,
 // starts nothing.
-void AimAssist::UpdateNudge(
-    std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared, bool p_FrameGap, const AimKeyEdge& p_Key,
-    bool p_HasFocus
-) {
-    const bool s_FrameGap = p_FrameGap;
-    const bool s_SceneCleared = p_SceneCleared;
+void AimAssist::UpdateNudge(const FrameInput& p_Frame) {
+    const auto s_Now = p_Frame.m_Now;
     const bool s_Enabled = m_NudgeEnabled.load();
-    const bool s_HasFocus = p_HasFocus;
-    const bool s_Held = p_Key.m_Held;
-    const bool s_Pressed = s_Enabled && m_NudgeWasEnabled && p_Key.m_Pressed;
+    const bool s_HasFocus = p_Frame.m_HasFocus;
+    const bool s_Held = p_Frame.m_AimKey.m_Held;
+    const bool s_Pressed = s_Enabled && m_NudgeWasEnabled && p_Frame.m_AimKey.m_Pressed;
 
     m_NudgeWasEnabled = s_Enabled;
     m_Nudge.m_OutputHorizontal = 0.f;
@@ -1699,22 +1847,29 @@ void AimAssist::UpdateNudge(
     const bool s_WasActive = IsNudgeActive(m_Nudge.m_Status.m_Phase);
 
     if (s_WasActive) {
-        if (const char* s_Reason = FindNudgeStopReason(s_Enabled, s_SceneCleared, s_FrameGap, s_Held, s_HasFocus)) {
+        NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
+        float& s_UserInput = m_Nudge.m_Status.m_Phase == NudgePhase::ClosedLoop ? s_Result.m_LoopMouseInput
+                                                                                 : s_Result.m_CalibrationMouseInput;
+        s_UserInput = std::max(s_UserInput, p_Frame.m_Look.m_UserInput);
+
+        if (const char* s_Reason = FindNudgeStopReason(
+                s_Enabled, p_Frame.m_SceneCleared, p_Frame.m_FrameGap, s_Held, s_HasFocus
+            )) {
             StopNudge(s_Reason);
         }
         else {
-            StepNudge(p_Now);
+            StepNudge(p_Frame);
         }
     }
     else if (s_Pressed && !s_HasFocus) {
-        StartNudge(p_Now);
+        StartNudge(s_Now);
     }
     else if (!s_Held) {
         // The x stays until the button is let go after a stop.
         m_Nudge.m_Status.m_HasTarget = false;
     }
 
-    PublishNudgeStatus(s_WasActive || IsNudgeActive(m_Nudge.m_Status.m_Phase), p_Now);
+    PublishNudgeStatus(s_WasActive || IsNudgeActive(m_Nudge.m_Status.m_Phase), s_Now);
 }
 
 // Game thread. Checks what the window checks, plus the camera, then waits for the aim-in camera move to settle.
@@ -1771,11 +1926,11 @@ void AimAssist::StartNudge(std::chrono::steady_clock::time_point p_Now) {
     m_LookVerticalSlot.store(s_Vertical);
     m_LookHitsHorizontal.store(0);
     m_LookHitsVertical.store(0);
-    m_LookUserInput.store(0.f);
 }
 
 // Game thread. The checks that apply once turning has begun (total turn, 2 s), then the current phase's step.
-void AimAssist::StepNudge(std::chrono::steady_clock::time_point p_Now) {
+void AimAssist::StepNudge(const FrameInput& p_Frame) {
+    const auto p_Now = p_Frame.m_Now;
     const char* s_CameraProblem = "";
     const std::optional<CameraPose> s_Pose = ReadCameraPose(s_CameraProblem);
 
@@ -1818,10 +1973,10 @@ void AimAssist::StepNudge(std::chrono::steady_clock::time_point p_Now) {
     }
 
     if (m_Nudge.m_Status.m_Phase == NudgePhase::ClosedLoop) {
-        StepClosedLoop(p_Now);
+        StepClosedLoop(p_Frame);
     }
     else {
-        StepCalibration(*s_Pose, p_Now);
+        StepCalibration(*s_Pose, p_Frame);
     }
 }
 
@@ -1842,75 +1997,44 @@ void AimAssist::BeginCalibration(const CameraPose& p_Pose, std::chrono::steady_c
     m_Nudge.m_Status.m_HasTarget = true;
     m_Nudge.m_StartForward = p_Pose.m_Forward;
     m_Nudge.m_CalibrationStart = p_Now;
+    m_Nudge.m_Status.m_Phase = NudgePhase::CalibrateYaw;
+    m_Nudge.m_Status.m_Message = "horizontal pulse";
 
-    EnterCalibrationPhase(NudgePhase::CalibrateYaw, p_Pose);
+    BeginCalibrationRun(m_Nudge.m_Calibration, p_Pose, m_Nudge.m_Status.m_Result.m_URef);
 }
 
-void AimAssist::EnterCalibrationPhase(NudgePhase p_Phase, const CameraPose& p_Pose) {
-    m_Nudge.m_Status.m_Phase = p_Phase;
-    m_Nudge.m_Status.m_Message = p_Phase == NudgePhase::CalibrateYaw ? "horizontal pulse" : "vertical pulse";
-    m_Nudge.m_PhaseFrame = 0;
-    m_Nudge.m_PhaseStartYaw = p_Pose.m_Yaw;
-    m_Nudge.m_PhaseStartPitch = p_Pose.m_Pitch;
-}
-
-// Game thread. Spec section 4: 6 frames of 0.5 u_ref on one axis, then (not in the spec) 3 frames of 0 so a camera
-// that answers a frame or two late still shows the whole turn, then gain = turn / total input. The gain carries the
-// sign, so nothing is assumed about which way a positive value turns or whether the user inverted Y.
-void AimAssist::StepCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now) {
+// Game thread. The shared calibration (yaw, then pitch); the closed loop starts on the frame it finishes.
+void AimAssist::StepCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame) {
+    CalibrationRun& s_Run = m_Nudge.m_Calibration;
     NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
-    const bool s_IsYaw = m_Nudge.m_Status.m_Phase == NudgePhase::CalibrateYaw;
-    const float s_Pulse = c_CalibrationPulseScale * s_Result.m_URef;
+    const CalibrationStep s_Step = StepCalibrationRun(s_Run, p_Pose, p_Frame.m_Look);
 
-    if (m_Nudge.m_PhaseFrame < c_CalibrationPulseFrames + c_CalibrationSettleFrames) {
-        const float s_Input = m_Nudge.m_PhaseFrame < c_CalibrationPulseFrames ? s_Pulse : 0.f;
+    s_Result.m_CalibrationYaw = s_Run.m_Yaw;
+    s_Result.m_CalibrationPitch = s_Run.m_Pitch;
 
-        ++m_Nudge.m_PhaseFrame;
-        PublishNudgeOutput(s_IsYaw ? s_Input : 0.f, s_IsYaw ? 0.f : s_Input, p_Now);
-        return;
-    }
-
-    const float s_YawChange = WrapDegrees(p_Pose.m_Yaw - m_Nudge.m_PhaseStartYaw);
-    const float s_PitchChange = p_Pose.m_Pitch - m_Nudge.m_PhaseStartPitch;
-    const float s_Turn = s_IsYaw ? s_YawChange : s_PitchChange;
-    const float s_Gain = s_Turn / (static_cast<float>(c_CalibrationPulseFrames) * s_Pulse);
-
-    s_Result.m_CalibrationMouseInput = std::max(s_Result.m_CalibrationMouseInput, m_LookUserInput.exchange(0.f));
-
-    if (s_IsYaw) {
-        s_Result.m_YawPulseTurn = s_YawChange;
-        s_Result.m_YawPulseCross = s_PitchChange;
-        s_Result.m_GainYaw = s_Gain;
-    }
-    else {
-        s_Result.m_PitchPulseTurn = s_PitchChange;
-        s_Result.m_PitchPulseCross = s_YawChange;
-        s_Result.m_GainPitch = s_Gain;
-    }
-
-    if (!(std::fabs(s_Turn) >= c_NotConsumedDeg)) {
+    if (s_Step.m_Outcome == CalibrationOutcome::NotConsumed) {
         StopNudge(
             "stopped: look input not consumed",
-            s_IsYaw ? "horizontal pulse moved the camera less than 0.05 deg"
-                    : "vertical pulse moved the camera less than 0.05 deg"
+            s_Run.m_IsPitch ? "vertical pulse turned the camera less than the threshold (0.05 deg or 3x drift)"
+                            : "horizontal pulse turned the camera less than the threshold (0.05 deg or 3x drift)"
         );
         return;
     }
 
-    if (s_IsYaw) {
-        EnterCalibrationPhase(NudgePhase::CalibratePitch, p_Pose);
-        StepCalibration(p_Pose, p_Now);
+    if (s_Step.m_Outcome == CalibrationOutcome::Running) {
+        m_Nudge.m_Status.m_Phase = s_Run.m_IsPitch ? NudgePhase::CalibratePitch : NudgePhase::CalibrateYaw;
+        m_Nudge.m_Status.m_Message = s_Run.m_IsPitch ? "vertical pulse" : "horizontal pulse";
+        PublishNudgeOutput(s_Step.m_Horizontal, s_Step.m_Vertical, p_Frame.m_Now);
         return;
     }
 
     m_Nudge.m_Status.m_Phase = NudgePhase::ClosedLoop;
     m_Nudge.m_Status.m_Message = "turning toward the x";
-    StepClosedLoop(p_Now);
+    StepClosedLoop(p_Frame);
 }
 
-// Game thread. Spec section 4: u = clamp(k e / g, -u_ref, u_ref) per axis with k = 0.3, using this frame's errors.
-// Both gains are at least 0.05 deg over the pulse (checked above), so the division is safe.
-void AimAssist::StepClosedLoop(std::chrono::steady_clock::time_point p_Now) {
+// Game thread. The shared control law with k = 0.3, using this frame's errors (review F1: at most 0.5 deg a frame).
+void AimAssist::StepClosedLoop(const FrameInput& p_Frame) {
     NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
     const float s_ErrorYaw = s_Result.m_ErrorYaw;
     const float s_ErrorPitch = s_Result.m_ErrorPitch;
@@ -1941,11 +2065,12 @@ void AimAssist::StepClosedLoop(std::chrono::steady_clock::time_point p_Now) {
     }
 
     const float s_URef = s_Result.m_URef;
+    const float s_GainYaw = s_Result.m_CalibrationYaw.m_Gain;
+    const float s_GainPitch = s_Result.m_CalibrationPitch.m_Gain;
 
     PublishNudgeOutput(
-        std::clamp(c_LoopGain * s_ErrorYaw / s_Result.m_GainYaw, -s_URef, s_URef),
-        std::clamp(c_LoopGain * s_ErrorPitch / s_Result.m_GainPitch, -s_URef, s_URef),
-        p_Now
+        ComputeLookOutput(c_LoopGain, s_ErrorYaw, s_GainYaw, s_URef),
+        ComputeLookOutput(c_LoopGain, s_ErrorPitch, s_GainPitch, s_URef), p_Frame.m_Now
     );
 }
 
@@ -1982,14 +2107,6 @@ void AimAssist::StopNudge(const char* p_Reason, const char* p_Detail) {
 
     NudgeStatus& s_Status = m_Nudge.m_Status;
     NudgeResult& s_Result = s_Status.m_Result;
-    const float s_MouseInput = m_LookUserInput.exchange(0.f);
-
-    if (s_Status.m_Phase == NudgePhase::ClosedLoop) {
-        s_Result.m_LoopMouseInput = s_MouseInput;
-    }
-    else {
-        s_Result.m_CalibrationMouseInput = std::max(s_Result.m_CalibrationMouseInput, s_MouseInput);
-    }
 
     if (m_Nudge.m_OutputFrames > 0) {
         const auto s_Frames = static_cast<float>(m_Nudge.m_OutputFrames);
@@ -2064,14 +2181,10 @@ void AimAssist::LogNudge() {
         s_Vertical ? s_Vertical->View() : std::string_view("-"), FormatMeasured(s_Result.m_URef, ""), s_Result.m_Seconds
     );
     Logger::Info(
-        "[AimAssist] horizontal pulse: yaw {}, pitch {}, g_yaw {} deg per unit",
-        FormatMeasured(s_Result.m_YawPulseTurn, " deg"), FormatMeasured(s_Result.m_YawPulseCross, " deg"),
-        FormatMeasured(s_Result.m_GainYaw, "")
+        "[AimAssist] horizontal pulse: {}", DescribeCalibration(s_Result.m_CalibrationYaw, "yaw", "pitch")
     );
     Logger::Info(
-        "[AimAssist] vertical pulse: pitch {}, yaw {}, g_pitch {} deg per unit",
-        FormatMeasured(s_Result.m_PitchPulseTurn, " deg"), FormatMeasured(s_Result.m_PitchPulseCross, " deg"),
-        FormatMeasured(s_Result.m_GainPitch, "")
+        "[AimAssist] vertical pulse: {}", DescribeCalibration(s_Result.m_CalibrationPitch, "pitch", "yaw")
     );
     Logger::Info(
         "[AimAssist] closed loop {} frames, frames to converge {}, final error yaw {} pitch {}, overshoot yaw {:.3f} "

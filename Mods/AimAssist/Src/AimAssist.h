@@ -122,6 +122,71 @@ struct CameraPose {
     float m_RightYaw = 0.f; // atan2(right.y, right.x) of the camera's XAxis
 };
 
+// What the detour did since the last game frame, taken once per frame by the game thread.
+struct LookFrame {
+    float m_ConsumedHorizontal = 0.f; // sum of the deltas the detour added (input the game actually received)
+    float m_ConsumedVertical = 0.f;
+    float m_UserInput = 0.f; // largest raw |value| on the two names while adding: the user's own mouse
+};
+
+// The delta the detour adds for one call, and which axis it belongs to.
+struct LookDelta {
+    float m_Value = 0.f;
+    bool m_IsVertical = false;
+};
+
+// One axis of a gain calibration. Angles in degrees, input in the game's look units. NaN = not measured.
+struct AxisCalibration {
+    float m_DriftPerFrame = c_NotMeasured; // the camera's own turn per frame with no input, before the pulse
+    float m_Turn = c_NotMeasured; // raw change from the pulse start to the measurement
+    float m_CorrectedTurn = c_NotMeasured; // m_Turn minus the drift over the same frames
+    float m_Cross = c_NotMeasured; // the other axis's change over the same frames
+    float m_Input = 0.f; // input the game received during the pulse
+    int m_PulseFrames = 0;
+    float m_Gain = c_NotMeasured; // degrees per unit, with its sign
+};
+
+enum class CalibrationStage : uint32_t {
+    Drift,
+    Pulse,
+    Settle,
+};
+
+// Game thread only. Yaw first, then pitch.
+struct CalibrationRun {
+    bool m_IsPitch = false;
+    CalibrationStage m_Stage = CalibrationStage::Drift;
+    int m_Frame = 0;
+    float m_StartYaw = 0.f; // camera angles at the start of the current stage
+    float m_StartPitch = 0.f;
+    float m_Pulse = 0.f; // input per pulse frame, 0.5 u_ref
+    float m_UserInput = 0.f; // largest raw |value| of the user's own mouse while it ran
+    AxisCalibration m_Yaw;
+    AxisCalibration m_Pitch;
+};
+
+// Game thread only. 30 frames of output: how far the camera turned against how far the input the game received
+// should have turned it (review F2).
+struct ProgressWindow {
+    int m_Frames = 0;
+    float m_StartYaw = 0.f;
+    float m_StartPitch = 0.f;
+    float m_ExpectedYaw = 0.f;
+    float m_ExpectedPitch = 0.f;
+    bool m_UserMoved = false;
+    float m_LastRatio = c_NotMeasured; // actual / expected of the last window that gave a verdict
+};
+
+// What one game frame hands to the nudge test and the aimbot.
+struct FrameInput {
+    std::chrono::steady_clock::time_point m_Now;
+    bool m_SceneCleared = false;
+    bool m_FrameGap = false; // over 100 ms since the last frame update: pause, menu or loading
+    bool m_HasFocus = false; // SDK UI
+    AimKeyEdge m_AimKey;
+    LookFrame m_Look;
+};
+
 enum class NudgePhase : uint32_t {
     Idle,
     Settling,
@@ -136,12 +201,9 @@ struct NudgeResult {
     int m_HorizontalSlot = -1;
     int m_VerticalSlot = -1;
     float m_URef = c_NotMeasured;
-    float m_YawPulseTurn = c_NotMeasured; // yaw change over the horizontal pulse
-    float m_YawPulseCross = c_NotMeasured; // pitch change over the horizontal pulse
-    float m_PitchPulseTurn = c_NotMeasured;
-    float m_PitchPulseCross = c_NotMeasured;
-    float m_GainYaw = c_NotMeasured; // degrees of yaw per unit of horizontal input
-    float m_GainPitch = c_NotMeasured;
+    AxisCalibration m_CalibrationYaw; // horizontal pulse; its gain is degrees of yaw per unit of horizontal input
+    AxisCalibration m_CalibrationPitch;
+    float m_ProgressRatio = c_NotMeasured; // last 30-frame window of the closed loop, actual / expected turn
     // Largest raw |value| of the two names while the nudge was adding: the user's own mouse. 0 = hands off.
     float m_CalibrationMouseInput = 0.f;
     float m_LoopMouseInput = 0.f;
@@ -205,13 +267,12 @@ struct NudgeRun {
     NudgeStatus m_Status;
     std::chrono::steady_clock::time_point m_PressTime;
     std::chrono::steady_clock::time_point m_CalibrationStart;
-    int m_PhaseFrame = 0;
+    CalibrationRun m_Calibration;
+    ProgressWindow m_Progress;
     int m_StableFrames = 0;
     int m_GrowingFrames = 0;
     int m_OutputFrames = 0;
     float m_PreviousErrorSize = c_NotMeasured;
-    float m_PhaseStartYaw = 0.f;
-    float m_PhaseStartPitch = 0.f;
     float m_InitialErrorSignYaw = 1.f;
     float m_InitialErrorSignPitch = 1.f;
     SVector3 m_PreviousForward;
@@ -260,23 +321,20 @@ private:
     void LogLookInputs();
 
     DECLARE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene);
-    std::optional<float> FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks);
+    std::optional<LookDelta> FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks);
+    LookFrame TakeLookFrame();
     bool IsLookOwnerEnabled(LookOwner p_Owner) const;
     void PublishLookOutput(
         LookOwner p_Owner, float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now
     );
     void ClearLookOutput();
-    void UpdateNudge(
-        std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared, bool p_FrameGap, const AimKeyEdge& p_Key,
-        bool p_HasFocus
-    );
+    void UpdateNudge(const FrameInput& p_Frame);
     void StartNudge(std::chrono::steady_clock::time_point p_Now);
-    void StepNudge(std::chrono::steady_clock::time_point p_Now);
+    void StepNudge(const FrameInput& p_Frame);
     bool HasSettled(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
     void BeginCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
-    void EnterCalibrationPhase(NudgePhase p_Phase, const CameraPose& p_Pose);
-    void StepCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
-    void StepClosedLoop(std::chrono::steady_clock::time_point p_Now);
+    void StepCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
+    void StepClosedLoop(const FrameInput& p_Frame);
     void PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
     void StopNudge(const char* p_Reason, const char* p_Detail = "");
     void PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
@@ -342,6 +400,9 @@ private:
     std::atomic<uint32_t> m_LookHitsHorizontal = 0;
     std::atomic<uint32_t> m_LookHitsVertical = 0;
     std::atomic<float> m_LookUserInput = 0.f;
+    // Sum of the deltas the detour actually returned to the game, per axis.
+    std::atomic<float> m_LookConsumedHorizontal = 0.f;
+    std::atomic<float> m_LookConsumedVertical = 0.f;
     // How long a published output stays fresh, in steady_clock ticks (about 1.5 measured frames, review F5).
     std::atomic<int64_t> m_LookOutputLifetimeTicks =
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(50)).count();

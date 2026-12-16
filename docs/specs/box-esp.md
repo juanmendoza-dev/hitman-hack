@@ -41,6 +41,10 @@ memory.
   turns off all mod drawing while F11 hides the UI (`ModSDK::OnPresent`, upstream commit `3726be64`), so that would
   need an SDK patch or our own Present hook. Boxes draw while the UI is visible, including with the panel closed
   (Insert). F11 hides them along with the UI.
+- Chosen by Agent 1 (2026-12-16, report `docs/reviews/box-esp-impl.md` section 3): `OnDraw3D` with
+  `IRenderer::DrawLine3D`. Each edge is a 3D line between points on the plane through the foot spanned by the
+  render camera's right and up axes, placed so they project exactly onto the rectangle's corners. The ImGui draw
+  lists were rejected: F11 hides them too, and the SDK fades them to 30% alpha while the SDK panel is closed.
 - Draw only when ESP is on and the game is live (`no game update` states from the probe mean skip drawing).
 
 ## Edge cases (none may crash)

@@ -6,7 +6,7 @@ the probe dump).
 
 ## 1. Built / not built
 
-**Built.** Branch `esp` at `516e295b`, preset `x64-Release`, incremental build on top of the probe build.
+**Built.** Branch `esp` at `92dfec4a`, preset `x64-Release`, incremental build on top of the probe build.
 
 - Command (Git Bash): `PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=nightly cmd //c "C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\build-aim.bat"`
 - Result: `BUILD OK`, exit 0. Zero `warning C` lines in the log.
@@ -15,14 +15,15 @@ the probe dump).
 
 ## 2. What I changed
 
-Commit range for Agent 2: `2561117d..516e295b` (`probe..esp`) in `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK`.
+Commit range for Agent 2: `2561117d..92dfec4a` (`probe..esp`) in `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK`.
 
 - `Mods/AimAssist/Src/AimAssist.h`: `EspFrame` (fixed array of 100 foot positions, count, timestamp), ESP members.
 - `Mods/AimAssist/Src/AimAssist.cpp`: collection on the game thread, ESP window, box drawing on the render thread.
 - Nothing else. The probe code paths are unchanged apart from `OnFrameUpdate`, `OnDrawUI` and `OnDraw3D` each
   calling the ESP part first.
 
-Commits: `1636afe6` collection, `29b78247` window, `8a55e67e` drawing, `516e295b` status counts.
+Commits: `1636afe6` collection, `29b78247` window, `8a55e67e` drawing, `516e295b` status counts, `92dfec4a`
+skip boxes cut off at the screen sides.
 
 ### Design
 
@@ -82,9 +83,10 @@ boxes this frame), |ppm| > 1e-3 px/m (checked, else the box is skipped; no divis
 the foot's view depth, which is inside the frustum, so the lines are never cut by the near or far plane.
 
 Off-screen: `WorldToScreen` only fails behind the camera (w ≤ 1e-6), not off-screen. So the box is skipped unless
-both foot and head pass `IRenderer::IsPointInsideViewFrustum`. With both points on screen h ≤ screen height, which
+both foot and head pass `IRenderer::IsPointInsideViewFrustum`, and again unless all four corners do (the box is
+0.45·h wide, so it can stick out sideways while foot and head are on screen). With both points on screen h ≤ screen height, which
 covers the spec's "h > 3 × screen height" skip, so there is no separate check (and `IRenderer` doesn't expose the
-screen size). Consequence: an NPC whose feet or head are past a screen edge has no box (spec: no partial boxes in v1).
+screen size). Consequence: an NPC whose box would cross any screen edge has no box (spec: no partial boxes in v1).
 
 ## 4. Self-check
 
@@ -116,7 +118,7 @@ screen size). Consequence: an NPC whose feet or head are past a screen edge has 
 
 - Nothing has run in the game. "Built" means it compiles and links with no warnings.
 - Everything in section 5.
-- Frame rate with ESP on (100 boxes = 400 lines, at most 200 frustum tests and 400 projections per frame).
+- Frame rate with ESP on (100 boxes = 400 lines, at most 600 frustum tests and 400 projections per frame).
 - 1-pixel line thickness: DirectXTK draws 1 px lines. They may look thin at high resolution.
 - Mod unload or reload from the SDK mod menu while ESP is on.
 - Windowed mode, DPI scaling, or a swapchain size different from the window.
@@ -150,7 +152,7 @@ Offline, a Hitman 1 mission. The spec's list, with specifics in *italics*.
    *Use a kill for the pass/fail check: N should drop by one. If the body keeps a box, stop and report it (that
    means `IsAlive` is wrong). A knocked-out NPC will probably keep its box; just note what you see.*
 6. Turn away: boxes for NPCs behind you vanish, no flicker or stray boxes at screen edges.
-   *An NPC whose feet or head are past a screen edge has no box until it's fully on screen. That's the v1 rule,
+   *An NPC whose box would cross a screen edge has no box until it's fully on screen. That's the v1 rule,
    not a bug.*
 7. Frame rate looks the same with ESP on and off.
 8. Return to the main menu and load another mission: no crash, no boxes on menus.

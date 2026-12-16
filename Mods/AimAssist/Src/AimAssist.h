@@ -78,6 +78,8 @@ private:
     std::mutex m_EspMutex;
     EspFrame m_EspFrame;
     float m_EspColor[4] = { 1.f, 0.f, 0.f, 1.f }; // RGBA, guarded by m_EspMutex
+    std::atomic<size_t> m_EspTargetCount = 0;
+    std::atomic<size_t> m_EspDrawnCount = 0;
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

@@ -553,7 +553,7 @@ namespace {
     // 1.74 m above the player's position on Z. Foot = actor position, head = foot + 1.8 m on Z. WorldToScreen gives
     // swapchain pixels, x right and y down. h = |y_foot - y_head|, w = 0.45 h, centred on the mean x of the two.
     // DirectXTK has no 2D line, so the edges are DrawLine3D calls between points on the foot's ScreenPlane.
-    void DrawEspBox(
+    bool DrawEspBox(
         IRenderer* p_Renderer, const SVector3& p_Foot, const RenderCameraAxes& p_Axes, const SVector4& p_Color
     ) {
         const SVector3 s_Head = p_Foot + SVector3(0.f, 0.f, c_EspBoxHeight);
@@ -561,21 +561,21 @@ namespace {
         // WorldToScreen only fails behind the camera, so the frustum test is what skips off-screen actors. With both
         // points on screen, h can't exceed the screen height, which covers the spec's "h > 3 x screen height" skip.
         if (!p_Renderer->IsPointInsideViewFrustum(p_Foot) || !p_Renderer->IsPointInsideViewFrustum(s_Head)) {
-            return;
+            return false;
         }
 
         SVector2 s_FootPixel;
         SVector2 s_HeadPixel;
 
         if (!SDK()->WorldToScreen(p_Foot, s_FootPixel) || !SDK()->WorldToScreen(s_Head, s_HeadPixel)) {
-            return;
+            return false;
         }
 
         const float s_Height = std::fabs(s_FootPixel.y - s_HeadPixel.y);
         const std::optional<ScreenPlane> s_Plane = MakeScreenPlane(p_Foot, s_FootPixel, p_Axes);
 
         if (!(s_Height >= c_EspMinBoxHeightPixels) || !s_Plane) {
-            return;
+            return false;
         }
 
         const float s_HalfWidth = s_Height * c_EspBoxWidthRatio * 0.5f;
@@ -592,6 +592,8 @@ namespace {
         p_Renderer->DrawLine3D(s_TopRight, s_BottomRight, p_Color, p_Color);
         p_Renderer->DrawLine3D(s_BottomRight, s_BottomLeft, p_Color, p_Color);
         p_Renderer->DrawLine3D(s_BottomLeft, s_TopLeft, p_Color, p_Color);
+
+        return true;
     }
 }
 
@@ -672,6 +674,13 @@ void AimAssist::DrawEspWindow() {
             m_EspEnabled.store(s_IsEnabled);
         }
 
+        if (s_IsEnabled) {
+            ImGui::SameLine();
+            ImGui::Text(
+                "Alive NPCs in range: %zu, boxes drawn: %zu", m_EspTargetCount.load(), m_EspDrawnCount.load()
+            );
+        }
+
         float s_MaxDistance = m_EspMaxDistance.load();
 
         if (ImGui::SliderFloat(
@@ -748,19 +757,18 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
         s_Color = SVector4(m_EspColor[0], m_EspColor[1], m_EspColor[2], m_EspColor[3]);
     }
 
-    if (std::chrono::steady_clock::now() - s_Frame.m_Time > c_EspFrameMaxAge) {
-        return;
+    const bool s_IsLive = std::chrono::steady_clock::now() - s_Frame.m_Time <= c_EspFrameMaxAge;
+    const std::optional<RenderCameraAxes> s_Axes = s_IsLive ? ReadRenderCameraAxes() : std::nullopt;
+    size_t s_DrawnCount = 0;
+
+    if (s_Axes) {
+        for (size_t i = 0; i < s_Frame.m_Count; ++i) {
+            s_DrawnCount += DrawEspBox(p_Renderer, s_Frame.m_FootPositions[i], *s_Axes, s_Color) ? 1 : 0;
+        }
     }
 
-    const std::optional<RenderCameraAxes> s_Axes = ReadRenderCameraAxes();
-
-    if (!s_Axes) {
-        return;
-    }
-
-    for (size_t i = 0; i < s_Frame.m_Count; ++i) {
-        DrawEspBox(p_Renderer, s_Frame.m_FootPositions[i], *s_Axes, s_Color);
-    }
+    m_EspTargetCount.store(s_IsLive ? s_Frame.m_Count : 0);
+    m_EspDrawnCount.store(s_DrawnCount);
 }
 
 // Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.

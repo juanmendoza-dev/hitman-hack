@@ -147,7 +147,12 @@ None of these is proven. The SDK headers' `static_assert`s prove nothing about t
 
 ## 6. Install steps for the user
 
-You do these; no agent touches the game folder. The README's install is "extract the release zip into `Retail`";
+**Done 2026-12-16 by Agent 1, at the user's explicit request.** Steps 2 to 4 below were carried out from the
+`2561117d` build: the game wasn't running and none of the files existed beforehand. Each copied DLL is
+byte-identical (`cmp`) to the build output, and `mods.ini` has exactly the content in step 4. To update after a
+rebuild, close the game and copy the new `AimAssist.dll` (and the SDK DLLs if the SDK changed) over the old ones.
+
+Written for the user to do; no agent touches the game folder unless the user asks. The README's install is "extract the release zip into `Retail`";
 that zip is the build's install tree. Below is the minimal set from this build, so the SDK and the mod come from the
 same commit (the loader marks a mod built against a different SDK ABI version as incompatible, `ModLoader.cpp:92`). No SDK is installed in the game
 folder today (checked read-only), so there is nothing to replace.

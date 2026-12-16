@@ -44,8 +44,8 @@ every null check and loop bound that exists now. You have no memory of earlier w
    skewed box silently. Keep it cheap: four projections per box, no allocation.
 3. **F5 (Low, hardening):** store the distance slider value into `m_EspMaxDistance` only if it is finite.
 4. **F4 (test script, no code):** in `docs/reviews/box-esp-impl.md`, update the in-game test script: before the
-   kill check, lower the distance slider until "Alive NPCs in range" is below 100... (it can now exceed 100, so say
-   "so that N is small enough to see a change of one"), and add Agent 2's two extra checks: fast camera pans should
+   kill check, tell the user to lower the distance slider until "Alive NPCs in range" is small enough to see a change
+   of one, and add Agent 2's two extra checks: fast camera pans should
    keep boxes as rectangles hugging the NPCs (F2), and in a crowd at 200 m, NPCs in view must have boxes even when
    N is large (F1). Also add: don't unload or reload AimAssist from the mod menu mid-mission (an existing SDK race).
 5. **Do not fix F3** (the up-to-200 ms tail of boxes on a loading screen). Leave the 200 ms window as is and add one

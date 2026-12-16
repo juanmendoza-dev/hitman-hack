@@ -10,7 +10,7 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 - Target features (decided by the user 2026-12-15): (1) an **aimbot**, head only (not a soft aim assist);
   (2) a **box ESP** that draws a highlighted box around every nearby NPC. Both offline only. Both must be
   efficient: performance is a stated goal, expect many iterations. Anything beyond these two is not decided.
-- Implemented so far: the read-only actor and camera probe, and the box ESP (built, not yet tested in-game). See
+- Implemented so far: the read-only actor and camera probe, and the box ESP (built and reviewed, not yet tested in-game). See
   "Status and next steps" below.
 
 ### Ground rules
@@ -95,10 +95,26 @@ Open decisions and next steps:
 4. User: consider Steam's "Only update this game when I launch it" for HITMAN 3, so the game can't change version
    under the mod between sessions.
 5. Box ESP spec approved 2026-12-16 (`docs/specs/box-esp.md`): 2D box, 60 m cap, no boxes on dead NPCs, red default.
-   Implemented 2026-12-16 on SDK branch `esp` (`probe..esp` = `2561117d..92dfec4a`, local only), built clean.
-   Report: `docs/reviews/box-esp-impl.md`. User decision: F11 hides the boxes too (the SDK stops all mod drawing
-   while the UI is hidden). Next: Agent 2 review of `probe..esp` (spec says needed), install the new
-   `AimAssist.dll` when the user says so, then the in-game test (report section 8).
+   Implemented on SDK branch `esp` (local only), built clean. Report: `docs/reviews/box-esp-impl.md`.
+   Agent 2 reviewed it (`docs/reviews/box-esp.md`): FIX THEN OK, two Medium findings (F1 box cap counted
+   candidates, F2 camera axes re-read on the render thread). Agent 1 fixed both (`92dfec4a..cfaf2fb9`, report
+   section 9), built, not run. User decision: F11 hides the boxes too. **Next: install the new `AimAssist.dll`
+   when the user says so (back up `Retail\mods\AimAssist.dll` first), then the in-game test (report section 8).**
+   Still unseen in-game: `IsAlive` on a corpse, `DrawLine3D` on this install, whether the F2 guard ever fires.
+6. Head position research done (`docs/specs/head-position-research.md`): the SDK has no bone lookup. Plan: head =
+   foot + 1.65 m, skip dead NPCs; the `CalculateBounds` box top is worth one in-game test (DebugMod "Render position
+   boxes" on a seated NPC, or a probe marker). Real bone data would need a disassembler or an offsets list for
+   3.300.1.0 (user is looking for a site; unverified until checked and probed). Open: skip knocked-out NPCs
+   (check untested).
+7. Aim-apply research done (`docs/specs/aim-apply-research.md`): internal path is a detour on
+   `ZInputAction::Analog` adding a delta to the mouse-look actions, so the game turns its own camera and aim.
+   No game-memory writes, no OS input. Trigger: hold right mouse (read through the SDK key-binding system, as
+   FreeCam does) with the toggle on; the aimbot will use the same trigger. Fallback: the `SGameInput` array.
+   Unproven in-game: that the look action names still reach the function, the gain, and that our right-mouse
+   binding doesn't steal the button from the game.
+8. Next: Agent 1 builds the nudge test (prompt `docs/handoff-prompts/agent-1-aim-nudge-test.md`, branch
+   `aimtest` off `esp`), then Agent 2 reviews it (hook plus changed input values: yes), then the user tests at home
+   (spec section 5). The aimbot spec is drafted after the result.
 
 ## Environment (as of 2026-12-16)
 

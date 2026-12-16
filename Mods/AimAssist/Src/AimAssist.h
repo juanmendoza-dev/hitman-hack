@@ -160,10 +160,10 @@ struct NudgeStatus {
     NudgeResult m_Result;
 };
 
-// One game-thread frame of the last nudge, for the log dump.
-struct NudgeTraceRow {
+// One game-thread frame of a press (nudge or aimbot), for the log dump. The phase is a string literal.
+struct TraceRow {
     float m_Seconds = 0.f;
-    NudgePhase m_Phase = NudgePhase::Idle;
+    const char* m_Phase = "";
     float m_Yaw = 0.f;
     float m_Pitch = 0.f;
     float m_ErrorYaw = c_NotMeasured;
@@ -172,7 +172,26 @@ struct NudgeTraceRow {
     float m_OutputVertical = 0.f;
 };
 
-constexpr size_t c_NudgeTraceCapacity = 512;
+constexpr size_t c_TraceCapacity = 512;
+
+// The first 512 frames of the last press. Stops appending when full. Guarded by its owner's mutex.
+struct TraceBuffer {
+    std::array<TraceRow, c_TraceCapacity> m_Rows {};
+    size_t m_Count = 0;
+
+    void Append(const TraceRow& p_Row) {
+        if (m_Count < m_Rows.size()) {
+            m_Rows[m_Count++] = p_Row;
+        }
+    }
+};
+
+// Which feature the published look output belongs to. The detour only adds it while that feature's toggle is on.
+enum class LookOwner : uint32_t {
+    None,
+    Nudge,
+    Aimbot,
+};
 
 // Game thread only: the nudge in progress.
 struct NudgeRun {
@@ -232,8 +251,13 @@ private:
     void LogLookInputs();
 
     DECLARE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene);
-    std::optional<float> FindNudgeDelta(const ActionName& p_Name, int64_t p_OutputTicks);
-    void UpdateNudge(std::chrono::steady_clock::time_point p_Now);
+    std::optional<float> FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks);
+    bool IsLookOwnerEnabled(LookOwner p_Owner) const;
+    void PublishLookOutput(
+        LookOwner p_Owner, float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now
+    );
+    void ClearLookOutput();
+    void UpdateNudge(std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared);
     void StartNudge(std::chrono::steady_clock::time_point p_Now);
     void StepNudge(std::chrono::steady_clock::time_point p_Now);
     bool HasSettled(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
@@ -242,7 +266,6 @@ private:
     void StepCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
     void StepClosedLoop(std::chrono::steady_clock::time_point p_Now);
     void PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
-    void ClearNudgeOutput();
     void StopNudge(const char* p_Reason, const char* p_Detail = "");
     void PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
     NudgeStatus CopyNudgeStatus();
@@ -291,18 +314,21 @@ private:
     // From OnDrawUI. OnDrawUI doesn't run while F11 hides the SDK UI, so this can be stale; stale "true" only blocks.
     std::atomic<bool> m_UiHasFocus = false;
 
-    // Nudge test. The detour reads only these atomics (and the two slots' fixed names).
     std::atomic<bool> m_NudgeEnabled = false;
-    std::atomic<bool> m_NudgeStopRequested = false; // set by the scene-clear detour
-    std::atomic<int64_t> m_NudgeOutputTicks = 0; // steady_clock ticks at the last publish, 0 = no output
-    std::atomic<float> m_NudgeOutputHorizontal = 0.f;
-    std::atomic<float> m_NudgeOutputVertical = 0.f;
-    std::atomic<int> m_NudgeHorizontalSlot = -1;
-    std::atomic<int> m_NudgeVerticalSlot = -1;
+    std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
+
+    // Look output, shared by the nudge test and the aimbot (one owner at a time). The detour reads only these
+    // atomics, the owner's toggle and the two slots' fixed names.
+    std::atomic<LookOwner> m_LookOwner = LookOwner::None;
+    std::atomic<int64_t> m_LookOutputTicks = 0; // steady_clock ticks at the last publish, 0 = no output
+    std::atomic<float> m_LookOutputHorizontal = 0.f;
+    std::atomic<float> m_LookOutputVertical = 0.f;
+    std::atomic<int> m_LookHorizontalSlot = -1;
+    std::atomic<int> m_LookVerticalSlot = -1;
     // Written by the detour while it adds: calls per name and the user's own raw input.
-    std::atomic<uint32_t> m_NudgeHitsHorizontal = 0;
-    std::atomic<uint32_t> m_NudgeHitsVertical = 0;
-    std::atomic<float> m_NudgeMouseInput = 0.f;
+    std::atomic<uint32_t> m_LookHitsHorizontal = 0;
+    std::atomic<uint32_t> m_LookHitsVertical = 0;
+    std::atomic<float> m_LookUserInput = 0.f;
 
     // Game thread only.
     NudgeRun m_Nudge;
@@ -313,8 +339,7 @@ private:
     // Game thread to render thread.
     std::mutex m_NudgeMutex;
     NudgeStatus m_NudgeStatus;
-    std::array<NudgeTraceRow, c_NudgeTraceCapacity> m_NudgeTrace {};
-    size_t m_NudgeTraceCount = 0;
+    TraceBuffer m_NudgeTrace;
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

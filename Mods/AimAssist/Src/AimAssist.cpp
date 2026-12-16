@@ -864,7 +864,7 @@ AimAssist::~AimAssist() {
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
 
     // The SDK has already removed our detours (ModLoader::UnloadMod clears them before deleting the plugin).
-    ClearNudgeOutput();
+    ClearLookOutput();
 }
 
 // The SDK removes these detours when the mod unloads (ModLoader::UnloadMod, ClearDetoursWithContext).
@@ -903,9 +903,10 @@ void AimAssist::OnDrawMenu() {
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
 void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     const auto s_Now = std::chrono::steady_clock::now();
+    const bool s_SceneCleared = m_SceneClearRequested.exchange(false);
 
     HarvestLookInputs(s_Now);
-    UpdateNudge(s_Now);
+    UpdateNudge(s_Now, s_SceneCleared);
 
     if (m_EspEnabled.load()) {
         UpdateEspFrame();
@@ -1097,7 +1098,7 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
 // fresh nudge output exists; every other call gets the original value back.
 DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId) {
     const bool s_Record = m_FindLookInputs.load(std::memory_order_acquire);
-    const int64_t s_OutputTicks = m_NudgeOutputTicks.load(std::memory_order_acquire);
+    const int64_t s_OutputTicks = m_LookOutputTicks.load(std::memory_order_acquire);
 
     if (!s_Record && s_OutputTicks == 0) {
         return HookResult<float>(HookAction::Continue());
@@ -1108,7 +1109,7 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
     }
 
     const ActionName s_Name = CopyActionName(th->m_szName);
-    const std::optional<float> s_Delta = s_OutputTicks != 0 ? FindNudgeDelta(s_Name, s_OutputTicks) : std::nullopt;
+    const std::optional<float> s_Delta = s_OutputTicks != 0 ? FindLookDelta(s_Name, s_OutputTicks) : std::nullopt;
 
     if (!s_Record && !s_Delta) {
         return HookResult<float>(HookAction::Continue());
@@ -1125,7 +1126,7 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
         return HookResult<float>(HookAction::Return(), s_Value);
     }
 
-    StoreMax(m_NudgeMouseInput, std::fabs(s_Value));
+    StoreMax(m_LookUserInput, std::fabs(s_Value));
 
     if (*s_Delta == 0.f || !std::isfinite(*s_Delta)) {
         return HookResult<float>(HookAction::Return(), s_Value);
@@ -1134,10 +1135,10 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
     return HookResult<float>(HookAction::Return(), s_Value + *s_Delta);
 }
 
-// Any thread. The delta for this call, or nothing when the name isn't one of the two nudge names, the output is older
-// than 50 ms (no game-thread update: pause, menu, loading), the nudge test is off or the SDK UI has focus.
-std::optional<float> AimAssist::FindNudgeDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
-    if (!m_NudgeEnabled.load() || m_UiHasFocus.load()) {
+// Any thread. The delta for this call, or nothing when the name isn't one of the two look names, the output is older
+// than 50 ms (no game-thread update: pause, menu, loading), the owning feature is off or the SDK UI has focus.
+std::optional<float> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
+    if (!IsLookOwnerEnabled(m_LookOwner.load()) || m_UiHasFocus.load()) {
         return std::nullopt;
     }
 
@@ -1147,27 +1148,35 @@ std::optional<float> AimAssist::FindNudgeDelta(const ActionName& p_Name, int64_t
         return std::nullopt;
     }
 
-    const ActionName* s_Horizontal = FindReadyName(m_NudgeHorizontalSlot.load());
+    const ActionName* s_Horizontal = FindReadyName(m_LookHorizontalSlot.load());
 
     if (s_Horizontal && IsSameName(*s_Horizontal, p_Name)) {
-        m_NudgeHitsHorizontal.fetch_add(1, std::memory_order_relaxed);
-        return m_NudgeOutputHorizontal.load();
+        m_LookHitsHorizontal.fetch_add(1, std::memory_order_relaxed);
+        return m_LookOutputHorizontal.load();
     }
 
-    const ActionName* s_Vertical = FindReadyName(m_NudgeVerticalSlot.load());
+    const ActionName* s_Vertical = FindReadyName(m_LookVerticalSlot.load());
 
     if (s_Vertical && IsSameName(*s_Vertical, p_Name)) {
-        m_NudgeHitsVertical.fetch_add(1, std::memory_order_relaxed);
-        return m_NudgeOutputVertical.load();
+        m_LookHitsVertical.fetch_add(1, std::memory_order_relaxed);
+        return m_LookOutputVertical.load();
     }
 
     return std::nullopt;
 }
 
-// Thread unknown. Atomics only: the output goes to 0 at once and the game thread ends the nudge on its next update.
+// Any thread.
+bool AimAssist::IsLookOwnerEnabled(LookOwner p_Owner) const {
+    switch (p_Owner) {
+        case LookOwner::Nudge: return m_NudgeEnabled.load();
+        default: return false;
+    }
+}
+
+// Thread unknown. Atomics only: the output goes to 0 at once and the game thread ends any run on its next update.
 DEFINE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
-    ClearNudgeOutput();
-    m_NudgeStopRequested.store(true);
+    ClearLookOutput();
+    m_SceneClearRequested.store(true);
 
     return HookResult<void>(HookAction::Continue());
 }
@@ -1614,12 +1623,12 @@ void AimAssist::DrawNudgeWindow() {
 // Game thread, every frame update. Stops come first; a nudge only starts on a new right-mouse press with the toggle
 // already on and the SDK UI not focused, so ticking the toggle with the button down, or holding it through a pause,
 // starts nothing.
-void AimAssist::UpdateNudge(std::chrono::steady_clock::time_point p_Now) {
+void AimAssist::UpdateNudge(std::chrono::steady_clock::time_point p_Now, bool p_SceneCleared) {
     const bool s_FrameGap =
         m_LastFrameUpdate != std::chrono::steady_clock::time_point {} && p_Now - m_LastFrameUpdate > c_NudgeMaxFrameGap;
     m_LastFrameUpdate = p_Now;
 
-    const bool s_SceneCleared = m_NudgeStopRequested.exchange(false);
+    const bool s_SceneCleared = p_SceneCleared;
     const bool s_Enabled = m_NudgeEnabled.load();
     const bool s_HasFocus = m_UiHasFocus.load();
     const bool s_Held = ReadAimKey();
@@ -1664,7 +1673,7 @@ void AimAssist::StartNudge(std::chrono::steady_clock::time_point p_Now) {
 
     {
         std::scoped_lock s_Lock(m_NudgeMutex);
-        m_NudgeTraceCount = 0;
+        m_NudgeTrace.m_Count = 0;
     }
 
     const char* s_Problem = nullptr;
@@ -1701,11 +1710,11 @@ void AimAssist::StartNudge(std::chrono::steady_clock::time_point p_Now) {
     m_Nudge.m_Pitch = s_Pose->m_Pitch;
 
     // Set before the first output is published, which happens frames later.
-    m_NudgeHorizontalSlot.store(s_Horizontal);
-    m_NudgeVerticalSlot.store(s_Vertical);
-    m_NudgeHitsHorizontal.store(0);
-    m_NudgeHitsVertical.store(0);
-    m_NudgeMouseInput.store(0.f);
+    m_LookHorizontalSlot.store(s_Horizontal);
+    m_LookVerticalSlot.store(s_Vertical);
+    m_LookHitsHorizontal.store(0);
+    m_LookHitsVertical.store(0);
+    m_LookUserInput.store(0.f);
 }
 
 // Game thread. The checks that apply once turning has begun (total turn, 2 s), then the current phase's step.
@@ -1809,7 +1818,7 @@ void AimAssist::StepCalibration(const CameraPose& p_Pose, std::chrono::steady_cl
     const float s_Turn = s_IsYaw ? s_YawChange : s_PitchChange;
     const float s_Gain = s_Turn / (static_cast<float>(c_CalibrationPulseFrames) * s_Pulse);
 
-    s_Result.m_CalibrationMouseInput = std::max(s_Result.m_CalibrationMouseInput, m_NudgeMouseInput.exchange(0.f));
+    s_Result.m_CalibrationMouseInput = std::max(s_Result.m_CalibrationMouseInput, m_LookUserInput.exchange(0.f));
 
     if (s_IsYaw) {
         s_Result.m_YawPulseTurn = s_YawChange;
@@ -1883,11 +1892,19 @@ void AimAssist::StepClosedLoop(std::chrono::steady_clock::time_point p_Now) {
     );
 }
 
-// Game thread. Deltas first, then the time stamp the detour checks.
+// Game thread. Owner and deltas first, then the time stamp the detour checks.
+void AimAssist::PublishLookOutput(
+    LookOwner p_Owner, float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now
+) {
+    m_LookOwner.store(p_Owner);
+    m_LookOutputHorizontal.store(p_Horizontal);
+    m_LookOutputVertical.store(p_Vertical);
+    m_LookOutputTicks.store(p_Now.time_since_epoch().count());
+}
+
+// Game thread.
 void AimAssist::PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now) {
-    m_NudgeOutputHorizontal.store(p_Horizontal);
-    m_NudgeOutputVertical.store(p_Vertical);
-    m_NudgeOutputTicks.store(p_Now.time_since_epoch().count());
+    PublishLookOutput(LookOwner::Nudge, p_Horizontal, p_Vertical, p_Now);
 
     m_Nudge.m_OutputHorizontal = p_Horizontal;
     m_Nudge.m_OutputVertical = p_Vertical;
@@ -1896,19 +1913,19 @@ void AimAssist::PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::ch
 
 // Any thread. Deltas first, then the stamp: a detour call that starts after this returns adds exactly 0. A call
 // already past its stamp check can still add the last delta once.
-void AimAssist::ClearNudgeOutput() {
-    m_NudgeOutputHorizontal.store(0.f);
-    m_NudgeOutputVertical.store(0.f);
-    m_NudgeOutputTicks.store(0);
+void AimAssist::ClearLookOutput() {
+    m_LookOutputHorizontal.store(0.f);
+    m_LookOutputVertical.store(0.f);
+    m_LookOutputTicks.store(0);
 }
 
 // Game thread. Output to 0 first, then the numbers for the window and the dump.
 void AimAssist::StopNudge(const char* p_Reason, const char* p_Detail) {
-    ClearNudgeOutput();
+    ClearLookOutput();
 
     NudgeStatus& s_Status = m_Nudge.m_Status;
     NudgeResult& s_Result = s_Status.m_Result;
-    const float s_MouseInput = m_NudgeMouseInput.exchange(0.f);
+    const float s_MouseInput = m_LookUserInput.exchange(0.f);
 
     if (s_Status.m_Phase == NudgePhase::ClosedLoop) {
         s_Result.m_LoopMouseInput = s_MouseInput;
@@ -1919,8 +1936,8 @@ void AimAssist::StopNudge(const char* p_Reason, const char* p_Detail) {
 
     if (m_Nudge.m_OutputFrames > 0) {
         const auto s_Frames = static_cast<float>(m_Nudge.m_OutputFrames);
-        s_Result.m_CallsPerFrameHorizontal = static_cast<float>(m_NudgeHitsHorizontal.load()) / s_Frames;
-        s_Result.m_CallsPerFrameVertical = static_cast<float>(m_NudgeHitsVertical.load()) / s_Frames;
+        s_Result.m_CallsPerFrameHorizontal = static_cast<float>(m_LookHitsHorizontal.load()) / s_Frames;
+        s_Result.m_CallsPerFrameVertical = static_cast<float>(m_LookHitsVertical.load()) / s_Frames;
     }
 
     s_Status.m_Phase = NudgePhase::Stopped;
@@ -1937,13 +1954,15 @@ void AimAssist::PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock
     std::scoped_lock s_Lock(m_NudgeMutex);
     m_NudgeStatus = m_Nudge.m_Status;
 
-    if (p_AppendTrace && m_NudgeTraceCount < m_NudgeTrace.size()) {
+    if (p_AppendTrace) {
         const NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
 
-        m_NudgeTrace[m_NudgeTraceCount++] = {
-            s_Result.m_Seconds, m_Nudge.m_Status.m_Phase, m_Nudge.m_Yaw, m_Nudge.m_Pitch, s_Result.m_ErrorYaw,
-            s_Result.m_ErrorPitch, m_Nudge.m_OutputHorizontal, m_Nudge.m_OutputVertical
-        };
+        m_NudgeTrace.Append(
+            {
+                s_Result.m_Seconds, NudgePhaseName(m_Nudge.m_Status.m_Phase), m_Nudge.m_Yaw, m_Nudge.m_Pitch,
+                s_Result.m_ErrorYaw, s_Result.m_ErrorPitch, m_Nudge.m_OutputHorizontal, m_Nudge.m_OutputVertical
+            }
+        );
     }
 }
 
@@ -1955,12 +1974,12 @@ NudgeStatus AimAssist::CopyNudgeStatus() {
 // Render thread, on the button. Copies under the lock, logs outside it.
 void AimAssist::LogNudge() {
     NudgeStatus s_Status;
-    std::vector<NudgeTraceRow> s_Trace;
+    std::vector<TraceRow> s_Trace;
 
     {
         std::scoped_lock s_Lock(m_NudgeMutex);
         s_Status = m_NudgeStatus;
-        s_Trace.assign(m_NudgeTrace.begin(), m_NudgeTrace.begin() + m_NudgeTraceCount);
+        s_Trace.assign(m_NudgeTrace.m_Rows.begin(), m_NudgeTrace.m_Rows.begin() + m_NudgeTrace.m_Count);
     }
 
     const NudgeResult& s_Result = s_Status.m_Result;
@@ -2004,10 +2023,10 @@ void AimAssist::LogNudge() {
         s_Trace.size()
     );
 
-    for (const NudgeTraceRow& s_Row : s_Trace) {
+    for (const TraceRow& s_Row : s_Trace) {
         Logger::Info(
             "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g}", s_Row.m_Seconds,
-            NudgePhaseName(s_Row.m_Phase), s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""),
+            s_Row.m_Phase, s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""),
             FormatMeasured(s_Row.m_ErrorPitch, ""), s_Row.m_OutputHorizontal, s_Row.m_OutputVertical
         );
     }

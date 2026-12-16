@@ -1,0 +1,74 @@
+Could not locate address for function 'ZWorldInventory_DestroyItem'. This probably means that the game was updated and the SDK requires changes.
+Could not load requested module 'EOSSDK-Win64-Shipping.dll' for hook 'EOS_Platform_Create' (error: 126).
+Could not find address for hook 'EOS_Platform_Create'. This probably means that the game was updated and the SDK requires changes.
+No SMF deployment found for Retail folder '\\?\C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail' (expected at 'C:\Users\superCookie\AppData\Local\Simple Mod Framework\deployments\7e553e88066b1f75f8b13a21ada6317a').
+Attempting to load mod 'aimassist'.
+Mod aimassist successfully loaded.
+Could not find pattern in call to PatchCode. Game might have been updated.
+Could not patch SetUnhandledExceptionFilter. Crash reporting will not work.
+Raised the resource package limit to 255.
+[DirectXTKRenderer] Renderer ready (hwnd=0xf07c0).
+[ImGuiRenderer] Renderer ready (hwnd=0xf07c0).
+[AimAssist] aim key binding (hold right mouse): added
+[AimAssist] ---- look inputs ----
+[AimAssist] Find look inputs: on, table full: no
+[AimAssist] look input KBMMousePosX | calls/frame 1.0 | peak |value| last second 0
+[AimAssist] look input KBMMousePosY | calls/frame 1.0 | peak |value| last second 0
+[AimAssist] look input eIAKBMLookHorizontal | calls/frame 1.0 | peak |value| last second 0 | SDK history name
+[AimAssist] look input KBMMouseMotionX | calls/frame 1.0 | peak |value| last second 0
+[AimAssist] look input eIAKBMLookVertical | calls/frame 1.0 | peak |value| last second 0 | SDK history name
+[AimAssist] look input KBMMouseMotionY | calls/frame 1.0 | peak |value| last second 0
+[AimAssist] 6 of 64 name slots used
+[AimAssist] u_ref 30 from 128 moving frames of eIAKBMLookHorizontal (0 = not measured)
+[AimAssist] ---- nudge test ----
+[AimAssist] status: stopped, done: both errors under 0.3 deg
+[AimAssist] names eIAKBMLookHorizontal / eIAKBMLookVertical, u_ref 30, 0.259 s since the press
+[AimAssist] horizontal pulse: yaw -5.801 deg, pitch -2.384e-07 deg, g_yaw -0.06445 deg per unit
+[AimAssist] vertical pulse: pitch -5.234 deg, yaw -9.12e-06 deg, g_pitch -0.05816 deg per unit
+[AimAssist] closed loop 14 frames, frames to converge 14, final error yaw -0.0553 deg pitch 0.2462 deg, overshoot yaw 0.000 pitch 0.000 deg, total turn 8.50 deg
+[AimAssist] calls per frame horizontal 1 vertical 1, user mouse input calibration 0 loop 0
+[AimAssist] trace, 44 frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v):
+[AimAssist] 0.000 | settling | 4.519 -3.130 | - - | 0 0
+[AimAssist] 0.006 | settling | 4.519 -3.130 | - - | 0 0
+[AimAssist] 0.012 | settling | 4.588 -3.061 | - - | 0 0
+[AimAssist] 0.018 | settling | 4.657 -3.061 | - - | 0 0
+[AimAssist] 0.023 | settling | 4.863 -3.061 | - - | 0 0
+[AimAssist] 0.030 | settling | 4.931 -3.061 | - - | 0 0
+[AimAssist] 0.037 | settling | 5.000 -3.061 | - - | 0 0
+[AimAssist] 0.042 | settling | 5.068 -3.061 | - - | 0 0
+[AimAssist] 0.048 | settling | 5.068 -3.061 | - - | 0 0
+[AimAssist] 0.054 | settling | 5.068 -3.061 | - - | 0 0
+[AimAssist] 0.060 | settling | 5.068 -3.061 | - - | 0 0
+[AimAssist] 0.066 | settling | 5.068 -3.061 | - - | 0 0
+[AimAssist] 0.072 | calibrating horizontal | 5.068 -3.061 | -5 3 | 15 0
+[AimAssist] 0.079 | calibrating horizontal | 5.068 -3.061 | -4.966 3.013 | 15 0
+[AimAssist] 0.085 | calibrating horizontal | 4.080 -3.061 | -4.281 3.031 | 15 0
+[AimAssist] 0.091 | calibrating horizontal | 3.100 -3.061 | -3.606 3.048 | 15 0
+[AimAssist] 0.097 | calibrating horizontal | 2.129 -3.061 | -2.938 3.066 | 15 0
+[AimAssist] 0.103 | calibrating horizontal | 1.166 -3.061 | -2.277 3.085 | 15 0
+[AimAssist] 0.108 | calibrating horizontal | 0.212 -3.061 | -1.617 3.106 | 0 0
+[AimAssist] 0.114 | calibrating horizontal | -0.733 -3.061 | -0.9976 3.126 | 0 0
+[AimAssist] 0.120 | calibrating horizontal | -0.733 -3.061 | -1.003 3.147 | 0 0
+[AimAssist] 0.126 | calibrating vertical | -0.733 -3.061 | -1.011 3.17 | 0 15
+[AimAssist] 0.132 | calibrating vertical | -0.733 -3.061 | -1.019 3.195 | 0 15
+[AimAssist] 0.138 | calibrating vertical | -0.733 -3.961 | -1.027 3.826 | 0 15
+[AimAssist] 0.144 | calibrating vertical | -0.733 -4.849 | -1.035 4.455 | 0 15
+[AimAssist] 0.150 | calibrating vertical | -0.733 -5.726 | -1.043 5.085 | 0 15
+[AimAssist] 0.156 | calibrating vertical | -0.733 -6.592 | -1.05 5.713 | 0 15
+[AimAssist] 0.162 | calibrating vertical | -0.733 -7.449 | -1.058 6.343 | 0 0
+[AimAssist] 0.169 | calibrating vertical | -0.733 -8.295 | -1.065 6.971 | 0 0
+[AimAssist] 0.175 | calibrating vertical | -0.733 -8.295 | -1.071 7.016 | 0 0
+[AimAssist] 0.181 | closed loop | -0.733 -8.295 | -1.077 7.051 | 5.011 -30
+[AimAssist] 0.187 | closed loop | -0.733 -8.295 | -1.082 7.085 | 5.035 -30
+[AimAssist] 0.192 | closed loop | -1.004 -6.669 | -0.8919 5.961 | 4.151 -30
+[AimAssist] 0.198 | closed loop | -1.275 -5.056 | -0.7013 4.833 | 3.264 -24.93
+[AimAssist] 0.204 | closed loop | -1.497 -3.454 | -0.5449 3.705 | 2.536 -19.11
+[AimAssist] 0.210 | closed loop | -1.670 -2.131 | -0.422 2.768 | 1.964 -14.28
+[AimAssist] 0.217 | closed loop | -1.803 -1.124 | -0.327 2.051 | 1.522 -10.58
+[AimAssist] 0.223 | closed loop | -1.907 -0.375 | -0.2534 1.516 | 1.179 -7.818
+[AimAssist] 0.229 | closed loop | -1.986 0.177 | -0.1971 1.119 | 0.9172 -5.775
+[AimAssist] 0.235 | closed loop | -2.047 0.583 | -0.1524 0.8271 | 0.7095 -4.266
+[AimAssist] 0.242 | closed loop | -2.095 0.882 | -0.1185 0.6109 | 0.5516 -3.151
+[AimAssist] 0.247 | closed loop | -2.131 1.103 | -0.092 0.4513 | 0.4282 -2.328
+[AimAssist] 0.253 | closed loop | -2.160 1.265 | -0.07143 0.3333 | 0.3325 -1.719
+[AimAssist] 0.259 | stopped | -2.182 1.386 | -0.0553 0.2462 | 0 0

@@ -356,5 +356,16 @@ Pass for A: steps 1, 3 and 4 behave as described, and steps 5 to 7 show no stray
 
 ## In-game results (2026-12-16)
 
-Not run yet. The `aimtest` build is installed (it contains the nudge test), but the user only tested the ESP before
-leaving for work. Steps 1 to 3 (find look inputs, aim key held, 47 still aims with right mouse) are still to do.
+Log copy: `docs/logs/2026-12-16-nudge-test-ZHMModLoader.log` (dumped by the user at 16:43).
+
+- Part 1 (look inputs): PASS. Names seen: `eIAKBMLookHorizontal`, `eIAKBMLookVertical` (both "SDK history name"), plus
+  `KBMMousePosX/Y`, `KBMMouseMotionX/Y`. 1 call per frame each. Peaks show 0 only because the dump was taken with the
+  panel open and the mouse still. u_ref 30, measured from 128 moving frames.
+- Aim key binding: "added" in the log.
+- The nudge DID run once (the user went past step 3 before this was recorded; Agent 2 hadn't reviewed it). Result:
+  "stopped, done: both errors under 0.3 deg", 0.259 s after the press, 14 closed-loop frames, no overshoot, total
+  turn 8.50 deg. Measured gains: -0.0645 deg per unit (yaw), -0.0582 deg per unit (pitch). Final error yaw -0.055,
+  pitch 0.246 deg. User mouse input during run: 0. So approach A (adding to the look actions in `ZInputAction::Analog`)
+  works: the game turns its own camera, one call per frame per axis.
+- Not yet reported by the user: "aim key held" yes/no readout, that 47 still aims normally with right mouse, shot
+  placement, steps 5 and 6 (release, Esc mid-turn), leaving to the menu and loading another mission.

@@ -99,6 +99,8 @@ namespace {
     }
 
     // Reads m_sActorName by reference: copying a ZString bumps the game's refcount.
+    // Keeps printable ASCII only: the marker font (DrawText2D) has no other glyphs and no default character, and
+    // DirectXTK throws on a missing glyph, which would crash the render thread on a garbage name.
     std::string ReadActorName(const ZActor& p_Actor) {
         const ZString& s_Name = p_Actor.m_sActorName;
 
@@ -108,7 +110,12 @@ namespace {
 
         std::string s_Result(s_Name.c_str(), std::min<size_t>(s_Name.size(), c_MaxNameLength));
         std::ranges::replace_if(
-            s_Result, [](char p_Char) { return static_cast<unsigned char>(p_Char) < 0x20 || p_Char == 0x7F; }, '?'
+            s_Result,
+            [](char p_Char) {
+                const auto s_Byte = static_cast<unsigned char>(p_Char);
+                return s_Byte < 0x20 || s_Byte > 0x7E;
+            },
+            '?'
         );
 
         return s_Result;

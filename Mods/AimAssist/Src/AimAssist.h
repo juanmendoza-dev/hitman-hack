@@ -67,6 +67,7 @@ struct ActorSample {
 // Game thread only. Rebuilt every frame the ESP or the aimbot needs it.
 struct ActorFrame {
     bool m_Valid = false; // player, camera and actor array were all there
+    const char* m_Problem = "not collected"; // why not, when m_Valid is false
     SVector3 m_PlayerFoot;
     size_t m_Count = 0;
     std::array<ActorSample, c_EspMaxTargets> m_Actors;
@@ -203,6 +204,12 @@ struct FrameInput {
     LookFrame m_Look;
 };
 
+// The settle check after a press: the aim-in camera move has to finish before anything is measured or locked.
+struct SettleCheck {
+    SVector3 m_PreviousForward;
+    int m_StableFrames = 0;
+};
+
 enum class NudgePhase : uint32_t {
     Idle,
     Settling,
@@ -285,14 +292,110 @@ struct NudgeRun {
     std::chrono::steady_clock::time_point m_CalibrationStart;
     CalibrationRun m_Calibration;
     ProgressWindow m_Progress;
-    int m_StableFrames = 0;
+    SettleCheck m_Settle;
     int m_GrowingFrames = 0;
     int m_OutputFrames = 0;
     float m_PreviousErrorSize = c_NotMeasured;
     float m_InitialErrorSignYaw = 1.f;
     float m_InitialErrorSignPitch = 1.f;
-    SVector3 m_PreviousForward;
     SVector3 m_StartForward;
+    // This frame's camera angles and published output, for the trace.
+    float m_Yaw = 0.f;
+    float m_Pitch = 0.f;
+    float m_OutputHorizontal = 0.f;
+    float m_OutputVertical = 0.f;
+};
+
+enum class AimbotPhase : uint32_t {
+    Idle,
+    Settling,
+    Calibrating,
+    Tracking,
+    Stopped,
+};
+
+// The sliders, read once per press.
+struct AimbotSettings {
+    float m_FovDeg = 15.f; // half-angle of the cone around the crosshair
+    float m_Range = 50.f; // metres from 47
+    float m_Strength = 0.3f; // k
+    float m_HeadHeight = 1.65f; // metres above the foot
+};
+
+// The look gain kept between presses (spec: measured on the first press of a scene). Game thread only; a copy goes
+// out with the status. NaN gains = nothing cached.
+struct GainCache {
+    float m_Yaw = c_NotMeasured;
+    float m_Pitch = c_NotMeasured;
+    int m_HorizontalSlot = -1;
+    int m_VerticalSlot = -1;
+    const char* m_Note = "not measured yet";
+};
+
+// The last (or current) press, for the window and the dump. Angles in degrees, distances in metres, NaN = not
+// measured.
+struct AimbotResult {
+    int m_HorizontalSlot = -1;
+    int m_VerticalSlot = -1;
+    float m_URef = c_NotMeasured;
+    AimbotSettings m_Settings;
+    int m_Candidates = 0; // at the lock
+    float m_LockAngle = c_NotMeasured; // angle between the forward and the head at the lock
+    float m_LockDistance = c_NotMeasured; // from 47, at the lock
+    float m_Distance = c_NotMeasured; // from 47, latest
+    float m_CameraDistance = c_NotMeasured; // camera to head, latest
+    float m_Angle = c_NotMeasured; // latest
+    float m_ErrorYaw = c_NotMeasured; // latest, final once stopped
+    float m_ErrorPitch = c_NotMeasured;
+    float m_GainYaw = c_NotMeasured; // used this press
+    float m_GainPitch = c_NotMeasured;
+    const char* m_GainSource = "-";
+    AxisCalibration m_CalibrationYaw; // only when the gain was measured this press
+    AxisCalibration m_CalibrationPitch;
+    float m_CalibrationMouseInput = 0.f; // largest raw |value| of the user's own mouse, 0 = hands off
+    float m_TrackingMouseInput = 0.f;
+    int m_TrackingFrames = 0;
+    int m_DeadZoneFrames = 0;
+    int m_DeadZoneChanges = 0; // entries plus exits
+    float m_FirstOnTargetSeconds = c_NotMeasured; // from the start of tracking to the first dead-zone entry
+    float m_MaxErrorAfterOnTarget = 0.f; // largest max(|yaw|, |pitch|) error after that
+    float m_TotalTurn = 0.f; // angle between the forward at the lock and now
+    float m_ProgressRatio = c_NotMeasured; // last 30-frame window, actual / expected turn
+    float m_CallsPerFrameHorizontal = c_NotMeasured;
+    float m_CallsPerFrameVertical = c_NotMeasured;
+    float m_Seconds = 0.f; // since the press
+};
+
+struct AimbotStatus {
+    AimbotPhase m_Phase = AimbotPhase::Idle;
+    const char* m_Message = "";
+    const char* m_Detail = "";
+    bool m_HasTarget = false;
+    SVector3 m_Head; // the locked target's head point, for the x
+    AimbotResult m_Result;
+    GainCache m_Cache;
+};
+
+// Game thread only: the press in progress.
+struct AimbotRun {
+    AimbotStatus m_Status;
+    std::chrono::steady_clock::time_point m_PressTime;
+    std::chrono::steady_clock::time_point m_TrackingStart;
+    SettleCheck m_Settle;
+    CalibrationRun m_Calibration;
+    ProgressWindow m_Progress;
+    uintptr_t m_TargetId = 0; // compared only, see ActorSample
+    SVector3 m_TargetFoot; // last frame's
+    SVector3 m_StartForward; // at the lock
+    float m_LastYaw = c_NotMeasured; // last frame's camera and errors, for the turned-away check
+    float m_LastPitch = c_NotMeasured;
+    float m_LastErrorYaw = c_NotMeasured;
+    float m_LastErrorPitch = c_NotMeasured;
+    float m_LastUserInput = 0.f;
+    uint32_t m_SentHistory = 0; // bit n: output sent n frames ago
+    int m_AwayFrames = 0;
+    bool m_InDeadZone = false;
+    int m_OutputFrames = 0;
     // This frame's camera angles and published output, for the trace.
     float m_Yaw = 0.f;
     float m_Pitch = 0.f;
@@ -347,7 +450,6 @@ private:
     void UpdateNudge(const FrameInput& p_Frame);
     void StartNudge(std::chrono::steady_clock::time_point p_Now);
     void StepNudge(const FrameInput& p_Frame);
-    bool HasSettled(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
     void BeginCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
     void StepCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void StepClosedLoop(const CameraPose& p_Pose, const FrameInput& p_Frame);
@@ -359,6 +461,18 @@ private:
     void LogOutputLifetime();
     void LogNudge();
     void DrawNudgeMarker(IRenderer* p_Renderer);
+
+    void UpdateAimbot(const FrameInput& p_Frame);
+    void StartAimbot(std::chrono::steady_clock::time_point p_Now);
+    void StepAimbot(const FrameInput& p_Frame);
+    bool LockTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
+    bool UpdateLockedTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot);
+    void StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
+    void StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame);
+    void PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
+    void StopAimbot(const char* p_Reason, const char* p_Detail = "");
+    void DropCachedGain(const char* p_Note);
+    void PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
 
     std::atomic<bool> m_ShowWindow = false;
     std::mutex m_SnapshotMutex;
@@ -402,6 +516,13 @@ private:
     std::atomic<bool> m_UiHasFocus = false;
 
     std::atomic<bool> m_NudgeEnabled = false;
+    // Aimbot. Off by default and never saved; the sliders are read once per press.
+    std::atomic<bool> m_ShowAimbotWindow = false;
+    std::atomic<bool> m_AimbotEnabled = false;
+    std::atomic<float> m_AimbotFovDeg = 15.f;
+    std::atomic<float> m_AimbotRange = 50.f;
+    std::atomic<float> m_AimbotStrength = 0.3f;
+    std::atomic<float> m_AimbotHeadHeight = 1.65f;
     std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
 
     // Look output, shared by the nudge test and the aimbot (one owner at a time). The detour reads only these
@@ -430,11 +551,17 @@ private:
     float m_FrameSeconds = 1.f / 60.f; // smoothed game-thread frame time
     bool m_NudgeWasEnabled = false;
     bool m_AimKeyWasHeld = false;
+    AimbotRun m_Aimbot;
+    GainCache m_GainCache;
+    bool m_AimbotWasEnabled = false;
 
     // Game thread to render thread.
     std::mutex m_NudgeMutex;
     NudgeStatus m_NudgeStatus;
     TraceBuffer m_NudgeTrace;
+    std::mutex m_AimbotMutex;
+    AimbotStatus m_AimbotStatus;
+    TraceBuffer m_AimbotTrace;
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

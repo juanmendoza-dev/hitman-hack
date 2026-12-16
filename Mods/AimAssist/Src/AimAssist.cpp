@@ -107,8 +107,37 @@ namespace {
     constexpr auto c_NudgeMaxTime = std::chrono::seconds(2);
     constexpr float c_MaxTotalTurnDeg = 15.f;
     constexpr int c_MaxGrowingFrames = 6;
+    // Aimbot (spec "Target selection" and "Turning"). Slider ranges; the strength tops out at 0.6 (scratch model: k = 1
+    // rings at the measured 2-frame latency).
+    constexpr float c_AimbotMinFovDeg = 2.f;
+    constexpr float c_AimbotMaxFovDeg = 60.f;
+    constexpr float c_AimbotMinRange = 10.f;
+    constexpr float c_AimbotMaxRange = 200.f;
+    constexpr float c_AimbotMinStrength = 0.05f;
+    constexpr float c_AimbotMaxStrength = 0.6f;
+    constexpr float c_AimbotMinHeadHeight = 1.2f;
+    constexpr float c_AimbotMaxHeadHeight = 1.9f;
+    // A candidate is at least this far from 47, and its head at least this much farther from the camera than 47's.
+    constexpr float c_AimbotMinDistance = 1.5f;
+    // Angles to the head within this of each other are a tie, and the nearer actor wins.
+    constexpr float c_AimbotTieDeg = 0.1f;
+    // A locked target that moves further than this in one frame was replaced or respawned: stop.
+    constexpr float c_AimbotMaxTargetStep = 2.f;
+    constexpr float c_AimbotLostConeFactor = 2.f;
+    constexpr float c_AimbotTurnMarginDeg = 20.f;
+    // Dead zone: stop sending when the miss at the target is under 3 cm and the error has stopped moving (under
+    // 0.02 deg since the last frame), start again above 6 cm. Never wider than the spec's 0.2 and 0.4 deg.
+    constexpr float c_DeadZoneEnterMetres = 0.03f;
+    constexpr float c_DeadZoneRestartMetres = 0.06f;
+    constexpr float c_DeadZoneEnterDeg = 0.2f;
+    constexpr float c_DeadZoneRestartDeg = 0.4f;
+    constexpr float c_DeadZoneSettledDeg = 0.02f;
+    // Growth stop for a moving target: the camera moved away from the target (by more than 0.01 deg along the error)
+    // on 6 frames in a row, while output went out in the last 3 frames and the error was outside the dead zone.
+    constexpr uint32_t c_SentHistoryMask = 0b111;
+    constexpr float c_TurnedAwayDeg = 0.01f;
     constexpr float c_DegreesPerRadian = 180.f / std::numbers::pi_v<float>;
-    const SVector4 c_NudgeMarkerColor(0.f, 1.f, 1.f, 1.f);
+    const SVector4 c_TargetMarkerColor(0.f, 1.f, 1.f, 1.f);
 
     // Any thread. Reads at most 48 bytes through the game's pointer, stopping at the first NUL (no strlen on it).
     // Bytes outside printable ASCII become '?', as in ReadActorName. After 47 non-NUL bytes the 48th is read only to see
@@ -338,6 +367,21 @@ namespace {
     bool IsNudgeActive(NudgePhase p_Phase) {
         return p_Phase == NudgePhase::Settling || p_Phase == NudgePhase::CalibrateYaw ||
             p_Phase == NudgePhase::CalibratePitch || p_Phase == NudgePhase::ClosedLoop;
+    }
+
+    bool IsAimbotActive(AimbotPhase p_Phase) {
+        return p_Phase == AimbotPhase::Settling || p_Phase == AimbotPhase::Calibrating ||
+            p_Phase == AimbotPhase::Tracking;
+    }
+
+    const char* AimbotPhaseName(AimbotPhase p_Phase) {
+        switch (p_Phase) {
+            case AimbotPhase::Settling: return "settling";
+            case AimbotPhase::Calibrating: return "calibrating";
+            case AimbotPhase::Tracking: return "tracking";
+            case AimbotPhase::Stopped: return "stopped";
+            default: return "idle";
+        }
     }
 
     const char* NudgePhaseName(NudgePhase p_Phase) {
@@ -616,9 +660,136 @@ namespace {
         return s_Verdict;
     }
 
-    const char* FindNudgeStopReason(bool p_Enabled, bool p_SceneCleared, bool p_FrameGap, bool p_Held, bool p_HasFocus) {
+    // Spec: the one place the head point comes from. v1 body: the foot position plus a fixed height. Standing NPCs only:
+    // seated, crouched and ragdolled NPCs are not handled (the x sits above or beside their head).
+    SVector3 HeadPosition(const SVector3& p_Foot, float p_HeadHeight) {
+        return p_Foot + SVector3(0.f, 0.f, p_HeadHeight);
+    }
+
+    // A dead-zone bound in degrees for a target this far from the camera: p_Metres of miss at the target, capped.
+    float DeadZoneDeg(float p_Metres, float p_CameraDistance, float p_MaxDeg) {
+        return std::min(p_MaxDeg, std::atan(p_Metres / p_CameraDistance) * c_DegreesPerRadian);
+    }
+
+    struct TargetChoice {
+        const ActorSample* m_Actor = nullptr;
+        float m_Angle = 0.f;
+        float m_Distance = 0.f;
+        int m_Candidates = 0;
+    };
+
+    // Spec "Target selection". A candidate (alive and finite already, from CollectActors) is 1.5 m to the range from
+    // 47, its head at least 1.5 m farther from the camera than 47's own (a target between the camera and 47 would make
+    // the orbiting camera turn away from it as it turns toward it), and the angle between the forward and the head is
+    // within the FOV half-angle. Smallest angle wins; angles within 0.1 deg are a tie and the nearer actor wins.
+    TargetChoice ChooseTarget(const ActorFrame& p_Actors, const CameraPose& p_Pose, const AimbotSettings& p_Settings) {
+        TargetChoice s_Best;
+        const float s_PlayerCameraDistance =
+            (HeadPosition(p_Actors.m_PlayerFoot, p_Settings.m_HeadHeight) - p_Pose.m_Position).Length();
+
+        for (size_t i = 0; i < p_Actors.m_Count && i < p_Actors.m_Actors.size(); ++i) {
+            const ActorSample& s_Actor = p_Actors.m_Actors[i];
+            const float s_Distance = std::sqrt(s_Actor.m_PlayerDistanceSquared);
+
+            if (!(s_Distance >= c_AimbotMinDistance && s_Distance <= p_Settings.m_Range)) {
+                continue;
+            }
+
+            const SVector3 s_ToHead = HeadPosition(s_Actor.m_Foot, p_Settings.m_HeadHeight) - p_Pose.m_Position;
+
+            if (!(s_ToHead.Length() >= s_PlayerCameraDistance + c_AimbotMinDistance)) {
+                continue;
+            }
+
+            const float s_Angle = AngleBetweenDeg(p_Pose.m_Forward, s_ToHead);
+
+            if (!(s_Angle <= p_Settings.m_FovDeg)) {
+                continue;
+            }
+
+            ++s_Best.m_Candidates;
+
+            const bool s_IsBetter = !s_Best.m_Actor || s_Angle < s_Best.m_Angle - c_AimbotTieDeg ||
+                (s_Angle <= s_Best.m_Angle + c_AimbotTieDeg && s_Distance < s_Best.m_Distance);
+
+            if (s_IsBetter) {
+                s_Best.m_Actor = &s_Actor;
+                s_Best.m_Angle = s_Angle;
+                s_Best.m_Distance = s_Distance;
+            }
+        }
+
+        return s_Best;
+    }
+
+    enum class TargetState {
+        Gone,
+        Dead,
+        Alive,
+    };
+
+    struct TargetRead {
+        TargetState m_State = TargetState::Gone;
+        SVector3 m_Foot;
+    };
+
+    // Game thread. Finds the locked actor again by comparing each live entry's ZActor address with the stored number.
+    // The stored number is never dereferenced; the pointer used is the live array's, valid this frame.
+    TargetRead ReadLockedTarget(uintptr_t p_Id) {
+        const ZActorManager* s_Manager = Globals::ActorManager;
+
+        if (!s_Manager || p_Id == 0) {
+            return {};
+        }
+
+        const auto& s_Actors = s_Manager->m_activatedActors;
+        const size_t s_ActorCount = s_Actors.size();
+
+        if (s_ActorCount > s_Actors.capacity()) {
+            return {};
+        }
+
+        for (size_t i = 0; i < s_ActorCount; ++i) {
+            const auto& s_Entry = s_Actors[i];
+
+            if (reinterpret_cast<uintptr_t>(s_Entry.m_pInterfaceRef) != p_Id) {
+                continue;
+            }
+
+            const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry);
+
+            if (!s_Spatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {
+                return {};
+            }
+
+            if (!s_Entry.m_pInterfaceRef->IsAlive()) {
+                return TargetRead { TargetState::Dead };
+            }
+
+            return TargetRead { TargetState::Alive, s_Spatial->m_mTransform.Trans };
+        }
+
+        return {};
+    }
+
+    // Settled: the forward moved less than 0.05 deg per frame for 5 frames in a row, or 0.5 s since the press,
+    // whichever comes first.
+    bool StepSettleCheck(SettleCheck& p_Check, const CameraPose& p_Pose, bool p_TimedOut) {
+        const float s_Step = AngleBetweenDeg(p_Check.m_PreviousForward, p_Pose.m_Forward);
+
+        p_Check.m_PreviousForward = p_Pose.m_Forward;
+        p_Check.m_StableFrames = s_Step < c_SettleMaxStepDeg ? p_Check.m_StableFrames + 1 : 0;
+
+        return p_Check.m_StableFrames >= c_SettleFrames || p_TimedOut;
+    }
+
+    // The stops that end a nudge or an aimbot press at once, in the order they are checked.
+    const char* FindStopReason(
+        const char* p_ToggleOffReason, bool p_Enabled, bool p_SceneCleared, bool p_FrameGap, bool p_Held,
+        bool p_HasFocus
+    ) {
         if (!p_Enabled) {
-            return "stopped: Nudge test unticked";
+            return p_ToggleOffReason;
         }
 
         if (p_SceneCleared) {
@@ -671,7 +842,18 @@ namespace {
         const ZSpatialEntity* s_PlayerSpatial = ReadPlayerSpatial();
         const ZActorManager* s_Manager = Globals::ActorManager;
 
-        if (!s_PlayerSpatial || !Functions::GetCurrentCamera->Call() || !s_Manager) {
+        if (!s_PlayerSpatial) {
+            p_Frame.m_Problem = "no player";
+            return;
+        }
+
+        if (!Functions::GetCurrentCamera->Call()) {
+            p_Frame.m_Problem = "no camera";
+            return;
+        }
+
+        if (!s_Manager) {
+            p_Frame.m_Problem = "no actor manager";
             return;
         }
 
@@ -679,6 +861,7 @@ namespace {
         const size_t s_ActorCount = s_Actors.size();
 
         if (s_ActorCount > s_Actors.capacity()) {
+            p_Frame.m_Problem = "actor array size out of range";
             return;
         }
 
@@ -686,6 +869,7 @@ namespace {
         const float s_MaxDistanceSquared = p_MaxDistance * p_MaxDistance;
 
         p_Frame.m_Valid = true;
+        p_Frame.m_Problem = nullptr;
         p_Frame.m_PlayerFoot = s_PlayerPosition;
 
         for (size_t i = 0; i < s_ActorCount && p_Frame.m_Count < p_Frame.m_Actors.size(); ++i) {
@@ -1129,6 +1313,7 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
 
     HarvestLookInputs(s_Now, s_Frame.m_AimKey.m_Held);
     UpdateNudge(s_Frame);
+    UpdateAimbot(s_Frame);
 
     const bool s_EspEnabled = m_EspEnabled.load();
     const float s_EspMaxDistance = m_EspMaxDistance.load();
@@ -1411,9 +1596,10 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
 
 // Any thread. The delta for this call, or nothing when the name isn't one of the two look names, the output is older
 // than its lifetime (about 1.5 game frames; no game-thread update means pause, menu or loading), the owning feature is
-// off or the SDK UI has focus.
+// off, right mouse isn't held (as read at the start of the last game frame) or the SDK UI has focus.
 std::optional<LookDelta> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
-    if (!IsLookOwnerEnabled(m_LookOwner.load()) || m_UiHasFocus.load()) {
+    if (!IsLookOwnerEnabled(m_LookOwner.load()) || m_AimKeyState.load() != AimKeyState::Held ||
+        m_UiHasFocus.load()) {
         return std::nullopt;
     }
 
@@ -1451,6 +1637,7 @@ LookFrame AimAssist::TakeLookFrame() {
 bool AimAssist::IsLookOwnerEnabled(LookOwner p_Owner) const {
     switch (p_Owner) {
         case LookOwner::Nudge: return m_NudgeEnabled.load();
+        case LookOwner::Aimbot: return m_AimbotEnabled.load();
         default: return false;
     }
 }
@@ -1620,12 +1807,13 @@ void AimAssist::AddURefSample(float p_Value) {
     m_URef.store(m_URefSampleCount >= c_URefMinSamples ? *s_Middle : 0.f);
 }
 
-// Game thread. Reads our right-mouse action while the nudge test is on, while the nudge window is open so the window
-// can show the key before any nudge is armed, and while look inputs are recorded so u_ref skips aimed frames.
+// Game thread. Reads our right-mouse action while the nudge test or the aimbot is on, while their windows are open so
+// they can show the key before anything is armed, and while look inputs are recorded so u_ref skips aimed frames.
 // Digital is called with our own ZInputAction only.
 bool AimAssist::ReadAimKey() {
     const bool s_Read = m_AimKeyBound.load() &&
-                        (m_NudgeEnabled.load() || m_ShowNudgeWindow.load() || m_FindLookInputs.load());
+                        (m_NudgeEnabled.load() || m_ShowNudgeWindow.load() || m_FindLookInputs.load() ||
+                         m_AimbotEnabled.load() || m_ShowAimbotWindow.load());
     const bool s_Held = s_Read && Functions::ZInputAction_Digital->Call(&m_AimKeyAction, -1);
 
     m_AimKeyState.store(!s_Read ? AimKeyState::NotRead : s_Held ? AimKeyState::Held : AimKeyState::Released);
@@ -1940,8 +2128,9 @@ void AimAssist::UpdateNudge(const FrameInput& p_Frame) {
                                                                                  : s_Result.m_CalibrationMouseInput;
         s_UserInput = std::max(s_UserInput, p_Frame.m_Look.m_UserInput);
 
-        if (const char* s_Reason = FindNudgeStopReason(
-                s_Enabled, p_Frame.m_SceneCleared, p_Frame.m_FrameGap, s_Held, s_HasFocus
+        if (const char* s_Reason = FindStopReason(
+                "stopped: Nudge test unticked", s_Enabled, p_Frame.m_SceneCleared, p_Frame.m_FrameGap, s_Held,
+                s_HasFocus
             )) {
             StopNudge(s_Reason);
         }
@@ -2005,7 +2194,7 @@ void AimAssist::StartNudge(std::chrono::steady_clock::time_point p_Now) {
     s_Status.m_Result.m_HorizontalSlot = s_Horizontal;
     s_Status.m_Result.m_VerticalSlot = s_Vertical;
     s_Status.m_Result.m_URef = s_URef;
-    m_Nudge.m_PreviousForward = s_Pose->m_Forward;
+    m_Nudge.m_Settle.m_PreviousForward = s_Pose->m_Forward;
     m_Nudge.m_Yaw = s_Pose->m_Yaw;
     m_Nudge.m_Pitch = s_Pose->m_Pitch;
 
@@ -2031,7 +2220,7 @@ void AimAssist::StepNudge(const FrameInput& p_Frame) {
     m_Nudge.m_Pitch = s_Pose->m_Pitch;
 
     if (m_Nudge.m_Status.m_Phase == NudgePhase::Settling) {
-        if (!HasSettled(*s_Pose, p_Now)) {
+        if (!StepSettleCheck(m_Nudge.m_Settle, *s_Pose, p_Now - m_Nudge.m_PressTime >= c_SettleMaxTime)) {
             return;
         }
 
@@ -2066,17 +2255,6 @@ void AimAssist::StepNudge(const FrameInput& p_Frame) {
     else {
         StepCalibration(*s_Pose, p_Frame);
     }
-}
-
-// Game thread. Settled: the forward moved less than 0.05 deg per frame for 5 frames in a row, or 0.5 s since the
-// press, whichever comes first.
-bool AimAssist::HasSettled(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now) {
-    const float s_Step = AngleBetweenDeg(m_Nudge.m_PreviousForward, p_Pose.m_Forward);
-
-    m_Nudge.m_PreviousForward = p_Pose.m_Forward;
-    m_Nudge.m_StableFrames = s_Step < c_SettleMaxStepDeg ? m_Nudge.m_StableFrames + 1 : 0;
-
-    return m_Nudge.m_StableFrames >= c_SettleFrames || p_Now - m_Nudge.m_PressTime >= c_SettleMaxTime;
 }
 
 // Game thread. Fixes the target in the world from the settled camera; the total-turn and 2 s limits count from here.
@@ -2326,8 +2504,498 @@ void AimAssist::DrawNudgeMarker(IRenderer* p_Renderer) {
     }
 
     if (const auto s_Screen = ProjectToScreen(s_Target)) {
-        DrawScreenText(p_Renderer, "x", *s_Screen, c_NudgeMarkerColor, TextAlignment::Middle);
+        DrawScreenText(p_Renderer, "x", *s_Screen, c_TargetMarkerColor, TextAlignment::Middle);
     }
 }
 
 DEFINE_ZHM_PLUGIN(AimAssist);
+
+// Game thread, every frame update. Mirrors UpdateNudge: stops first; a press only starts with the toggle already on
+// and the SDK UI not focused. A new scene drops the cached gain whether or not the aimbot is on.
+void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
+    const bool s_Enabled = m_AimbotEnabled.load();
+    const bool s_Held = p_Frame.m_AimKey.m_Held;
+    const bool s_Pressed = s_Enabled && m_AimbotWasEnabled && p_Frame.m_AimKey.m_Pressed;
+
+    m_AimbotWasEnabled = s_Enabled;
+    m_Aimbot.m_OutputHorizontal = 0.f;
+    m_Aimbot.m_OutputVertical = 0.f;
+
+    if (p_Frame.m_SceneCleared) {
+        DropCachedGain("dropped: new scene");
+    }
+
+    const bool s_WasActive = IsAimbotActive(m_Aimbot.m_Status.m_Phase);
+
+    if (s_WasActive) {
+        if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Tracking) {
+            AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+            s_Result.m_TrackingMouseInput = std::max(s_Result.m_TrackingMouseInput, p_Frame.m_Look.m_UserInput);
+        }
+
+        if (const char* s_Reason = FindStopReason(
+                "stopped: Aimbot unticked", s_Enabled, p_Frame.m_SceneCleared, p_Frame.m_FrameGap, s_Held,
+                p_Frame.m_HasFocus
+            )) {
+            StopAimbot(s_Reason);
+        }
+        else {
+            StepAimbot(p_Frame);
+        }
+    }
+    else if (s_Pressed && !p_Frame.m_HasFocus) {
+        StartAimbot(p_Frame.m_Now);
+    }
+    else if (!s_Held) {
+        // The x stays until the button is let go after a stop.
+        m_Aimbot.m_Status.m_HasTarget = false;
+    }
+
+    PublishAimbotStatus(s_WasActive || IsAimbotActive(m_Aimbot.m_Status.m_Phase), p_Frame.m_Now);
+}
+
+// Game thread. The checks the nudge test makes at a press, then the settle wait.
+void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
+    const int s_Horizontal = m_HorizontalChoice.load();
+    const int s_Vertical = m_VerticalChoice.load();
+    const float s_URef = m_URef.load();
+    const char* s_CameraProblem = "";
+    const std::optional<CameraPose> s_Pose = ReadCameraPose(s_CameraProblem);
+
+    m_Aimbot = AimbotRun {};
+    m_Aimbot.m_PressTime = p_Now;
+
+    {
+        std::scoped_lock s_Lock(m_AimbotMutex);
+        m_AimbotTrace.m_Count = 0;
+    }
+
+    AimbotStatus& s_Status = m_Aimbot.m_Status;
+    AimbotResult& s_Result = s_Status.m_Result;
+    const char* s_Problem = nullptr;
+
+    if (!FindReadyName(s_Horizontal) || !FindReadyName(s_Vertical)) {
+        s_Problem = "can't start: pick both look names";
+    }
+    else if (s_Horizontal == s_Vertical) {
+        s_Problem = "can't start: pick two different look names";
+    }
+    else if (!(s_URef > 0.f) || !std::isfinite(s_URef)) {
+        s_Problem = "can't start: u_ref not measured";
+    }
+    else if (!s_Pose) {
+        s_Problem = "can't start: camera not usable";
+    }
+    else if (!ReadPlayerSpatial()) {
+        s_Problem = "can't start: no player";
+    }
+
+    if (s_Problem) {
+        s_Status.m_Phase = AimbotPhase::Stopped;
+        s_Status.m_Message = s_Problem;
+        s_Status.m_Detail = s_Pose ? "" : s_CameraProblem;
+        return;
+    }
+
+    s_Status.m_Phase = AimbotPhase::Settling;
+    s_Status.m_Message = "waiting for the aim-in camera move to settle";
+    s_Result.m_HorizontalSlot = s_Horizontal;
+    s_Result.m_VerticalSlot = s_Vertical;
+    s_Result.m_URef = s_URef;
+    s_Result.m_Settings = AimbotSettings {
+        m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load()
+    };
+    m_Aimbot.m_Settle.m_PreviousForward = s_Pose->m_Forward;
+    m_Aimbot.m_Yaw = s_Pose->m_Yaw;
+    m_Aimbot.m_Pitch = s_Pose->m_Pitch;
+
+    // Set before the first output is published, which happens frames later.
+    m_LookHorizontalSlot.store(s_Horizontal);
+    m_LookVerticalSlot.store(s_Vertical);
+    m_LookHitsHorizontal.store(0);
+    m_LookHitsVertical.store(0);
+}
+
+// Game thread. Camera and player every frame; then the settle wait and the lock, then, every frame after the lock,
+// the locked target and the total turn before the phase's own step.
+void AimAssist::StepAimbot(const FrameInput& p_Frame) {
+    const char* s_CameraProblem = "";
+    const std::optional<CameraPose> s_Pose = ReadCameraPose(s_CameraProblem);
+
+    if (!s_Pose) {
+        StopAimbot("stopped: camera not usable", s_CameraProblem);
+        return;
+    }
+
+    const ZSpatialEntity* s_Player = ReadPlayerSpatial();
+
+    if (!s_Player) {
+        StopAimbot("stopped: no player");
+        return;
+    }
+
+    const SVector3 s_PlayerFoot = s_Player->m_mTransform.Trans;
+
+    m_Aimbot.m_Yaw = s_Pose->m_Yaw;
+    m_Aimbot.m_Pitch = s_Pose->m_Pitch;
+
+    if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Settling) {
+        const bool s_TimedOut = p_Frame.m_Now - m_Aimbot.m_PressTime >= c_SettleMaxTime;
+
+        if (!StepSettleCheck(m_Aimbot.m_Settle, *s_Pose, s_TimedOut) ||
+            !LockTarget(*s_Pose, s_PlayerFoot, p_Frame.m_Now)) {
+            return;
+        }
+    }
+
+    if (!UpdateLockedTarget(*s_Pose, s_PlayerFoot)) {
+        return;
+    }
+
+    AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+    s_Result.m_TotalTurn = AngleBetweenDeg(m_Aimbot.m_StartForward, s_Pose->m_Forward);
+
+    if (!(s_Result.m_TotalTurn <= s_Result.m_Settings.m_FovDeg + c_AimbotTurnMarginDeg)) {
+        StopAimbot("stopped: total turn over FOV + 20 deg");
+        return;
+    }
+
+    if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Calibrating) {
+        StepAimbotCalibration(*s_Pose, p_Frame);
+    }
+    else {
+        StepTracking(*s_Pose, p_Frame);
+    }
+}
+
+// Game thread, once per press. Picks the target from a fresh actor pass, then uses the cached gain if it was measured
+// for the same two look names, else starts the calibration. False when it stopped the press.
+bool AimAssist::LockTarget(
+    const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
+) {
+    AimbotStatus& s_Status = m_Aimbot.m_Status;
+    AimbotResult& s_Result = s_Status.m_Result;
+
+    CollectActors(s_Result.m_Settings.m_Range, m_ActorFrame);
+
+    if (!m_ActorFrame.m_Valid) {
+        StopAimbot("no target", m_ActorFrame.m_Problem);
+        return false;
+    }
+
+    // CollectActors read the player again; use the same position for the whole frame.
+    m_ActorFrame.m_PlayerFoot = p_PlayerFoot;
+
+    const TargetChoice s_Choice = ChooseTarget(m_ActorFrame, p_Pose, s_Result.m_Settings);
+    s_Result.m_Candidates = s_Choice.m_Candidates;
+
+    if (!s_Choice.m_Actor) {
+        StopAimbot("no target", "no living NPC inside the FOV cone and range");
+        return false;
+    }
+
+    m_Aimbot.m_TargetId = s_Choice.m_Actor->m_Id;
+    m_Aimbot.m_TargetFoot = s_Choice.m_Actor->m_Foot;
+    m_Aimbot.m_StartForward = p_Pose.m_Forward;
+    s_Result.m_LockAngle = s_Choice.m_Angle;
+    s_Result.m_LockDistance = s_Choice.m_Distance;
+    s_Status.m_HasTarget = true;
+
+    const bool s_HasCachedGain = std::isfinite(m_GainCache.m_Yaw) && std::isfinite(m_GainCache.m_Pitch) &&
+        m_GainCache.m_HorizontalSlot == s_Result.m_HorizontalSlot &&
+        m_GainCache.m_VerticalSlot == s_Result.m_VerticalSlot;
+
+    if (s_HasCachedGain) {
+        s_Result.m_GainYaw = m_GainCache.m_Yaw;
+        s_Result.m_GainPitch = m_GainCache.m_Pitch;
+        s_Result.m_GainSource = "cached";
+        s_Status.m_Phase = AimbotPhase::Tracking;
+        s_Status.m_Message = "tracking the head";
+        m_Aimbot.m_TrackingStart = p_Now;
+        return true;
+    }
+
+    s_Status.m_Phase = AimbotPhase::Calibrating;
+    s_Status.m_Message = "measuring the look gain";
+    BeginCalibrationRun(m_Aimbot.m_Calibration, p_Pose, s_Result.m_URef);
+    return true;
+}
+
+// Game thread, every frame after the lock. Spec: stop for this press if the target dies, vanishes, leaves range or
+// goes outside twice the FOV cone. Fills in the distances, angle and errors. False when it stopped the press.
+bool AimAssist::UpdateLockedTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot) {
+    AimbotStatus& s_Status = m_Aimbot.m_Status;
+    AimbotResult& s_Result = s_Status.m_Result;
+    const AimbotSettings& s_Settings = s_Result.m_Settings;
+    const TargetRead s_Target = ReadLockedTarget(m_Aimbot.m_TargetId);
+
+    if (s_Target.m_State == TargetState::Gone) {
+        StopAimbot("stopped: target gone", "no longer in the actor list");
+        return false;
+    }
+
+    if (s_Target.m_State == TargetState::Dead) {
+        StopAimbot("stopped: target died");
+        return false;
+    }
+
+    const SVector3 s_Step = s_Target.m_Foot - m_Aimbot.m_TargetFoot;
+
+    if (!(s_Step.Length() <= c_AimbotMaxTargetStep)) {
+        StopAimbot("stopped: target gone", "moved over 2 m in one frame (replaced or respawned)");
+        return false;
+    }
+
+    m_Aimbot.m_TargetFoot = s_Target.m_Foot;
+    s_Status.m_Head = HeadPosition(s_Target.m_Foot, s_Settings.m_HeadHeight);
+
+    const SVector3 s_ToHead = s_Status.m_Head - p_Pose.m_Position;
+    const float s_PlayerCameraDistance =
+        (HeadPosition(p_PlayerFoot, s_Settings.m_HeadHeight) - p_Pose.m_Position).Length();
+
+    s_Result.m_Distance = (s_Target.m_Foot - p_PlayerFoot).Length();
+    s_Result.m_CameraDistance = s_ToHead.Length();
+    s_Result.m_Angle = AngleBetweenDeg(p_Pose.m_Forward, s_ToHead);
+
+    if (!(s_Result.m_Distance <= s_Settings.m_Range)) {
+        StopAimbot("stopped: target out of range");
+        return false;
+    }
+
+    if (!(s_Result.m_Distance >= c_AimbotMinDistance) ||
+        !(s_Result.m_CameraDistance >= s_PlayerCameraDistance + c_AimbotMinDistance)) {
+        StopAimbot("stopped: target too close", "under 1.5 m from 47, or between the camera and 47");
+        return false;
+    }
+
+    if (!(s_Result.m_Angle <= c_AimbotLostConeFactor * s_Settings.m_FovDeg)) {
+        StopAimbot("stopped: target left the cone", "over twice the FOV angle from the crosshair");
+        return false;
+    }
+
+    const std::optional<AimError> s_Error = ComputeAimError(p_Pose, s_Status.m_Head);
+
+    if (!s_Error) {
+        StopAimbot("stopped: target too close to the camera");
+        return false;
+    }
+
+    s_Result.m_ErrorYaw = s_Error->m_Yaw;
+    s_Result.m_ErrorPitch = s_Error->m_Pitch;
+    return true;
+}
+
+// Game thread. The shared calibration; the gain is cached for later presses unless the user's own mouse moved during
+// the pulses. Tracking starts on the frame it finishes.
+void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame) {
+    CalibrationRun& s_Run = m_Aimbot.m_Calibration;
+    AimbotStatus& s_Status = m_Aimbot.m_Status;
+    AimbotResult& s_Result = s_Status.m_Result;
+    const CalibrationStep s_Step = StepCalibrationRun(s_Run, p_Pose, p_Frame.m_Look);
+
+    s_Result.m_CalibrationYaw = s_Run.m_Yaw;
+    s_Result.m_CalibrationPitch = s_Run.m_Pitch;
+    s_Result.m_CalibrationMouseInput = s_Run.m_UserInput;
+
+    if (s_Step.m_Outcome == CalibrationOutcome::NotConsumed) {
+        StopAimbot(
+            "stopped: look input not consumed",
+            s_Run.m_IsPitch ? "vertical pulse turned the camera less than the threshold (0.05 deg or 3x drift)"
+                            : "horizontal pulse turned the camera less than the threshold (0.05 deg or 3x drift)"
+        );
+        return;
+    }
+
+    if (s_Step.m_Outcome == CalibrationOutcome::Running) {
+        s_Status.m_Message = s_Run.m_IsPitch ? "measuring the look gain, vertical pulse"
+                                             : "measuring the look gain, horizontal pulse";
+        PublishAimbotOutput(s_Step.m_Horizontal, s_Step.m_Vertical, p_Frame.m_Now);
+        return;
+    }
+
+    s_Result.m_GainYaw = s_Run.m_Yaw.m_Gain;
+    s_Result.m_GainPitch = s_Run.m_Pitch.m_Gain;
+    s_Result.m_GainSource = "measured this press";
+
+    if (s_Run.m_UserInput == 0.f) {
+        m_GainCache = GainCache {
+            s_Result.m_GainYaw, s_Result.m_GainPitch, s_Result.m_HorizontalSlot, s_Result.m_VerticalSlot,
+            "measured this scene"
+        };
+    }
+    else {
+        DropCachedGain("not kept: your mouse moved during the pulses");
+    }
+
+    s_Status.m_Phase = AimbotPhase::Tracking;
+    s_Status.m_Message = "tracking the head";
+    m_Aimbot.m_TrackingStart = p_Frame.m_Now;
+    StepTracking(p_Pose, p_Frame);
+}
+
+// Game thread, every frame while tracking. Spec "Turning": the shared control law with k from the strength slider, no
+// "done" stop. The dead zone, the turned-away growth stop and the 30-frame progress check are the aimbot's own; a
+// growth, not-consumed or gain-off stop drops the cached gain so the next press measures it again.
+void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame) {
+    AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+    const float s_ErrorYaw = s_Result.m_ErrorYaw;
+    const float s_ErrorPitch = s_Result.m_ErrorPitch;
+    const float s_GainYaw = s_Result.m_GainYaw;
+    const float s_GainPitch = s_Result.m_GainPitch;
+
+    if (s_Result.m_TrackingFrames == 0) {
+        BeginProgressWindow(m_Aimbot.m_Progress, p_Pose);
+    }
+
+    ++s_Result.m_TrackingFrames;
+
+    const ProgressVerdict s_Progress =
+        StepProgressWindow(m_Aimbot.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch);
+    s_Result.m_ProgressRatio = m_Aimbot.m_Progress.m_LastRatio;
+
+    if (s_Progress == ProgressVerdict::NotConsumed) {
+        DropCachedGain("dropped: look input not consumed while tracking");
+        StopAimbot("stopped: look input not consumed", "camera turned under 10% of the expected turn over 30 frames");
+        return;
+    }
+
+    if (s_Progress == ProgressVerdict::GainOff) {
+        DropCachedGain("dropped: gain no longer fit");
+        StopAimbot(
+            "stopped: gain no longer fits", "camera turned under 40% or over 250% of the expected turn over 30 frames"
+        );
+        return;
+    }
+
+    const float s_EnterDeg = DeadZoneDeg(c_DeadZoneEnterMetres, s_Result.m_CameraDistance, c_DeadZoneEnterDeg);
+    const float s_RestartDeg = DeadZoneDeg(c_DeadZoneRestartMetres, s_Result.m_CameraDistance, c_DeadZoneRestartDeg);
+
+    // Turned away: the camera moved against last frame's error. The user's own mouse is left out (it may turn away on
+    // purpose, and it lands a frame later, so this frame's and last frame's input both count).
+    const float s_LastErrorSize = std::hypot(m_Aimbot.m_LastErrorYaw, m_Aimbot.m_LastErrorPitch);
+    const bool s_UserMoved = p_Frame.m_Look.m_UserInput > 0.f || m_Aimbot.m_LastUserInput > 0.f;
+
+    if (s_LastErrorSize > s_RestartDeg && m_Aimbot.m_SentHistory != 0 && !s_UserMoved) {
+        const float s_TurnYaw = WrapDegrees(p_Pose.m_Yaw - m_Aimbot.m_LastYaw);
+        const float s_TurnPitch = p_Pose.m_Pitch - m_Aimbot.m_LastPitch;
+        const float s_Along =
+            (s_TurnYaw * m_Aimbot.m_LastErrorYaw + s_TurnPitch * m_Aimbot.m_LastErrorPitch) / s_LastErrorSize;
+
+        m_Aimbot.m_AwayFrames = s_Along < -c_TurnedAwayDeg ? m_Aimbot.m_AwayFrames + 1 : 0;
+    }
+    else {
+        m_Aimbot.m_AwayFrames = 0;
+    }
+
+    if (m_Aimbot.m_AwayFrames >= c_MaxGrowingFrames) {
+        DropCachedGain("dropped: growth stop");
+        StopAimbot("stopped: camera turned away from the target 6 frames in a row", "gain sign or size wrong");
+        return;
+    }
+
+    // Dead zone, per spec on the larger of the two errors. Entering also needs the error to have stopped moving, so
+    // it isn't entered halfway through an overshoot. NaN last error on the first frame: not settled.
+    const float s_ErrorSize = std::max(std::fabs(s_ErrorYaw), std::fabs(s_ErrorPitch));
+    const float s_ErrorChange = std::max(
+        std::fabs(s_ErrorYaw - m_Aimbot.m_LastErrorYaw), std::fabs(s_ErrorPitch - m_Aimbot.m_LastErrorPitch)
+    );
+    const bool s_WasInDeadZone = m_Aimbot.m_InDeadZone;
+
+    if (m_Aimbot.m_InDeadZone) {
+        m_Aimbot.m_InDeadZone = !(s_ErrorSize > s_RestartDeg);
+    }
+    else {
+        m_Aimbot.m_InDeadZone = s_ErrorSize < s_EnterDeg && s_ErrorChange < c_DeadZoneSettledDeg;
+    }
+
+    if (m_Aimbot.m_InDeadZone != s_WasInDeadZone) {
+        ++s_Result.m_DeadZoneChanges;
+    }
+
+    if (m_Aimbot.m_InDeadZone) {
+        ++s_Result.m_DeadZoneFrames;
+
+        if (std::isnan(s_Result.m_FirstOnTargetSeconds)) {
+            s_Result.m_FirstOnTargetSeconds =
+                std::chrono::duration<float>(p_Frame.m_Now - m_Aimbot.m_TrackingStart).count();
+        }
+    }
+
+    if (!std::isnan(s_Result.m_FirstOnTargetSeconds)) {
+        s_Result.m_MaxErrorAfterOnTarget = std::max(s_Result.m_MaxErrorAfterOnTarget, s_ErrorSize);
+    }
+
+    m_Aimbot.m_LastYaw = p_Pose.m_Yaw;
+    m_Aimbot.m_LastPitch = p_Pose.m_Pitch;
+    m_Aimbot.m_LastErrorYaw = s_ErrorYaw;
+    m_Aimbot.m_LastErrorPitch = s_ErrorPitch;
+    m_Aimbot.m_LastUserInput = p_Frame.m_Look.m_UserInput;
+    m_Aimbot.m_Status.m_Message = m_Aimbot.m_InDeadZone ? "on the head" : "tracking the head";
+
+    const float s_Strength = s_Result.m_Settings.m_Strength;
+    const float s_Horizontal =
+        m_Aimbot.m_InDeadZone ? 0.f : ComputeLookOutput(s_Strength, s_ErrorYaw, s_GainYaw, s_Result.m_URef);
+    const float s_Vertical =
+        m_Aimbot.m_InDeadZone ? 0.f : ComputeLookOutput(s_Strength, s_ErrorPitch, s_GainPitch, s_Result.m_URef);
+    const bool s_Sent = s_Horizontal != 0.f || s_Vertical != 0.f;
+
+    m_Aimbot.m_SentHistory = ((m_Aimbot.m_SentHistory << 1) | (s_Sent ? 1u : 0u)) & c_SentHistoryMask;
+    PublishAimbotOutput(s_Horizontal, s_Vertical, p_Frame.m_Now);
+}
+
+// Game thread.
+void AimAssist::PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now) {
+    PublishLookOutput(LookOwner::Aimbot, p_Horizontal, p_Vertical, p_Now);
+
+    m_Aimbot.m_OutputHorizontal = p_Horizontal;
+    m_Aimbot.m_OutputVertical = p_Vertical;
+    ++m_Aimbot.m_OutputFrames;
+}
+
+// Game thread. Output to 0 first, then the numbers for the window and the dump.
+void AimAssist::StopAimbot(const char* p_Reason, const char* p_Detail) {
+    ClearLookOutput();
+
+    AimbotStatus& s_Status = m_Aimbot.m_Status;
+    AimbotResult& s_Result = s_Status.m_Result;
+
+    if (m_Aimbot.m_OutputFrames > 0) {
+        const auto s_Frames = static_cast<float>(m_Aimbot.m_OutputFrames);
+        s_Result.m_CallsPerFrameHorizontal = static_cast<float>(m_LookHitsHorizontal.load()) / s_Frames;
+        s_Result.m_CallsPerFrameVertical = static_cast<float>(m_LookHitsVertical.load()) / s_Frames;
+    }
+
+    s_Status.m_Phase = AimbotPhase::Stopped;
+    s_Status.m_Message = p_Reason;
+    s_Status.m_Detail = p_Detail;
+}
+
+// Game thread.
+void AimAssist::DropCachedGain(const char* p_Note) {
+    m_GainCache = GainCache {};
+    m_GainCache.m_Note = p_Note;
+}
+
+// Game thread. One short lock per frame: the status copy (with the gain cache) and, while a press runs, one trace row.
+void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now) {
+    if (p_AppendTrace) {
+        m_Aimbot.m_Status.m_Result.m_Seconds = std::chrono::duration<float>(p_Now - m_Aimbot.m_PressTime).count();
+    }
+
+    std::scoped_lock s_Lock(m_AimbotMutex);
+    m_AimbotStatus = m_Aimbot.m_Status;
+    m_AimbotStatus.m_Cache = m_GainCache;
+
+    if (p_AppendTrace) {
+        const AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+        const bool s_OnTarget = m_Aimbot.m_Status.m_Phase == AimbotPhase::Tracking && m_Aimbot.m_InDeadZone;
+
+        m_AimbotTrace.Append(
+            {
+                s_Result.m_Seconds, s_OnTarget ? "on head" : AimbotPhaseName(m_Aimbot.m_Status.m_Phase), m_Aimbot.m_Yaw,
+                m_Aimbot.m_Pitch, s_Result.m_ErrorYaw, s_Result.m_ErrorPitch, m_Aimbot.m_OutputHorizontal,
+                m_Aimbot.m_OutputVertical
+            }
+        );
+    }
+}

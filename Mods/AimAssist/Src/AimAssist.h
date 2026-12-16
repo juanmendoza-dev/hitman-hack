@@ -403,6 +403,16 @@ struct AimbotRun {
     float m_OutputVertical = 0.f;
 };
 
+// The opt-in check of the candidate "Aim at" read on the actor the aimbot would pick now. Values only.
+struct ActorTypeCheck {
+    bool m_HasActor = false;
+    bool m_OutfitPlausible = false;
+    int32_t m_ActorType = -1; // EActorType: 0 civilian, 1 guard, 2 hitman
+    bool m_ContractTarget = false;
+    float m_Distance = 0.f; // from 47
+    float m_Angle = 0.f; // off the crosshair
+};
+
 // Single-player, read-only probe: shows the player, camera and nearest actors so their struct offsets can be
 // checked in-game. Also a 2D box ESP on the same reads. Game memory is read on the game thread only; the render
 // thread draws copied values.
@@ -435,6 +445,7 @@ private:
     AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);
     void DrawAimKeyState();
     void HandlePanicKey();
+    void UpdateActorTypeCheck();
     void ReadGameAimKey();
     void DrawNudgeWindow();
     void DrawLookInputs();
@@ -535,6 +546,7 @@ private:
     std::atomic<float> m_AimbotRange = 50.f;
     std::atomic<float> m_AimbotStrength = 0.3f;
     std::atomic<float> m_AimbotHeadHeight = 1.65f;
+    std::atomic<bool> m_CheckActorType = false;
     std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
 
     // Look output, shared by the nudge test and the aimbot (one owner at a time). The detour reads only these
@@ -574,6 +586,7 @@ private:
     std::mutex m_AimbotMutex;
     AimbotStatus m_AimbotStatus;
     TraceBuffer m_AimbotTrace;
+    ActorTypeCheck m_ActorTypeCheck; // guarded by m_AimbotMutex
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

@@ -17,6 +17,7 @@
 #include <Glacier/ZGameLoopManager.h>
 #include <Glacier/ZHitman5.h>
 #include <Glacier/ZInputActionManager.h>
+#include <Glacier/ZOutfit.h>
 #include <Glacier/ZRender.h>
 #include <Glacier/ZSpatialEntity.h>
 
@@ -774,6 +775,85 @@ namespace {
         return {};
     }
 
+    // A pointer the opt-in type check may follow: non-null, 8-byte aligned, inside the x64 user address range. Not a
+    // guarantee, only a guard against the obvious bad values.
+    bool IsPlausiblePointer(const void* p_Pointer) {
+        const auto s_Address = reinterpret_cast<uintptr_t>(p_Pointer);
+
+        return s_Address >= 0x10000 && s_Address <= 0x7FFFFFFFFFFF && s_Address % alignof(void*) == 0;
+    }
+
+    // Game thread, only for the opt-in "Check actor type read" line; nothing acts on it. NOT CONFIRMED on this
+    // install: ZActor::m_rOutfit (0xFF8) -> ZGlobalOutfitKit::m_eActorType (0x108), the read the upstream Editor
+    // (Components/Actors.cpp:104-117) and Randomizer use, and ZActor::m_bContractTarget (bit at 0x117A). The actor is
+    // found by comparing live entries' addresses with p_Id, as ReadLockedTarget does.
+    ActorTypeCheck ReadActorType(uintptr_t p_Id) {
+        ActorTypeCheck s_Check;
+        const ZActorManager* s_Manager = Globals::ActorManager;
+
+        if (!s_Manager || p_Id == 0) {
+            return s_Check;
+        }
+
+        const auto& s_Actors = s_Manager->m_activatedActors;
+        const size_t s_ActorCount = s_Actors.size();
+
+        if (s_ActorCount > s_Actors.capacity()) {
+            return s_Check;
+        }
+
+        for (size_t i = 0; i < s_ActorCount; ++i) {
+            const ZActor* s_Actor = s_Actors[i].m_pInterfaceRef;
+
+            if (reinterpret_cast<uintptr_t>(s_Actor) != p_Id) {
+                continue;
+            }
+
+            const ZGlobalOutfitKit* s_Outfit = s_Actor->m_rOutfit.m_pInterfaceRef;
+
+            s_Check.m_HasActor = true;
+            s_Check.m_ContractTarget = s_Actor->m_bContractTarget;
+            s_Check.m_OutfitPlausible = IsPlausiblePointer(s_Outfit);
+
+            if (s_Check.m_OutfitPlausible) {
+                s_Check.m_ActorType = static_cast<int32_t>(s_Outfit->m_eActorType);
+            }
+
+            return s_Check;
+        }
+
+        return s_Check;
+    }
+
+    const char* ActorTypeName(int32_t p_Type) {
+        switch (p_Type) {
+            case static_cast<int32_t>(EActorType::eAT_Civilian): return "civilian";
+            case static_cast<int32_t>(EActorType::eAT_Guard): return "guard";
+            case static_cast<int32_t>(EActorType::eAT_Hitman): return "hitman";
+            default: return "?";
+        }
+    }
+
+    // Render thread. One line for the window and the dump.
+    std::string DescribeActorTypeCheck(const ActorTypeCheck& p_Check) {
+        if (!p_Check.m_HasActor) {
+            return "no actor in the cone";
+        }
+
+        if (!p_Check.m_OutfitPlausible) {
+            return std::format(
+                "{:.1f} m, {:.1f} deg off: outfit pointer not plausible, contract target bit {}", p_Check.m_Distance,
+                p_Check.m_Angle, p_Check.m_ContractTarget ? "set" : "clear"
+            );
+        }
+
+        return std::format(
+            "{:.1f} m, {:.1f} deg off: actor type {} ({}), contract target bit {}", p_Check.m_Distance,
+            p_Check.m_Angle, ActorTypeName(p_Check.m_ActorType), p_Check.m_ActorType,
+            p_Check.m_ContractTarget ? "set" : "clear"
+        );
+    }
+
     // Settled: the forward moved less than 0.05 deg per frame for 5 frames in a row, or 0.5 s since the press,
     // whichever comes first.
     bool StepSettleCheck(SettleCheck& p_Check, const CameraPose& p_Pose, bool p_TimedOut) {
@@ -1352,6 +1432,7 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     HandlePanicKey();
     ReadGameAimKey();
     UpdateAimbot(s_Frame);
+    UpdateActorTypeCheck();
 
     const bool s_EspEnabled = m_EspEnabled.load();
     const float s_EspMaxDistance = m_EspMaxDistance.load();
@@ -1862,6 +1943,36 @@ bool AimAssist::ReadAimKey() {
     m_AimKeyState.store(!s_Read ? AimKeyState::NotRead : s_Held ? AimKeyState::Held : AimKeyState::Released);
 
     return s_Held;
+}
+
+// Game thread, while the AIMBOT window is open and the check is ticked: the actor the aimbot would pick now (current
+// sliders), and the unconfirmed type read on it. Its own actor pass; the ESP's comes after.
+void AimAssist::UpdateActorTypeCheck() {
+    ActorTypeCheck s_Check;
+    const char* s_CameraProblem = "";
+    const std::optional<CameraPose> s_Pose = m_ShowAimbotWindow.load() && m_CheckActorType.load()
+                                                 ? ReadCameraPose(s_CameraProblem)
+                                                 : std::nullopt;
+
+    if (s_Pose) {
+        const AimbotSettings s_Settings {
+            m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load()
+        };
+
+        CollectActors(s_Settings.m_Range, m_ActorFrame);
+
+        const TargetChoice s_Choice =
+            m_ActorFrame.m_Valid ? ChooseTarget(m_ActorFrame, *s_Pose, s_Settings) : TargetChoice {};
+
+        if (s_Choice.m_Actor) {
+            s_Check = ReadActorType(s_Choice.m_Actor->m_Id);
+            s_Check.m_Distance = s_Choice.m_Distance;
+            s_Check.m_Angle = s_Choice.m_Angle;
+        }
+    }
+
+    std::scoped_lock s_Lock(m_AimbotMutex);
+    m_ActorTypeCheck = s_Check;
 }
 
 // Game thread, every frame while the aimbot is on (so with it off, End does nothing). Spec: the panic key switches the
@@ -3162,6 +3273,31 @@ void AimAssist::DrawAimbotControls() {
     DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
     DrawClampedSlider("Head height (m)", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f");
 
+    // Spec "Target filter": no confirmed read for hostile or civilian, so Everyone only.
+    if (ImGui::BeginCombo("Aim at", "Everyone")) {
+        ImGui::Selectable("Everyone", true);
+        ImGui::Selectable("Hostiles only (not available)", false, ImGuiSelectableFlags_Disabled);
+        ImGui::Selectable("Civilians only (not available)", false, ImGuiSelectableFlags_Disabled);
+        ImGui::EndCombo();
+    }
+
+    bool s_CheckType = m_CheckActorType.load();
+
+    if (ImGui::Checkbox("Check actor type read (unconfirmed, read-only)", &s_CheckType)) {
+        m_CheckActorType.store(s_CheckType);
+    }
+
+    if (s_CheckType) {
+        ActorTypeCheck s_Check;
+
+        {
+            std::scoped_lock s_Lock(m_AimbotMutex);
+            s_Check = m_ActorTypeCheck;
+        }
+
+        ImGui::TextWrapped("Would pick: %s", DescribeActorTypeCheck(s_Check).c_str());
+    }
+
     ImGui::Separator();
     DrawAimbotStatus(CopyAimbotStatus());
 
@@ -3280,6 +3416,17 @@ void AimAssist::LogAimbot() {
         FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
         s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput
     );
+    if (m_CheckActorType.load()) {
+        ActorTypeCheck s_Check;
+
+        {
+            std::scoped_lock s_Lock(m_AimbotMutex);
+            s_Check = m_ActorTypeCheck;
+        }
+
+        Logger::Info("[AimAssist] actor type check (unconfirmed read), would pick: {}", DescribeActorTypeCheck(s_Check));
+    }
+
     LogOutputLifetime();
     LogTrace(s_Trace);
 }

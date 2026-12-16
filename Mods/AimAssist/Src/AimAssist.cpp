@@ -59,6 +59,35 @@ namespace {
     // Same grammar as FreeCam's bindings (FreeCam.cpp:136-140); mb2 is right mouse (FreeCam.cpp:628, "RMB" at :68).
     constexpr const char* c_AimKeyBindings = "AimAssistInput={AimAssistAimKey=hold(ms,mb2);};";
 
+    // Nudge test numbers, spec section 5 part 2 unless noted.
+    constexpr auto c_NudgeOutputMaxAge = std::chrono::milliseconds(50);
+    constexpr int64_t c_NudgeOutputMaxAgeTicks =
+        std::chrono::duration_cast<std::chrono::steady_clock::duration>(c_NudgeOutputMaxAge).count();
+    // A longer gap between game-thread frame updates means pause, menu or loading: the nudge ends and needs a new press.
+    constexpr auto c_NudgeMaxFrameGap = std::chrono::milliseconds(100);
+    constexpr float c_MaxCameraRollZ = 0.1f;
+    constexpr float c_MaxCameraPitchDeg = 80.f;
+    constexpr float c_MinTargetDistance = 0.5f;
+    constexpr float c_SettleMaxStepDeg = 0.05f;
+    constexpr int c_SettleFrames = 5;
+    constexpr auto c_SettleMaxTime = std::chrono::milliseconds(500);
+    constexpr float c_TargetDistance = 10.f;
+    constexpr float c_TargetYawOffsetDeg = 5.f;
+    constexpr float c_TargetPitchOffsetDeg = 3.f;
+    constexpr int c_CalibrationPulseFrames = 6;
+    // Not in the spec: zero-input frames after each pulse, so a camera that answers a frame or two late still shows
+    // the whole turn before it is measured.
+    constexpr int c_CalibrationSettleFrames = 3;
+    constexpr float c_CalibrationPulseScale = 0.5f;
+    constexpr float c_NotConsumedDeg = 0.05f;
+    constexpr float c_LoopGain = 0.3f;
+    constexpr float c_ConvergedDeg = 0.3f;
+    constexpr auto c_NudgeMaxTime = std::chrono::seconds(2);
+    constexpr float c_MaxTotalTurnDeg = 15.f;
+    constexpr int c_MaxGrowingFrames = 6;
+    constexpr float c_DegreesPerRadian = 180.f / std::numbers::pi_v<float>;
+    const SVector4 c_NudgeMarkerColor(0.f, 1.f, 1.f, 1.f);
+
     // Any thread. Reads at most 47 bytes through the game's pointer, stopping at the first NUL (no strlen on it).
     // Bytes outside printable ASCII become '?', as in ReadActorName.
     ActionName CopyActionName(const char* p_Source) {
@@ -279,6 +308,144 @@ namespace {
         }
 
         return s_Spatial->m_mTransform.Trans;
+    }
+
+    bool IsNudgeActive(NudgePhase p_Phase) {
+        return p_Phase == NudgePhase::Settling || p_Phase == NudgePhase::CalibrateYaw ||
+            p_Phase == NudgePhase::CalibratePitch || p_Phase == NudgePhase::ClosedLoop;
+    }
+
+    const char* NudgePhaseName(NudgePhase p_Phase) {
+        switch (p_Phase) {
+            case NudgePhase::Settling: return "settling";
+            case NudgePhase::CalibrateYaw: return "calibrating horizontal";
+            case NudgePhase::CalibratePitch: return "calibrating vertical";
+            case NudgePhase::ClosedLoop: return "closed loop";
+            case NudgePhase::Stopped: return "stopped";
+            default: return "idle";
+        }
+    }
+
+    // Into [-180, 180].
+    float WrapDegrees(float p_Angle) {
+        return std::remainder(p_Angle, 360.f);
+    }
+
+    // atan2 of |cross| and dot stays accurate for the 0.05 deg steps the settle check compares; acos would not.
+    float AngleBetweenDeg(const SVector3& p_First, const SVector3& p_Second) {
+        return std::atan2(p_First.Cross(p_Second).Length(), p_First.Dot(p_Second)) * c_DegreesPerRadian;
+    }
+
+    // Game thread. The probe's camera read (ReadCamera, same conventions: metres, world Z up, forward = -ZAxis,
+    // right = XAxis), plus spec section 4's validity rules: small roll (|right.z| < 0.1) and pitch within 80 deg.
+    std::optional<CameraPose> ReadCameraPose(const char*& p_Problem) {
+        const ZCameraEntity* s_Camera = Functions::GetCurrentCamera->Call();
+
+        if (!s_Camera) {
+            p_Problem = "no camera";
+            return std::nullopt;
+        }
+
+        const SMatrix43& s_Transform = s_Camera->m_mTransform;
+        const float s_ZAxisLength = s_Transform.ZAxis.Length();
+        const float s_XAxisLength = s_Transform.XAxis.Length();
+
+        if (!IsFinite(s_Transform.XAxis) || !IsFinite(s_Transform.ZAxis) || !IsFinite(s_Transform.Trans) ||
+            !std::isfinite(s_ZAxisLength) || !std::isfinite(s_XAxisLength)) {
+            p_Problem = "camera matrix is not finite";
+            return std::nullopt;
+        }
+
+        if (s_ZAxisLength < c_MinAxisLength || s_XAxisLength < c_MinAxisLength) {
+            p_Problem = "camera axis has zero length";
+            return std::nullopt;
+        }
+
+        const SVector3 s_Forward = -s_Transform.ZAxis / s_ZAxisLength;
+        const SVector3 s_Right = s_Transform.XAxis / s_XAxisLength;
+
+        if (!(std::fabs(s_Right.z) < c_MaxCameraRollZ)) {
+            p_Problem = "camera roll too large";
+            return std::nullopt;
+        }
+
+        const float s_Pitch = std::asin(std::clamp(s_Forward.z, -1.f, 1.f)) * c_DegreesPerRadian;
+
+        if (!(std::fabs(s_Pitch) <= c_MaxCameraPitchDeg)) {
+            p_Problem = "camera pitch beyond 80 deg";
+            return std::nullopt;
+        }
+
+        return CameraPose {
+            s_Transform.Trans,
+            s_Forward,
+            std::atan2(s_Forward.y, s_Forward.x) * c_DegreesPerRadian,
+            s_Pitch,
+            std::atan2(s_Right.y, s_Right.x) * c_DegreesPerRadian
+        };
+    }
+
+    // 10 m along the forward turned 5 deg toward the camera's right (about world Z) and 3 deg up. "Right" is the side
+    // the camera's own X axis points to, so no handedness or sign convention is assumed.
+    SVector3 MakeNudgeTarget(const CameraPose& p_Pose) {
+        const float s_RightSign = WrapDegrees(p_Pose.m_RightYaw - p_Pose.m_Yaw) < 0.f ? -1.f : 1.f;
+        const float s_Yaw = (p_Pose.m_Yaw + s_RightSign * c_TargetYawOffsetDeg) / c_DegreesPerRadian;
+        const float s_Pitch = (p_Pose.m_Pitch + c_TargetPitchOffsetDeg) / c_DegreesPerRadian;
+        const SVector3 s_Direction(
+            std::cos(s_Pitch) * std::cos(s_Yaw), std::cos(s_Pitch) * std::sin(s_Yaw), std::sin(s_Pitch)
+        );
+
+        return p_Pose.m_Position + s_Direction * c_TargetDistance;
+    }
+
+    struct AimError {
+        float m_Yaw;
+        float m_Pitch;
+    };
+
+    // Spec section 4: target yaw/pitch of d = P - C, yaw error wrapped. Recomputed every frame from the current camera
+    // position, because the camera orbits a pivot near 47 and moves as it turns.
+    std::optional<AimError> ComputeAimError(const CameraPose& p_Pose, const SVector3& p_Target) {
+        const SVector3 s_Offset = p_Target - p_Pose.m_Position;
+        const float s_Distance = s_Offset.Length();
+
+        if (!(s_Distance > c_MinTargetDistance)) {
+            return std::nullopt;
+        }
+
+        const float s_TargetYaw = std::atan2(s_Offset.y, s_Offset.x) * c_DegreesPerRadian;
+        const float s_TargetPitch = std::asin(std::clamp(s_Offset.z / s_Distance, -1.f, 1.f)) * c_DegreesPerRadian;
+
+        return AimError { WrapDegrees(s_TargetYaw - p_Pose.m_Yaw), s_TargetPitch - p_Pose.m_Pitch };
+    }
+
+    const char* FindNudgeStopReason(bool p_Enabled, bool p_SceneCleared, bool p_FrameGap, bool p_Held, bool p_HasFocus) {
+        if (!p_Enabled) {
+            return "stopped: Nudge test unticked";
+        }
+
+        if (p_SceneCleared) {
+            return "stopped: scene cleared";
+        }
+
+        if (p_FrameGap) {
+            return "stopped: game updates paused (pause, menu or loading)";
+        }
+
+        // Before the button check: with the panel focused the input manager is off, so the key reads "released" too.
+        if (p_HasFocus) {
+            return "stopped: SDK UI has focus";
+        }
+
+        if (!p_Held) {
+            return "stopped: right mouse released";
+        }
+
+        return nullptr;
+    }
+
+    std::string FormatMeasured(float p_Value, const char* p_Unit) {
+        return std::isnan(p_Value) ? std::string("-") : std::format("{:.4g}{}", p_Value, p_Unit);
     }
 
     static_assert(
@@ -693,11 +860,15 @@ namespace {
 AimAssist::~AimAssist() {
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
+
+    // The SDK has already removed our detours (ModLoader::UnloadMod clears them before deleting the plugin).
+    ClearNudgeOutput();
 }
 
 // The SDK removes these detours when the mod unloads (ModLoader::UnloadMod, ClearDetoursWithContext).
 void AimAssist::Init() {
     Hooks::ZInputAction_Analog->AddDetour(this, &AimAssist::ZInputAction_Analog);
+    Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &AimAssist::OnClearScene);
 }
 
 void AimAssist::OnEngineInitialized() {
@@ -732,7 +903,7 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     const auto s_Now = std::chrono::steady_clock::now();
 
     HarvestLookInputs(s_Now);
-    ReadAimKey();
+    UpdateNudge(s_Now);
 
     if (m_EspEnabled.load()) {
         UpdateEspFrame();
@@ -897,6 +1068,7 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
 // Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.
 void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
     DrawEspBoxes(p_Renderer);
+    DrawNudgeMarker(p_Renderer);
 
     if (!m_ShowWindow.load()) {
         return;
@@ -918,10 +1090,14 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
 }
 
 // Runs on whatever thread calls ZInputAction::Analog (unknown). Reads only atomics, our own slot table and the
-// action's name; calls no other game function and no ImGui. With "Find look inputs" off it returns at once and the
-// game's call goes on untouched. Otherwise it returns the original value unchanged.
+// action's name; calls no other game function and no ImGui. With "Find look inputs" off and no nudge output it
+// returns at once and the game's call goes on untouched. The value only changes for the two nudge names, while a
+// fresh nudge output exists; every other call gets the original value back.
 DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId) {
-    if (!m_FindLookInputs.load(std::memory_order_acquire)) {
+    const bool s_Record = m_FindLookInputs.load(std::memory_order_acquire);
+    const int64_t s_OutputTicks = m_NudgeOutputTicks.load(std::memory_order_acquire);
+
+    if (!s_Record && s_OutputTicks == 0) {
         return HookResult<float>(HookAction::Continue());
     }
 
@@ -930,11 +1106,68 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
     }
 
     const ActionName s_Name = CopyActionName(th->m_szName);
+    const std::optional<float> s_Delta = s_OutputTicks != 0 ? FindNudgeDelta(s_Name, s_OutputTicks) : std::nullopt;
+
+    if (!s_Record && !s_Delta) {
+        return HookResult<float>(HookAction::Continue());
+    }
+
     const float s_Value = p_Hook->CallOriginal(th, controllerId);
 
-    RecordLookInput(s_Name, s_Value);
+    // The raw value: the table and u_ref never see our own delta.
+    if (s_Record) {
+        RecordLookInput(s_Name, s_Value);
+    }
 
-    return HookResult<float>(HookAction::Return(), s_Value);
+    if (!s_Delta) {
+        return HookResult<float>(HookAction::Return(), s_Value);
+    }
+
+    StoreMax(m_NudgeMouseInput, std::fabs(s_Value));
+
+    if (*s_Delta == 0.f || !std::isfinite(*s_Delta)) {
+        return HookResult<float>(HookAction::Return(), s_Value);
+    }
+
+    return HookResult<float>(HookAction::Return(), s_Value + *s_Delta);
+}
+
+// Any thread. The delta for this call, or nothing when the name isn't one of the two nudge names, the output is older
+// than 50 ms (no game-thread update: pause, menu, loading), the nudge test is off or the SDK UI has focus.
+std::optional<float> AimAssist::FindNudgeDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
+    if (!m_NudgeEnabled.load() || m_UiHasFocus.load()) {
+        return std::nullopt;
+    }
+
+    const int64_t s_Age = std::chrono::steady_clock::now().time_since_epoch().count() - p_OutputTicks;
+
+    if (s_Age > c_NudgeOutputMaxAgeTicks) {
+        return std::nullopt;
+    }
+
+    const ActionName* s_Horizontal = FindReadyName(m_NudgeHorizontalSlot.load());
+
+    if (s_Horizontal && IsSameName(*s_Horizontal, p_Name)) {
+        m_NudgeHitsHorizontal.fetch_add(1, std::memory_order_relaxed);
+        return m_NudgeOutputHorizontal.load();
+    }
+
+    const ActionName* s_Vertical = FindReadyName(m_NudgeVerticalSlot.load());
+
+    if (s_Vertical && IsSameName(*s_Vertical, p_Name)) {
+        m_NudgeHitsVertical.fetch_add(1, std::memory_order_relaxed);
+        return m_NudgeOutputVertical.load();
+    }
+
+    return std::nullopt;
+}
+
+// Thread unknown. Atomics only: the output goes to 0 at once and the game thread ends the nudge on its next update.
+DEFINE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
+    ClearNudgeOutput();
+    m_NudgeStopRequested.store(true);
+
+    return HookResult<void>(HookAction::Continue());
 }
 
 // Any thread. A name takes a slot on its first non-zero value, so the 64 slots go to names that ever moved. From
@@ -1006,7 +1239,8 @@ const ActionName* AimAssist::FindReadyName(int p_Slot) const {
 // totals per name, publishes them once a second, and feeds u_ref from the chosen horizontal name.
 void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now) {
     const int s_HorizontalSlot = m_HorizontalChoice.load();
-    const bool s_SampleURef = m_FindLookInputs.load();
+    // Frozen while the nudge test is on, so u_ref can't change under a nudge or pick up fast aiming moves.
+    const bool s_SampleURef = m_FindLookInputs.load() && !m_NudgeEnabled.load();
 
     if (s_HorizontalSlot != m_URefSlot) {
         m_URefSlot = s_HorizontalSlot;
@@ -1080,10 +1314,10 @@ void AimAssist::AddURefSample(float p_Value) {
     m_URef.store(m_URefSampleCount >= c_URefMinSamples ? *s_Middle : 0.f);
 }
 
-// Game thread. Reads our right-mouse action only while the nudge window is open, so the window can show the key
-// before any nudge is armed. Digital is called with our own ZInputAction, never with one of the game's.
+// Game thread. Reads our right-mouse action while the nudge test is on, and also while the nudge window is open so
+// the window can show the key before any nudge is armed. Digital is called with our own ZInputAction only.
 bool AimAssist::ReadAimKey() {
-    const bool s_Read = m_AimKeyBound.load() && m_ShowNudgeWindow.load();
+    const bool s_Read = m_AimKeyBound.load() && (m_NudgeEnabled.load() || m_ShowNudgeWindow.load());
     const bool s_Held = s_Read && Functions::ZInputAction_Digital->Call(&m_AimKeyAction, -1);
 
     m_AimKeyState.store(!s_Read ? AimKeyState::NotRead : s_Held ? AimKeyState::Held : AimKeyState::Released);
@@ -1125,6 +1359,8 @@ void AimAssist::DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice) {
     ImGui::EndCombo();
 }
 
+// Render thread. The checkbox can't be ticked until both names, u_ref and the binding are there; it can always be
+// unticked. The game thread checks the same things again when a press starts a nudge.
 void AimAssist::DrawNudgeControls() {
     DrawNameCombo("Horizontal look name", m_HorizontalChoice);
     DrawNameCombo("Vertical look name", m_VerticalChoice);
@@ -1145,6 +1381,77 @@ void AimAssist::DrawNudgeControls() {
             ImGui::TextUnformatted("Aim key (right mouse) held: not read (no game update)");
             break;
     }
+
+    const int s_Horizontal = m_HorizontalChoice.load();
+    const int s_Vertical = m_VerticalChoice.load();
+    const bool s_IsReady = FindReadyName(s_Horizontal) && FindReadyName(s_Vertical) && s_Horizontal != s_Vertical &&
+        m_URef.load() > 0.f;
+    bool s_IsEnabled = m_NudgeEnabled.load();
+
+    ImGui::BeginDisabled(!s_IsEnabled && !s_IsReady);
+
+    if (ImGui::Checkbox("Nudge test", &s_IsEnabled)) {
+        m_NudgeEnabled.store(s_IsEnabled);
+    }
+
+    ImGui::EndDisabled();
+
+    if (!s_IsReady && !s_IsEnabled) {
+        ImGui::TextUnformatted("Needs two different look names picked and u_ref measured.");
+    }
+
+    ImGui::TextUnformatted("While ticked: close the panel, then hold right mouse. One nudge per press, toward the x.");
+
+    DrawNudgeStatus(CopyNudgeStatus());
+
+    if (ImGui::Button("Dump nudge result to log")) {
+        LogNudge();
+    }
+}
+
+void AimAssist::DrawNudgeStatus(const NudgeStatus& p_Status) {
+    const NudgeResult& s_Result = p_Status.m_Result;
+    const ActionName* s_Horizontal = FindReadyName(s_Result.m_HorizontalSlot);
+    const ActionName* s_Vertical = FindReadyName(s_Result.m_VerticalSlot);
+
+    ImGui::Text(
+        "Status: %s%s%s%s%s", NudgePhaseName(p_Status.m_Phase), *p_Status.m_Message ? ", " : "", p_Status.m_Message,
+        *p_Status.m_Detail ? ": " : "", p_Status.m_Detail
+    );
+
+    if (p_Status.m_Phase == NudgePhase::Idle && !s_Horizontal) {
+        return;
+    }
+
+    ImGui::Text(
+        "Last nudge: names %s / %s, u_ref %s, %.2f s since the press", s_Horizontal ? s_Horizontal->m_Chars : "-",
+        s_Vertical ? s_Vertical->m_Chars : "-", FormatMeasured(s_Result.m_URef, "").c_str(), s_Result.m_Seconds
+    );
+    ImGui::Text(
+        "Horizontal pulse: yaw %s, pitch %s, g_yaw %s deg per unit", FormatMeasured(s_Result.m_YawPulseTurn, " deg").c_str(),
+        FormatMeasured(s_Result.m_YawPulseCross, " deg").c_str(), FormatMeasured(s_Result.m_GainYaw, "").c_str()
+    );
+    ImGui::Text(
+        "Vertical pulse: pitch %s, yaw %s, g_pitch %s deg per unit",
+        FormatMeasured(s_Result.m_PitchPulseTurn, " deg").c_str(), FormatMeasured(s_Result.m_PitchPulseCross, " deg").c_str(),
+        FormatMeasured(s_Result.m_GainPitch, "").c_str()
+    );
+    ImGui::Text(
+        "Closed loop: %d frames, %s", s_Result.m_LoopFrames,
+        s_Result.m_FramesToConverge >= 0 ? std::format("converged after {} frames", s_Result.m_FramesToConverge).c_str()
+                                         : "not converged"
+    );
+    ImGui::Text(
+        "Error: yaw %s, pitch %s. Largest overshoot: yaw %.3f deg, pitch %.3f deg. Total turn %.2f deg",
+        FormatMeasured(s_Result.m_ErrorYaw, " deg").c_str(), FormatMeasured(s_Result.m_ErrorPitch, " deg").c_str(),
+        s_Result.m_OvershootYaw, s_Result.m_OvershootPitch, s_Result.m_TotalTurn
+    );
+    ImGui::Text(
+        "Calls per frame: horizontal %s, vertical %s. Your mouse input while it ran: calibration %.4g, loop %.4g",
+        FormatMeasured(s_Result.m_CallsPerFrameHorizontal, "").c_str(),
+        FormatMeasured(s_Result.m_CallsPerFrameVertical, "").c_str(), s_Result.m_CalibrationMouseInput,
+        s_Result.m_LoopMouseInput
+    );
 }
 
 // Render thread. Ready slot names never change, so they are read without a lock; everything else is atomics.
@@ -1220,8 +1527,8 @@ void AimAssist::DrawLookInputs() {
     }
     else if (s_URef > 0.f) {
         ImGui::Text(
-            "u_ref: %.4g (median per-frame |value| of %s over its last %u moving frames)", s_URef,
-            s_Horizontal->m_Chars, s_Samples
+            "u_ref: %.4g (median per-frame |value| of %s over its last %u moving frames)%s", s_URef,
+            s_Horizontal->m_Chars, s_Samples, m_NudgeEnabled.load() ? ", frozen while Nudge test is on" : ""
         );
     }
     else {
@@ -1287,6 +1594,427 @@ void AimAssist::DrawNudgeWindow() {
 
     if (!s_ShowWindow) {
         m_ShowNudgeWindow.store(false);
+    }
+}
+
+// Game thread, every frame update. Stops come first; a nudge only starts on a new right-mouse press with the toggle
+// already on and the SDK UI not focused, so ticking the toggle with the button down, or holding it through a pause,
+// starts nothing.
+void AimAssist::UpdateNudge(std::chrono::steady_clock::time_point p_Now) {
+    const bool s_FrameGap =
+        m_LastFrameUpdate != std::chrono::steady_clock::time_point {} && p_Now - m_LastFrameUpdate > c_NudgeMaxFrameGap;
+    m_LastFrameUpdate = p_Now;
+
+    const bool s_SceneCleared = m_NudgeStopRequested.exchange(false);
+    const bool s_Enabled = m_NudgeEnabled.load();
+    const bool s_HasFocus = m_UiHasFocus.load();
+    const bool s_Held = ReadAimKey();
+    const bool s_Pressed = s_Enabled && m_NudgeWasEnabled && s_Held && !m_AimKeyWasHeld;
+
+    m_NudgeWasEnabled = s_Enabled;
+    m_AimKeyWasHeld = s_Held;
+    m_Nudge.m_OutputHorizontal = 0.f;
+    m_Nudge.m_OutputVertical = 0.f;
+
+    const bool s_WasActive = IsNudgeActive(m_Nudge.m_Status.m_Phase);
+
+    if (s_WasActive) {
+        if (const char* s_Reason = FindNudgeStopReason(s_Enabled, s_SceneCleared, s_FrameGap, s_Held, s_HasFocus)) {
+            StopNudge(s_Reason);
+        }
+        else {
+            StepNudge(p_Now);
+        }
+    }
+    else if (s_Pressed && !s_HasFocus) {
+        StartNudge(p_Now);
+    }
+    else if (!s_Held) {
+        // The x stays until the button is let go after a stop.
+        m_Nudge.m_Status.m_HasTarget = false;
+    }
+
+    PublishNudgeStatus(s_WasActive || IsNudgeActive(m_Nudge.m_Status.m_Phase), p_Now);
+}
+
+// Game thread. Checks what the window checks, plus the camera, then waits for the aim-in camera move to settle.
+void AimAssist::StartNudge(std::chrono::steady_clock::time_point p_Now) {
+    const int s_Horizontal = m_HorizontalChoice.load();
+    const int s_Vertical = m_VerticalChoice.load();
+    const float s_URef = m_URef.load();
+    const char* s_CameraProblem = "";
+    const std::optional<CameraPose> s_Pose = ReadCameraPose(s_CameraProblem);
+
+    m_Nudge = NudgeRun {};
+    m_Nudge.m_PressTime = p_Now;
+
+    {
+        std::scoped_lock s_Lock(m_NudgeMutex);
+        m_NudgeTraceCount = 0;
+    }
+
+    const char* s_Problem = nullptr;
+
+    if (!FindReadyName(s_Horizontal) || !FindReadyName(s_Vertical)) {
+        s_Problem = "can't start: pick both look names";
+    }
+    else if (s_Horizontal == s_Vertical) {
+        s_Problem = "can't start: pick two different look names";
+    }
+    else if (!(s_URef > 0.f) || !std::isfinite(s_URef)) {
+        s_Problem = "can't start: u_ref not measured";
+    }
+    else if (!s_Pose) {
+        s_Problem = "can't start: camera not usable";
+    }
+
+    NudgeStatus& s_Status = m_Nudge.m_Status;
+
+    if (s_Problem) {
+        s_Status.m_Phase = NudgePhase::Stopped;
+        s_Status.m_Message = s_Problem;
+        s_Status.m_Detail = s_Pose ? "" : s_CameraProblem;
+        return;
+    }
+
+    s_Status.m_Phase = NudgePhase::Settling;
+    s_Status.m_Message = "waiting for the aim-in camera move to settle";
+    s_Status.m_Result.m_HorizontalSlot = s_Horizontal;
+    s_Status.m_Result.m_VerticalSlot = s_Vertical;
+    s_Status.m_Result.m_URef = s_URef;
+    m_Nudge.m_PreviousForward = s_Pose->m_Forward;
+    m_Nudge.m_Yaw = s_Pose->m_Yaw;
+    m_Nudge.m_Pitch = s_Pose->m_Pitch;
+
+    // Set before the first output is published, which happens frames later.
+    m_NudgeHorizontalSlot.store(s_Horizontal);
+    m_NudgeVerticalSlot.store(s_Vertical);
+    m_NudgeHitsHorizontal.store(0);
+    m_NudgeHitsVertical.store(0);
+    m_NudgeMouseInput.store(0.f);
+}
+
+// Game thread. The checks that apply once turning has begun (total turn, 2 s), then the current phase's step.
+void AimAssist::StepNudge(std::chrono::steady_clock::time_point p_Now) {
+    const char* s_CameraProblem = "";
+    const std::optional<CameraPose> s_Pose = ReadCameraPose(s_CameraProblem);
+
+    if (!s_Pose) {
+        StopNudge("stopped: camera not usable", s_CameraProblem);
+        return;
+    }
+
+    m_Nudge.m_Yaw = s_Pose->m_Yaw;
+    m_Nudge.m_Pitch = s_Pose->m_Pitch;
+
+    if (m_Nudge.m_Status.m_Phase == NudgePhase::Settling) {
+        if (!HasSettled(*s_Pose, p_Now)) {
+            return;
+        }
+
+        BeginCalibration(*s_Pose, p_Now);
+    }
+
+    NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
+    const std::optional<AimError> s_Error = ComputeAimError(*s_Pose, m_Nudge.m_Status.m_Target);
+
+    if (!s_Error) {
+        StopNudge("stopped: target too close to the camera");
+        return;
+    }
+
+    s_Result.m_ErrorYaw = s_Error->m_Yaw;
+    s_Result.m_ErrorPitch = s_Error->m_Pitch;
+    s_Result.m_TotalTurn = AngleBetweenDeg(m_Nudge.m_StartForward, s_Pose->m_Forward);
+
+    if (!(s_Result.m_TotalTurn <= c_MaxTotalTurnDeg)) {
+        StopNudge("stopped: total turn over 15 deg");
+        return;
+    }
+
+    if (p_Now - m_Nudge.m_CalibrationStart > c_NudgeMaxTime) {
+        StopNudge("stopped: 2 s elapsed");
+        return;
+    }
+
+    if (m_Nudge.m_Status.m_Phase == NudgePhase::ClosedLoop) {
+        StepClosedLoop(p_Now);
+    }
+    else {
+        StepCalibration(*s_Pose, p_Now);
+    }
+}
+
+// Game thread. Settled: the forward moved less than 0.05 deg per frame for 5 frames in a row, or 0.5 s since the
+// press, whichever comes first.
+bool AimAssist::HasSettled(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now) {
+    const float s_Step = AngleBetweenDeg(m_Nudge.m_PreviousForward, p_Pose.m_Forward);
+
+    m_Nudge.m_PreviousForward = p_Pose.m_Forward;
+    m_Nudge.m_StableFrames = s_Step < c_SettleMaxStepDeg ? m_Nudge.m_StableFrames + 1 : 0;
+
+    return m_Nudge.m_StableFrames >= c_SettleFrames || p_Now - m_Nudge.m_PressTime >= c_SettleMaxTime;
+}
+
+// Game thread. Fixes the target in the world from the settled camera; the total-turn and 2 s limits count from here.
+void AimAssist::BeginCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now) {
+    m_Nudge.m_Status.m_Target = MakeNudgeTarget(p_Pose);
+    m_Nudge.m_Status.m_HasTarget = true;
+    m_Nudge.m_StartForward = p_Pose.m_Forward;
+    m_Nudge.m_CalibrationStart = p_Now;
+
+    EnterCalibrationPhase(NudgePhase::CalibrateYaw, p_Pose);
+}
+
+void AimAssist::EnterCalibrationPhase(NudgePhase p_Phase, const CameraPose& p_Pose) {
+    m_Nudge.m_Status.m_Phase = p_Phase;
+    m_Nudge.m_Status.m_Message = p_Phase == NudgePhase::CalibrateYaw ? "horizontal pulse" : "vertical pulse";
+    m_Nudge.m_PhaseFrame = 0;
+    m_Nudge.m_PhaseStartYaw = p_Pose.m_Yaw;
+    m_Nudge.m_PhaseStartPitch = p_Pose.m_Pitch;
+}
+
+// Game thread. Spec section 4: 6 frames of 0.5 u_ref on one axis, then (not in the spec) 3 frames of 0 so a camera
+// that answers a frame or two late still shows the whole turn, then gain = turn / total input. The gain carries the
+// sign, so nothing is assumed about which way a positive value turns or whether the user inverted Y.
+void AimAssist::StepCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now) {
+    NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
+    const bool s_IsYaw = m_Nudge.m_Status.m_Phase == NudgePhase::CalibrateYaw;
+    const float s_Pulse = c_CalibrationPulseScale * s_Result.m_URef;
+
+    if (m_Nudge.m_PhaseFrame < c_CalibrationPulseFrames + c_CalibrationSettleFrames) {
+        const float s_Input = m_Nudge.m_PhaseFrame < c_CalibrationPulseFrames ? s_Pulse : 0.f;
+
+        ++m_Nudge.m_PhaseFrame;
+        PublishNudgeOutput(s_IsYaw ? s_Input : 0.f, s_IsYaw ? 0.f : s_Input, p_Now);
+        return;
+    }
+
+    const float s_YawChange = WrapDegrees(p_Pose.m_Yaw - m_Nudge.m_PhaseStartYaw);
+    const float s_PitchChange = p_Pose.m_Pitch - m_Nudge.m_PhaseStartPitch;
+    const float s_Turn = s_IsYaw ? s_YawChange : s_PitchChange;
+    const float s_Gain = s_Turn / (static_cast<float>(c_CalibrationPulseFrames) * s_Pulse);
+
+    s_Result.m_CalibrationMouseInput = std::max(s_Result.m_CalibrationMouseInput, m_NudgeMouseInput.exchange(0.f));
+
+    if (s_IsYaw) {
+        s_Result.m_YawPulseTurn = s_YawChange;
+        s_Result.m_YawPulseCross = s_PitchChange;
+        s_Result.m_GainYaw = s_Gain;
+    }
+    else {
+        s_Result.m_PitchPulseTurn = s_PitchChange;
+        s_Result.m_PitchPulseCross = s_YawChange;
+        s_Result.m_GainPitch = s_Gain;
+    }
+
+    if (!(std::fabs(s_Turn) >= c_NotConsumedDeg)) {
+        StopNudge(
+            "stopped: look input not consumed",
+            s_IsYaw ? "horizontal pulse moved the camera less than 0.05 deg"
+                    : "vertical pulse moved the camera less than 0.05 deg"
+        );
+        return;
+    }
+
+    if (s_IsYaw) {
+        EnterCalibrationPhase(NudgePhase::CalibratePitch, p_Pose);
+        StepCalibration(p_Pose, p_Now);
+        return;
+    }
+
+    m_Nudge.m_Status.m_Phase = NudgePhase::ClosedLoop;
+    m_Nudge.m_Status.m_Message = "turning toward the x";
+    StepClosedLoop(p_Now);
+}
+
+// Game thread. Spec section 4: u = clamp(k e / g, -u_ref, u_ref) per axis with k = 0.3, using this frame's errors.
+// Both gains are at least 0.05 deg over the pulse (checked above), so the division is safe.
+void AimAssist::StepClosedLoop(std::chrono::steady_clock::time_point p_Now) {
+    NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
+    const float s_ErrorYaw = s_Result.m_ErrorYaw;
+    const float s_ErrorPitch = s_Result.m_ErrorPitch;
+
+    if (s_Result.m_LoopFrames == 0) {
+        m_Nudge.m_InitialErrorSignYaw = s_ErrorYaw < 0.f ? -1.f : 1.f;
+        m_Nudge.m_InitialErrorSignPitch = s_ErrorPitch < 0.f ? -1.f : 1.f;
+    }
+
+    ++s_Result.m_LoopFrames;
+    s_Result.m_OvershootYaw = std::max(s_Result.m_OvershootYaw, -m_Nudge.m_InitialErrorSignYaw * s_ErrorYaw);
+    s_Result.m_OvershootPitch = std::max(s_Result.m_OvershootPitch, -m_Nudge.m_InitialErrorSignPitch * s_ErrorPitch);
+
+    if (std::fabs(s_ErrorYaw) < c_ConvergedDeg && std::fabs(s_ErrorPitch) < c_ConvergedDeg) {
+        s_Result.m_FramesToConverge = s_Result.m_LoopFrames;
+        StopNudge("done: both errors under 0.3 deg");
+        return;
+    }
+
+    // NaN on the first frame, so the comparison is false and the count starts at 0.
+    const float s_ErrorSize = std::hypot(s_ErrorYaw, s_ErrorPitch);
+    m_Nudge.m_GrowingFrames = s_ErrorSize > m_Nudge.m_PreviousErrorSize ? m_Nudge.m_GrowingFrames + 1 : 0;
+    m_Nudge.m_PreviousErrorSize = s_ErrorSize;
+
+    if (m_Nudge.m_GrowingFrames >= c_MaxGrowingFrames) {
+        StopNudge("stopped: error grew 6 frames in a row");
+        return;
+    }
+
+    const float s_URef = s_Result.m_URef;
+
+    PublishNudgeOutput(
+        std::clamp(c_LoopGain * s_ErrorYaw / s_Result.m_GainYaw, -s_URef, s_URef),
+        std::clamp(c_LoopGain * s_ErrorPitch / s_Result.m_GainPitch, -s_URef, s_URef),
+        p_Now
+    );
+}
+
+// Game thread. Deltas first, then the time stamp the detour checks.
+void AimAssist::PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now) {
+    m_NudgeOutputHorizontal.store(p_Horizontal);
+    m_NudgeOutputVertical.store(p_Vertical);
+    m_NudgeOutputTicks.store(p_Now.time_since_epoch().count());
+
+    m_Nudge.m_OutputHorizontal = p_Horizontal;
+    m_Nudge.m_OutputVertical = p_Vertical;
+    ++m_Nudge.m_OutputFrames;
+}
+
+// Any thread. Deltas first, then the stamp: a detour call that starts after this returns adds exactly 0. A call
+// already past its stamp check can still add the last delta once.
+void AimAssist::ClearNudgeOutput() {
+    m_NudgeOutputHorizontal.store(0.f);
+    m_NudgeOutputVertical.store(0.f);
+    m_NudgeOutputTicks.store(0);
+}
+
+// Game thread. Output to 0 first, then the numbers for the window and the dump.
+void AimAssist::StopNudge(const char* p_Reason, const char* p_Detail) {
+    ClearNudgeOutput();
+
+    NudgeStatus& s_Status = m_Nudge.m_Status;
+    NudgeResult& s_Result = s_Status.m_Result;
+    const float s_MouseInput = m_NudgeMouseInput.exchange(0.f);
+
+    if (s_Status.m_Phase == NudgePhase::ClosedLoop) {
+        s_Result.m_LoopMouseInput = s_MouseInput;
+    }
+    else {
+        s_Result.m_CalibrationMouseInput = std::max(s_Result.m_CalibrationMouseInput, s_MouseInput);
+    }
+
+    if (m_Nudge.m_OutputFrames > 0) {
+        const auto s_Frames = static_cast<float>(m_Nudge.m_OutputFrames);
+        s_Result.m_CallsPerFrameHorizontal = static_cast<float>(m_NudgeHitsHorizontal.load()) / s_Frames;
+        s_Result.m_CallsPerFrameVertical = static_cast<float>(m_NudgeHitsVertical.load()) / s_Frames;
+    }
+
+    s_Status.m_Phase = NudgePhase::Stopped;
+    s_Status.m_Message = p_Reason;
+    s_Status.m_Detail = p_Detail;
+}
+
+// Game thread. One short lock per frame: the status copy and, while a nudge runs, one trace row.
+void AimAssist::PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now) {
+    if (p_AppendTrace) {
+        m_Nudge.m_Status.m_Result.m_Seconds = std::chrono::duration<float>(p_Now - m_Nudge.m_PressTime).count();
+    }
+
+    std::scoped_lock s_Lock(m_NudgeMutex);
+    m_NudgeStatus = m_Nudge.m_Status;
+
+    if (p_AppendTrace && m_NudgeTraceCount < m_NudgeTrace.size()) {
+        const NudgeResult& s_Result = m_Nudge.m_Status.m_Result;
+
+        m_NudgeTrace[m_NudgeTraceCount++] = {
+            s_Result.m_Seconds, m_Nudge.m_Status.m_Phase, m_Nudge.m_Yaw, m_Nudge.m_Pitch, s_Result.m_ErrorYaw,
+            s_Result.m_ErrorPitch, m_Nudge.m_OutputHorizontal, m_Nudge.m_OutputVertical
+        };
+    }
+}
+
+NudgeStatus AimAssist::CopyNudgeStatus() {
+    std::scoped_lock s_Lock(m_NudgeMutex);
+    return m_NudgeStatus;
+}
+
+// Render thread, on the button. Copies under the lock, logs outside it.
+void AimAssist::LogNudge() {
+    NudgeStatus s_Status;
+    std::vector<NudgeTraceRow> s_Trace;
+
+    {
+        std::scoped_lock s_Lock(m_NudgeMutex);
+        s_Status = m_NudgeStatus;
+        s_Trace.assign(m_NudgeTrace.begin(), m_NudgeTrace.begin() + m_NudgeTraceCount);
+    }
+
+    const NudgeResult& s_Result = s_Status.m_Result;
+    const ActionName* s_Horizontal = FindReadyName(s_Result.m_HorizontalSlot);
+    const ActionName* s_Vertical = FindReadyName(s_Result.m_VerticalSlot);
+
+    Logger::Info("[AimAssist] ---- nudge test ----");
+    Logger::Info(
+        "[AimAssist] status: {}, {}{}{}", NudgePhaseName(s_Status.m_Phase), s_Status.m_Message,
+        *s_Status.m_Detail ? ": " : "", s_Status.m_Detail
+    );
+    Logger::Info(
+        "[AimAssist] names {} / {}, u_ref {}, {:.3f} s since the press",
+        s_Horizontal ? s_Horizontal->View() : std::string_view("-"),
+        s_Vertical ? s_Vertical->View() : std::string_view("-"), FormatMeasured(s_Result.m_URef, ""), s_Result.m_Seconds
+    );
+    Logger::Info(
+        "[AimAssist] horizontal pulse: yaw {}, pitch {}, g_yaw {} deg per unit",
+        FormatMeasured(s_Result.m_YawPulseTurn, " deg"), FormatMeasured(s_Result.m_YawPulseCross, " deg"),
+        FormatMeasured(s_Result.m_GainYaw, "")
+    );
+    Logger::Info(
+        "[AimAssist] vertical pulse: pitch {}, yaw {}, g_pitch {} deg per unit",
+        FormatMeasured(s_Result.m_PitchPulseTurn, " deg"), FormatMeasured(s_Result.m_PitchPulseCross, " deg"),
+        FormatMeasured(s_Result.m_GainPitch, "")
+    );
+    Logger::Info(
+        "[AimAssist] closed loop {} frames, frames to converge {}, final error yaw {} pitch {}, overshoot yaw {:.3f} "
+        "pitch {:.3f} deg, total turn {:.2f} deg",
+        s_Result.m_LoopFrames, s_Result.m_FramesToConverge, FormatMeasured(s_Result.m_ErrorYaw, " deg"),
+        FormatMeasured(s_Result.m_ErrorPitch, " deg"), s_Result.m_OvershootYaw, s_Result.m_OvershootPitch,
+        s_Result.m_TotalTurn
+    );
+    Logger::Info(
+        "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} loop {:.4g}",
+        FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
+        s_Result.m_CalibrationMouseInput, s_Result.m_LoopMouseInput
+    );
+    Logger::Info(
+        "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v):",
+        s_Trace.size()
+    );
+
+    for (const NudgeTraceRow& s_Row : s_Trace) {
+        Logger::Info(
+            "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g}", s_Row.m_Seconds,
+            NudgePhaseName(s_Row.m_Phase), s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""),
+            FormatMeasured(s_Row.m_ErrorPitch, ""), s_Row.m_OutputHorizontal, s_Row.m_OutputVertical
+        );
+    }
+}
+
+// Render thread. The x sits at the nudge target from the end of settling until right mouse is let go.
+void AimAssist::DrawNudgeMarker(IRenderer* p_Renderer) {
+    SVector3 s_Target;
+
+    {
+        std::scoped_lock s_Lock(m_NudgeMutex);
+
+        if (!m_NudgeStatus.m_HasTarget) {
+            return;
+        }
+
+        s_Target = m_NudgeStatus.m_Target;
+    }
+
+    if (const auto s_Screen = ProjectToScreen(s_Target)) {
+        DrawScreenText(p_Renderer, "x", *s_Screen, c_NudgeMarkerColor, TextAlignment::Middle);
     }
 }
 

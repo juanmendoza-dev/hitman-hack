@@ -3,7 +3,9 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -102,6 +104,99 @@ struct LookInputSlot {
     std::atomic<float> m_PeakLastSecond = 0.f;
 };
 
+constexpr float c_NotMeasured = std::numeric_limits<float>::quiet_NaN();
+
+// The gameplay camera as the nudge test uses it. Metres, world Z up, angles in degrees.
+struct CameraPose {
+    SVector3 m_Position;
+    SVector3 m_Forward; // unit, -ZAxis
+    float m_Yaw = 0.f; // atan2(forward.y, forward.x)
+    float m_Pitch = 0.f; // asin(forward.z)
+    float m_RightYaw = 0.f; // atan2(right.y, right.x) of the camera's XAxis
+};
+
+enum class NudgePhase : uint32_t {
+    Idle,
+    Settling,
+    CalibrateYaw,
+    CalibratePitch,
+    ClosedLoop,
+    Stopped,
+};
+
+// The last nudge. Angles in degrees, inputs in the game's own look units. NaN = not measured.
+struct NudgeResult {
+    int m_HorizontalSlot = -1;
+    int m_VerticalSlot = -1;
+    float m_URef = c_NotMeasured;
+    float m_YawPulseTurn = c_NotMeasured; // yaw change over the horizontal pulse
+    float m_YawPulseCross = c_NotMeasured; // pitch change over the horizontal pulse
+    float m_PitchPulseTurn = c_NotMeasured;
+    float m_PitchPulseCross = c_NotMeasured;
+    float m_GainYaw = c_NotMeasured; // degrees of yaw per unit of horizontal input
+    float m_GainPitch = c_NotMeasured;
+    // Largest raw |value| of the two names while the nudge was adding: the user's own mouse. 0 = hands off.
+    float m_CalibrationMouseInput = 0.f;
+    float m_LoopMouseInput = 0.f;
+    int m_LoopFrames = 0;
+    int m_FramesToConverge = -1;
+    float m_ErrorYaw = c_NotMeasured; // latest, final once stopped
+    float m_ErrorPitch = c_NotMeasured;
+    float m_OvershootYaw = 0.f; // largest error past the target, against the sign the closed loop started with
+    float m_OvershootPitch = 0.f;
+    float m_TotalTurn = 0.f; // angle between the forward when turning began and now
+    float m_CallsPerFrameHorizontal = c_NotMeasured;
+    float m_CallsPerFrameVertical = c_NotMeasured;
+    float m_Seconds = 0.f; // since the press
+};
+
+// Published by the game thread behind m_NudgeMutex. Messages are string literals.
+struct NudgeStatus {
+    NudgePhase m_Phase = NudgePhase::Idle;
+    const char* m_Message = "";
+    const char* m_Detail = "";
+    bool m_HasTarget = false;
+    SVector3 m_Target;
+    NudgeResult m_Result;
+};
+
+// One game-thread frame of the last nudge, for the log dump.
+struct NudgeTraceRow {
+    float m_Seconds = 0.f;
+    NudgePhase m_Phase = NudgePhase::Idle;
+    float m_Yaw = 0.f;
+    float m_Pitch = 0.f;
+    float m_ErrorYaw = c_NotMeasured;
+    float m_ErrorPitch = c_NotMeasured;
+    float m_OutputHorizontal = 0.f;
+    float m_OutputVertical = 0.f;
+};
+
+constexpr size_t c_NudgeTraceCapacity = 512;
+
+// Game thread only: the nudge in progress.
+struct NudgeRun {
+    NudgeStatus m_Status;
+    std::chrono::steady_clock::time_point m_PressTime;
+    std::chrono::steady_clock::time_point m_CalibrationStart;
+    int m_PhaseFrame = 0;
+    int m_StableFrames = 0;
+    int m_GrowingFrames = 0;
+    int m_OutputFrames = 0;
+    float m_PreviousErrorSize = c_NotMeasured;
+    float m_PhaseStartYaw = 0.f;
+    float m_PhaseStartPitch = 0.f;
+    float m_InitialErrorSignYaw = 1.f;
+    float m_InitialErrorSignPitch = 1.f;
+    SVector3 m_PreviousForward;
+    SVector3 m_StartForward;
+    // This frame's camera angles and published output, for the trace.
+    float m_Yaw = 0.f;
+    float m_Pitch = 0.f;
+    float m_OutputHorizontal = 0.f;
+    float m_OutputVertical = 0.f;
+};
+
 // Single-player, read-only probe: shows the player, camera and nearest actors so their struct offsets can be
 // checked in-game. Also a 2D box ESP on the same reads. Game memory is read on the game thread only; the render
 // thread draws copied values.
@@ -135,6 +230,25 @@ private:
     void DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice);
     void DrawNudgeControls();
     void LogLookInputs();
+
+    DECLARE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene);
+    std::optional<float> FindNudgeDelta(const ActionName& p_Name, int64_t p_OutputTicks);
+    void UpdateNudge(std::chrono::steady_clock::time_point p_Now);
+    void StartNudge(std::chrono::steady_clock::time_point p_Now);
+    void StepNudge(std::chrono::steady_clock::time_point p_Now);
+    bool HasSettled(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
+    void BeginCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
+    void EnterCalibrationPhase(NudgePhase p_Phase, const CameraPose& p_Pose);
+    void StepCalibration(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
+    void StepClosedLoop(std::chrono::steady_clock::time_point p_Now);
+    void PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
+    void ClearNudgeOutput();
+    void StopNudge(const char* p_Reason, const char* p_Detail = "");
+    void PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
+    NudgeStatus CopyNudgeStatus();
+    void DrawNudgeStatus(const NudgeStatus& p_Status);
+    void LogNudge();
+    void DrawNudgeMarker(IRenderer* p_Renderer);
 
     std::atomic<bool> m_ShowWindow = false;
     std::mutex m_SnapshotMutex;
@@ -176,6 +290,31 @@ private:
     std::atomic<AimKeyState> m_AimKeyState = AimKeyState::NotRead;
     // From OnDrawUI. OnDrawUI doesn't run while F11 hides the SDK UI, so this can be stale; stale "true" only blocks.
     std::atomic<bool> m_UiHasFocus = false;
+
+    // Nudge test. The detour reads only these atomics (and the two slots' fixed names).
+    std::atomic<bool> m_NudgeEnabled = false;
+    std::atomic<bool> m_NudgeStopRequested = false; // set by the scene-clear detour
+    std::atomic<int64_t> m_NudgeOutputTicks = 0; // steady_clock ticks at the last publish, 0 = no output
+    std::atomic<float> m_NudgeOutputHorizontal = 0.f;
+    std::atomic<float> m_NudgeOutputVertical = 0.f;
+    std::atomic<int> m_NudgeHorizontalSlot = -1;
+    std::atomic<int> m_NudgeVerticalSlot = -1;
+    // Written by the detour while it adds: calls per name and the user's own raw input.
+    std::atomic<uint32_t> m_NudgeHitsHorizontal = 0;
+    std::atomic<uint32_t> m_NudgeHitsVertical = 0;
+    std::atomic<float> m_NudgeMouseInput = 0.f;
+
+    // Game thread only.
+    NudgeRun m_Nudge;
+    std::chrono::steady_clock::time_point m_LastFrameUpdate;
+    bool m_NudgeWasEnabled = false;
+    bool m_AimKeyWasHeld = false;
+
+    // Game thread to render thread.
+    std::mutex m_NudgeMutex;
+    NudgeStatus m_NudgeStatus;
+    std::array<NudgeTraceRow, c_NudgeTraceCapacity> m_NudgeTrace {};
+    size_t m_NudgeTraceCount = 0;
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

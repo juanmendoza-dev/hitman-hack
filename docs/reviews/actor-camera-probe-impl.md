@@ -237,7 +237,7 @@ Any failed check means that offset or convention is wrong. Report which one, usi
   `docs/version-check.md` still describes 3.300.0.0. So the probe's offsets passed on **3.300.1.0**, with an SDK
   built from `a3e3621f` (made for 3.300.0.0).
 - **No dump numbers yet.** `HITMAN 3\ZHMModLoader.log` (the game root, not `Retail`) had no `[AimAssist]` lines
-  when read at 00:34. The SDK truncates it at every launch, and the game had been started again at about 00:30.
+  when read at 00:34; it was last written at 00:30 and holds only startup lines. Either the game was relaunched after the test (the SDK truncates the log at every launch) or the dump button wasn't pressed.
 - Other log lines, none affecting the probe:
   - `Could not locate address for function 'ZWorldInventory_DestroyItem'`: the 3.300.1.0 change the version
     check predicted. Only the Editor mod uses it (not installed). Upstream `d5aa0173` updates this pattern.

@@ -74,8 +74,9 @@ What would change this:
   (`ZHM5MainCamera`) with a disassembler and a running game, which is the user's call.
 - **The names show up under different strings** (for example only `TurnCamera`/`TiltCamera`): A still works with those
   names. Nothing else changes.
-- **The user plays with a controller:** same mechanism on the right-stick names, but stick input is a turn *rate*
-  bounded to about ±1, which caps turn speed and adds to the player's own stick input.
+- **Input device:** the user aims with a mouse (answered 2026-12-16), so the targets are the mouse-look names. A
+  controller would need the right-stick names instead, and stick input is a turn *rate* bounded to about ±1, which caps
+  turn speed and adds to the player's own stick input.
 - **The response depends on frame time:** the look value is a rate, not a per-frame delta. The closed loop in
   section 4 still works; the aimbot then specifies turn speed in degrees per second.
 - **An SDK update that declares a hero camera API** (watch `ZHitman5.h`, `ZCameraEntity.h`, `Functions.h`).
@@ -139,16 +140,27 @@ input values). One build, one session for the user. Off by default.
 
 - Horizontal and vertical action names picked in the window from the part 1 table (combo box), defaulting to the two
   `eIAKBMLook*` names if they were seen. Not usable until both are picked.
-- A hotkey through the SDK's binding mechanism (`ZInputActionManager::AddBindings`, `ZInputActionManager.h:10`, read with
-  `ZInputAction_Digital`, as FreeCam, Noclip and QuickSave do). The key is the user's choice (section 7).
-- On press: target P = C + 10 m along the current forward turned 5 deg right (about world Z) and 3 deg up. Draw a
-  marker "x" at P with the probe's existing `DrawText2D` markers.
+- **Trigger (user decision 2026-12-16): the "Nudge test" toggle is on and the right mouse button, the game's aim key,
+  is held.** The aimbot will use the same trigger.
+  - Read the button through the SDK's binding mechanism, not the OS: our own action added with
+    `ZInputActionManager::AddBindings` (`ZInputActionManager.h:10`, called from `OnEngineInitialized` as FreeCam does at
+    `FreeCam.cpp:136-147`) bound to `hold(ms,mb2)`, read each frame with `ZInputAction_Digital`. `mb2` is right mouse in
+    FreeCam's bindings (`FreeCam.cpp:628`, with "RMB" in its controls table at `:68`).
+  - Unverified: that an action we add on `mb2` sees the button while the game also uses it to aim, and doesn't take it
+    away from the game. If it fails, the alternative is the game's own aim action, probably named `eIAKBMAim`
+    (`Enums.h:8822`; the name is a guess from the look names matching their enum strings).
+  - The window shows "aim key held: yes/no" live, so the user can check it before any turning happens.
+- When right mouse goes down with the toggle on: wait for the aim-in camera move to settle (forward changes less than
+  0.05 deg per frame for 5 frames, at most 0.5 s), then set target P = C + 10 m along the current forward turned 5 deg
+  right (about world Z) and 3 deg up. Draw a marker "x" at P with the probe's existing `DrawText2D` markers. One nudge
+  per press. The gain is measured in aim mode, which is the mode the aimbot will run in.
 - Then: 6 frames of u = 0.5 · u_ref on horizontal only (gain and sign), 6 frames on vertical only, then the closed loop
   from section 4 with k = 0.3 and |u| ≤ u_ref.
 - **Stops by itself** when both errors are under 0.3 deg, after 2 s, when total turn exceeds 15 deg, when the error grows
   for 6 frames in a row, or when a calibration pulse moves the camera less than 0.05 deg ("look input not consumed").
-- **Stops at once** on the hotkey again, on Insert (SDK UI gets focus; `OnDrawUI` gets `p_HasFocus`), on pause, menu or
-  loading (published delta expires after about 50 ms without a frame update), and on scene clear.
+- **Stops at once** when right mouse is let go, when the toggle is unticked, on Insert (SDK UI gets focus; `OnDrawUI`
+  gets `p_HasFocus`), on pause, menu or loading (published delta expires after about 50 ms without a frame update), and
+  on scene clear.
 - Shows and dumps: names used, g_yaw, g_pitch, frames to converge, final error, largest overshoot, calls per frame.
 
 ### Test script for the user (offline, Paris, standing in an open area)
@@ -157,12 +169,15 @@ input values). One build, one session for the user. Off by default.
    left and right for 3 seconds, then up and down for 3 seconds. Watch the list in the window.
 2. Open the panel, press "Dump look inputs to log". If no name lit up while the mouse moved, stop here and paste the
    lines to Agent 0.
-3. Pick the horizontal and vertical names (or keep the defaults), tick "Nudge test", close the panel. Press the hotkey.
-   The view should turn a little right and up until the "x" sits on the crosshair, then stop. Do it twice.
-4. Draw the pistol, hold aim, press the hotkey, wait for it to stop, then fire one shot at a wall. The hole should be
-   at the crosshair.
-5. Press the hotkey and at once press it again: the turn stops. Press the hotkey and then Insert: it stops.
-6. Press the hotkey and then Esc (pause menu): nothing turns in the menu, and nothing carries on after you resume.
+3. Pick the horizontal and vertical names (or keep the defaults), tick "Nudge test", close the panel. Hold right
+   mouse: the window shows "aim key held: yes" and 47 aims as usual. Let go: "no".
+4. Draw the pistol. Hold right mouse and keep holding. After 47 aims in, the view should turn a little right and up
+   until the "x" sits on the crosshair, then stop. Fire one shot at a wall: the hole should be at the crosshair. Let go
+   and do it once more.
+5. Hold right mouse and let go at once: the turn stops. Open the panel, untick "Nudge test", close it, hold right
+   mouse: 47 aims normally and nothing turns.
+6. Tick "Nudge test" again. Hold right mouse and press Esc mid-turn: nothing turns in the pause menu, and nothing
+   carries on after you resume.
 7. Dump to log, quit to the main menu, load another mission: no crash, nothing turns by itself. Paste the
    `[AimAssist]` lines to Agent 0.
 
@@ -171,6 +186,8 @@ input values). One build, one session for the user. Off by default.
 | A name lights up only while the mouse moves, one for each direction | Part 1 passes. |
 | No name lights up | The game no longer reads look through this function. A is out, try B's read-only step. |
 | Crash when ticking "Find look inputs" | Reading `m_szName` on a game call. Untick, report. A is out. |
+| "aim key held" stays "no" while you hold right mouse | Our `mb2` binding doesn't see the button. Agent 1 switches to the game's aim action. Not a problem with A. |
+| 47 stops aiming with right mouse while "Nudge test" is on | Our binding takes the button away from the game. Bug, report. |
 | View turns to the "x" smoothly and stops by itself | A works. |
 | Window says "look input not consumed", nothing moves | The camera doesn't use this value. A is out. |
 | 47 walks or strafes during the nudge | Wrong name picked (movement, not look). Stop, report. |
@@ -180,7 +197,7 @@ input values). One build, one session for the user. Off by default.
 | Shot lands away from the crosshair after a nudge | Camera and aim disagree. Unexpected for A. Report. |
 | Keeps turning in a menu or after a pause | The delta didn't expire. Bug, report. |
 
-Pass for A: steps 1, 3 and 4 behave as described and steps 5 to 7 show no stray turning or crash.
+Pass for A: steps 1, 3 and 4 behave as described, and steps 5 to 7 show no stray turning or crash.
 
 ## 6. What I read, and what I couldn't verify
 
@@ -236,6 +253,8 @@ Pass for A: steps 1, 3 and 4 behave as described and steps 5 to 7 show no stray 
 - That the game ignores look input in cutscenes and clamps it in cover and on ladders.
 - That the aim follows the hero camera, so turning the camera through input keeps shots on the crosshair.
 - That the hero camera recomputes its transform every frame (why C is expected to snap back).
+- That an `AddBindings` action on `hold(ms,mb2)` reads right mouse during gameplay without stealing it from the game's
+  aim, and that the game's own aim action is named `eIAKBMAim`.
 - That `SGameInput` is refilled every frame and holds the look axes somewhere in its 72 floats.
 
 ### Could not verify
@@ -248,9 +267,8 @@ Pass for A: steps 1, 3 and 4 behave as described and steps 5 to 7 show no stray 
 - `ZHM5InputControl::m_bActive`'s offset: the header says `PAD(0x138)` but the comment says 0x130 (`ZHM5InputManager.h`).
   Not used by this plan.
 
-## 7. Open questions for the user
+## 7. Questions for the user (answered 2026-12-16)
 
-1. Do you aim with mouse or with a controller? The test covers mouse first. A controller uses different names and turns
-   at a rate.
-2. Which key should the nudge test use? It must be one the game doesn't use. FreeCam already takes K, F8, F9 and
-   Ctrl+F6, if you ever install it.
+1. Mouse or controller? **Mouse.** Part 1 still lists every name, but part 2 targets the mouse-look names.
+2. Which key triggers the nudge? **Hold right mouse (the aim key) while the toggle is on**, the same trigger the
+   aimbot will use. No extra hotkey. Section 5, part 2 is written for this.

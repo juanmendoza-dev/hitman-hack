@@ -64,11 +64,12 @@ constexpr size_t c_ActionNameCapacity = 48;
 constexpr size_t c_URefSampleCapacity = 128;
 
 // An action name as the detour copies it: at most 47 bytes, printable ASCII only (anything else becomes '?'), with an
-// FNV-1a hash so most comparisons stop at one integer.
+// FNV-1a hash so most comparisons stop at one integer. A truncated name (longer than 47) is never matched or recorded.
 struct ActionName {
     char m_Chars[c_ActionNameCapacity] = {};
     uint32_t m_Length = 0;
     uint32_t m_Hash = 0;
+    bool m_Truncated = false;
 
     std::string_view View() const { return { m_Chars, m_Length }; }
 };

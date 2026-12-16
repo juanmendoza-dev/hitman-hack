@@ -90,8 +90,9 @@ namespace {
     constexpr float c_DegreesPerRadian = 180.f / std::numbers::pi_v<float>;
     const SVector4 c_NudgeMarkerColor(0.f, 1.f, 1.f, 1.f);
 
-    // Any thread. Reads at most 47 bytes through the game's pointer, stopping at the first NUL (no strlen on it).
-    // Bytes outside printable ASCII become '?', as in ReadActorName.
+    // Any thread. Reads at most 48 bytes through the game's pointer, stopping at the first NUL (no strlen on it).
+    // Bytes outside printable ASCII become '?', as in ReadActorName. After 47 non-NUL bytes the 48th is read only to see
+    // whether the name goes on (review F4); it exists, because the game's string is NUL-terminated.
     ActionName CopyActionName(const char* p_Source) {
         ActionName s_Name;
         uint32_t s_Hash = 2166136261u;
@@ -107,6 +108,7 @@ namespace {
 
         s_Name.m_Length = static_cast<uint32_t>(s_Length);
         s_Name.m_Hash = s_Hash;
+        s_Name.m_Truncated = s_Length == c_ActionNameMaxLength && p_Source[s_Length] != '\0';
 
         return s_Name;
     }
@@ -1109,6 +1111,12 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
     }
 
     const ActionName s_Name = CopyActionName(th->m_szName);
+
+    // Review F4: two long names sharing their first 47 characters would otherwise compare equal.
+    if (s_Name.m_Truncated) {
+        return HookResult<float>(HookAction::Continue());
+    }
+
     const std::optional<float> s_Delta = s_OutputTicks != 0 ? FindLookDelta(s_Name, s_OutputTicks) : std::nullopt;
 
     if (!s_Record && !s_Delta) {

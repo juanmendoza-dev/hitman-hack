@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <numbers>
 #include <optional>
@@ -39,6 +40,58 @@ namespace {
     constexpr float c_EspMaxCornerErrorPixels = 1.f;
     // Shorter than the probe's 0.5 s, so boxes from a mission's last update don't linger on a loading screen.
     constexpr auto c_EspFrameMaxAge = std::chrono::milliseconds(200);
+
+    constexpr size_t c_ActionNameMaxLength = c_ActionNameCapacity - 1;
+    constexpr auto c_LookStatsWindow = std::chrono::seconds(1);
+    // u_ref needs this many non-zero frames of the horizontal look name before the nudge test can start.
+    constexpr uint32_t c_URefMinSamples = 30;
+    const ImVec4 c_HistoryNameColor(1.f, 0.85f, 0.2f, 1.f);
+
+    // Analog names the SDK itself blocked while its menu had focus, 2022 to 2023 (commits e21cd642 and bc8862ac).
+    constexpr std::string_view c_HistoryLookNames[] = {
+        "eIAKBMLookHorizontal", "eIAKBMLookVertical", "TurnCamera", "TiltCamera",
+        "eIAStickRightHorizontal_Analog", "eIAStickRightVertical_Analog", "AnalogRightX", "AnalogRightY",
+    };
+    constexpr std::string_view c_DefaultHorizontalName = "eIAKBMLookHorizontal";
+    constexpr std::string_view c_DefaultVerticalName = "eIAKBMLookVertical";
+
+    // Any thread. Reads at most 47 bytes through the game's pointer, stopping at the first NUL (no strlen on it).
+    // Bytes outside printable ASCII become '?', as in ReadActorName.
+    ActionName CopyActionName(const char* p_Source) {
+        ActionName s_Name;
+        uint32_t s_Hash = 2166136261u;
+        size_t s_Length = 0;
+
+        while (s_Length < c_ActionNameMaxLength && p_Source[s_Length] != '\0') {
+            const auto s_Byte = static_cast<unsigned char>(p_Source[s_Length]);
+            const char s_Char = s_Byte >= 0x20 && s_Byte <= 0x7E ? static_cast<char>(s_Byte) : '?';
+
+            s_Name.m_Chars[s_Length++] = s_Char;
+            s_Hash = (s_Hash ^ static_cast<unsigned char>(s_Char)) * 16777619u;
+        }
+
+        s_Name.m_Length = static_cast<uint32_t>(s_Length);
+        s_Name.m_Hash = s_Hash;
+
+        return s_Name;
+    }
+
+    bool IsSameName(const ActionName& p_Left, const ActionName& p_Right) {
+        return p_Left.m_Hash == p_Right.m_Hash && p_Left.m_Length == p_Right.m_Length &&
+            std::memcmp(p_Left.m_Chars, p_Right.m_Chars, p_Left.m_Length) == 0;
+    }
+
+    // NaN never replaces the stored value: the comparison is false.
+    void StoreMax(std::atomic<float>& p_Target, float p_Value) {
+        float s_Current = p_Target.load(std::memory_order_relaxed);
+
+        while (p_Value > s_Current &&
+            !p_Target.compare_exchange_weak(s_Current, p_Value, std::memory_order_relaxed)) {}
+    }
+
+    bool IsHistoryLookName(std::string_view p_Name) {
+        return std::ranges::find(c_HistoryLookNames, p_Name) != std::end(c_HistoryLookNames);
+    }
 
     struct ActorCandidate {
         ZActor* m_Actor;
@@ -638,6 +691,11 @@ AimAssist::~AimAssist() {
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
 }
 
+// The SDK removes these detours when the mod unloads (ModLoader::UnloadMod, ClearDetoursWithContext).
+void AimAssist::Init() {
+    Hooks::ZInputAction_Analog->AddDetour(this, &AimAssist::ZInputAction_Analog);
+}
+
 void AimAssist::OnEngineInitialized() {
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
@@ -651,10 +709,18 @@ void AimAssist::OnDrawMenu() {
     if (ImGui::Button(ICON_MD_CROP_FREE " BOX ESP")) {
         m_ShowEspWindow.store(!m_ShowEspWindow.load());
     }
+
+    if (ImGui::Button(ICON_MD_MOUSE " AIM NUDGE TEST")) {
+        m_ShowNudgeWindow.store(!m_ShowNudgeWindow.load());
+    }
 }
 
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
 void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
+    const auto s_Now = std::chrono::steady_clock::now();
+
+    HarvestLookInputs(s_Now);
+
     if (m_EspEnabled.load()) {
         UpdateEspFrame();
     }
@@ -754,6 +820,10 @@ void AimAssist::OnDrawUI(bool) {
         DrawEspWindow();
     }
 
+    if (m_ShowNudgeWindow.load()) {
+        DrawNudgeWindow();
+    }
+
     if (!m_ShowWindow.load()) {
         return;
     }
@@ -829,6 +899,310 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
 
     if (const auto s_ForwardScreen = ProjectToScreen(ForwardMarkerPosition(s_Snapshot))) {
         DrawScreenText(p_Renderer, "o", *s_ForwardScreen, c_ForwardColor, TextAlignment::Middle);
+    }
+}
+
+// Runs on whatever thread calls ZInputAction::Analog (unknown). Reads only atomics, our own slot table and the
+// action's name; calls no other game function and no ImGui. With "Find look inputs" off it returns at once and the
+// game's call goes on untouched. Otherwise it returns the original value unchanged.
+DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId) {
+    if (!m_FindLookInputs.load(std::memory_order_acquire)) {
+        return HookResult<float>(HookAction::Continue());
+    }
+
+    if (!th || !th->m_szName) {
+        return HookResult<float>(HookAction::Continue());
+    }
+
+    const ActionName s_Name = CopyActionName(th->m_szName);
+    const float s_Value = p_Hook->CallOriginal(th, controllerId);
+
+    RecordLookInput(s_Name, s_Value);
+
+    return HookResult<float>(HookAction::Return(), s_Value);
+}
+
+// Any thread. A name takes a slot on its first non-zero value, so the 64 slots go to names that ever moved. From
+// then on every call is counted. NaN never claims a slot and never becomes the peak.
+void AimAssist::RecordLookInput(const ActionName& p_Name, float p_Value) {
+    const float s_Magnitude = std::fabs(p_Value);
+    const int s_Slot = FindOrClaimLookSlot(p_Name, s_Magnitude > 0.f);
+
+    if (s_Slot < 0) {
+        return;
+    }
+
+    LookInputSlot& s_Entry = m_LookInputs[s_Slot];
+    s_Entry.m_Calls.fetch_add(1, std::memory_order_relaxed);
+    StoreMax(s_Entry.m_FramePeak, s_Magnitude);
+}
+
+// Any thread. Slots fill in order: an empty slot is claimed with one compare-exchange, and a slot another thread is
+// still writing ends the search for this call. So a name never gets two slots and there are no gaps.
+int AimAssist::FindOrClaimLookSlot(const ActionName& p_Name, bool p_MayClaim) {
+    for (size_t i = 0; i < m_LookInputs.size(); ++i) {
+        LookInputSlot& s_Slot = m_LookInputs[i];
+        auto s_State = s_Slot.m_State.load(std::memory_order_acquire);
+
+        if (s_State == LookInputSlotState::Empty) {
+            if (!p_MayClaim) {
+                return -1;
+            }
+
+            if (s_Slot.m_State.compare_exchange_strong(
+                s_State, LookInputSlotState::Writing, std::memory_order_acquire
+            )) {
+                s_Slot.m_Name = p_Name;
+                s_Slot.m_State.store(LookInputSlotState::Ready, std::memory_order_release);
+                return static_cast<int>(i);
+            }
+
+            // Another thread claimed it first. s_State now holds its state.
+        }
+
+        if (s_State != LookInputSlotState::Ready) {
+            return -1;
+        }
+
+        if (IsSameName(s_Slot.m_Name, p_Name)) {
+            return static_cast<int>(i);
+        }
+    }
+
+    if (p_MayClaim) {
+        m_LookInputTableFull.store(true);
+    }
+
+    return -1;
+}
+
+// Any thread. Null for -1, out of range, or a slot that isn't ready.
+const ActionName* AimAssist::FindReadyName(int p_Slot) const {
+    if (p_Slot < 0 || p_Slot >= static_cast<int>(m_LookInputs.size())) {
+        return nullptr;
+    }
+
+    const LookInputSlot& s_Slot = m_LookInputs[p_Slot];
+
+    return s_Slot.m_State.load(std::memory_order_acquire) == LookInputSlotState::Ready ? &s_Slot.m_Name : nullptr;
+}
+
+// Game thread, every frame update. Takes the detour's counts since the last update ("one frame"), keeps one-second
+// totals per name, publishes them once a second, and feeds u_ref from the chosen horizontal name.
+void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now) {
+    const int s_HorizontalSlot = m_HorizontalChoice.load();
+    const bool s_SampleURef = m_FindLookInputs.load();
+
+    if (s_HorizontalSlot != m_URefSlot) {
+        m_URefSlot = s_HorizontalSlot;
+        m_URefSampleCount = 0;
+        m_URefNextSample = 0;
+        m_URef.store(0.f);
+        m_URefSamplesUsed.store(0);
+    }
+
+    ++m_LookWindowFrames;
+    const bool s_WindowDone = p_Now - m_LookWindowStart >= c_LookStatsWindow;
+
+    for (size_t i = 0; i < m_LookInputs.size(); ++i) {
+        LookInputSlot& s_Slot = m_LookInputs[i];
+
+        // Slots fill in order and are never cleared, so the first one that isn't ready ends the list.
+        if (s_Slot.m_State.load(std::memory_order_acquire) != LookInputSlotState::Ready) {
+            break;
+        }
+
+        const float s_FramePeak = s_Slot.m_FramePeak.exchange(0.f, std::memory_order_relaxed);
+        s_Slot.m_WindowCalls += s_Slot.m_Calls.exchange(0, std::memory_order_relaxed);
+        s_Slot.m_WindowPeak = std::max(s_Slot.m_WindowPeak, s_FramePeak);
+
+        if (s_SampleURef && static_cast<int>(i) == s_HorizontalSlot && s_FramePeak > 0.f) {
+            AddURefSample(s_FramePeak);
+        }
+
+        ChooseDefaultName(static_cast<int>(i), s_Slot.m_Name);
+
+        if (s_WindowDone) {
+            s_Slot.m_CallsPerFrame.store(
+                static_cast<float>(s_Slot.m_WindowCalls) / static_cast<float>(m_LookWindowFrames)
+            );
+            s_Slot.m_PeakLastSecond.store(s_Slot.m_WindowPeak);
+            s_Slot.m_WindowCalls = 0;
+            s_Slot.m_WindowPeak = 0.f;
+        }
+    }
+
+    if (s_WindowDone) {
+        m_LookWindowStart = p_Now;
+        m_LookWindowFrames = 0;
+    }
+}
+
+// Game thread. Picks the two eIAKBMLook* names the first time they are seen, unless a name was picked already.
+void AimAssist::ChooseDefaultName(int p_Slot, const ActionName& p_Name) {
+    int s_None = -1;
+
+    if (p_Name.View() == c_DefaultHorizontalName) {
+        m_HorizontalChoice.compare_exchange_strong(s_None, p_Slot);
+    }
+    else if (p_Name.View() == c_DefaultVerticalName) {
+        m_VerticalChoice.compare_exchange_strong(s_None, p_Slot);
+    }
+}
+
+// Game thread. u_ref = median of the last 128 non-zero per-frame |values| of the horizontal look name, so a few fast
+// flicks don't move it. Fixed arrays, no allocation.
+void AimAssist::AddURefSample(float p_Value) {
+    m_URefSamples[m_URefNextSample] = p_Value;
+    m_URefNextSample = (m_URefNextSample + 1) % m_URefSamples.size();
+    m_URefSampleCount = std::min(m_URefSampleCount + 1, m_URefSamples.size());
+
+    std::array<float, c_URefSampleCapacity> s_Sorted = m_URefSamples;
+    const auto s_Middle = s_Sorted.begin() + m_URefSampleCount / 2;
+    std::nth_element(s_Sorted.begin(), s_Middle, s_Sorted.begin() + m_URefSampleCount);
+
+    m_URefSamplesUsed.store(static_cast<uint32_t>(m_URefSampleCount));
+    m_URef.store(m_URefSampleCount >= c_URefMinSamples ? *s_Middle : 0.f);
+}
+
+// Render thread. Ready slot names never change, so they are read without a lock; everything else is atomics.
+void AimAssist::DrawLookInputs() {
+    bool s_Find = m_FindLookInputs.load();
+
+    if (ImGui::Checkbox("Find look inputs", &s_Find)) {
+        m_FindLookInputs.store(s_Find);
+    }
+
+    ImGui::TextUnformatted("Close the panel (Insert) before moving the mouse: while it has focus the game gets no input.");
+    ImGui::TextUnformatted("Action names with a non-zero value in the last second (yellow: names from SDK history):");
+
+    size_t s_Recorded = 0;
+    size_t s_Listed = 0;
+
+    if (ImGui::BeginTable(
+        "AimAssistLookInputs", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit
+    )) {
+        for (const char* s_Header : { "Action name", "Calls per frame", "Peak |value|, last second" }) {
+            ImGui::TableSetupColumn(s_Header);
+        }
+
+        ImGui::TableHeadersRow();
+
+        for (const LookInputSlot& s_Slot : m_LookInputs) {
+            if (s_Slot.m_State.load(std::memory_order_acquire) != LookInputSlotState::Ready) {
+                break;
+            }
+
+            ++s_Recorded;
+            const float s_Peak = s_Slot.m_PeakLastSecond.load();
+
+            if (!(s_Peak > 0.f)) {
+                continue;
+            }
+
+            ++s_Listed;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+
+            if (IsHistoryLookName(s_Slot.m_Name.View())) {
+                ImGui::TextColored(c_HistoryNameColor, "%s", s_Slot.m_Name.m_Chars);
+            }
+            else {
+                ImGui::TextUnformatted(s_Slot.m_Name.m_Chars);
+            }
+
+            ImGui::TableNextColumn();
+            ImGui::Text("%.1f", s_Slot.m_CallsPerFrame.load());
+            ImGui::TableNextColumn();
+            ImGui::Text("%.4g", s_Peak);
+        }
+
+        ImGui::EndTable();
+    }
+
+    if (s_Listed == 0) {
+        ImGui::TextUnformatted("none");
+    }
+
+    ImGui::Text(
+        "%zu of %zu name slots used%s", s_Recorded, m_LookInputs.size(),
+        m_LookInputTableFull.load() ? ", table full: later names are not recorded" : ""
+    );
+
+    const ActionName* s_Horizontal = FindReadyName(m_HorizontalChoice.load());
+    const float s_URef = m_URef.load();
+    const uint32_t s_Samples = m_URefSamplesUsed.load();
+
+    if (!s_Horizontal) {
+        ImGui::TextUnformatted("u_ref: no horizontal look name picked yet.");
+    }
+    else if (s_URef > 0.f) {
+        ImGui::Text(
+            "u_ref: %.4g (median per-frame |value| of %s over its last %u moving frames)", s_URef,
+            s_Horizontal->m_Chars, s_Samples
+        );
+    }
+    else {
+        ImGui::Text(
+            "u_ref: not measured yet (%u of %u moving frames of %s). Move the mouse slowly left and right.", s_Samples,
+            c_URefMinSamples, s_Horizontal->m_Chars
+        );
+    }
+
+    if (ImGui::Button("Dump look inputs to log")) {
+        LogLookInputs();
+    }
+}
+
+// Render thread, on the dump button. Same reads as DrawLookInputs, but lists every recorded name.
+void AimAssist::LogLookInputs() {
+    Logger::Info("[AimAssist] ---- look inputs ----");
+    Logger::Info(
+        "[AimAssist] Find look inputs: {}, table full: {}", m_FindLookInputs.load() ? "on" : "off",
+        m_LookInputTableFull.load() ? "yes" : "no"
+    );
+
+    size_t s_Recorded = 0;
+
+    for (const LookInputSlot& s_Slot : m_LookInputs) {
+        if (s_Slot.m_State.load(std::memory_order_acquire) != LookInputSlotState::Ready) {
+            break;
+        }
+
+        ++s_Recorded;
+        Logger::Info(
+            "[AimAssist] look input {} | calls/frame {:.1f} | peak |value| last second {:.4g}{}", s_Slot.m_Name.View(),
+            s_Slot.m_CallsPerFrame.load(), s_Slot.m_PeakLastSecond.load(),
+            IsHistoryLookName(s_Slot.m_Name.View()) ? " | SDK history name" : ""
+        );
+    }
+
+    Logger::Info("[AimAssist] {} of {} name slots used", s_Recorded, m_LookInputs.size());
+
+    const ActionName* s_Horizontal = FindReadyName(m_HorizontalChoice.load());
+    Logger::Info(
+        "[AimAssist] u_ref {:.4g} from {} moving frames of {} (0 = not measured)", m_URef.load(),
+        m_URefSamplesUsed.load(), s_Horizontal ? s_Horizontal->View() : std::string_view("<none>")
+    );
+}
+
+void AimAssist::DrawNudgeWindow() {
+    bool s_ShowWindow = true;
+
+    ImGui::PushFont(SDK()->GetImGuiBlackFont());
+    const bool s_IsExpanded = ImGui::Begin(ICON_MD_MOUSE " AIM NUDGE TEST", &s_ShowWindow);
+    ImGui::PushFont(SDK()->GetImGuiRegularFont());
+
+    if (s_IsExpanded) {
+        DrawLookInputs();
+    }
+
+    ImGui::PopFont();
+    ImGui::End();
+    ImGui::PopFont();
+
+    if (!s_ShowWindow) {
+        m_ShowNudgeWindow.store(false);
     }
 }
 

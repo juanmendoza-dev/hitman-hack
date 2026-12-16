@@ -9,6 +9,7 @@
 #include <IconsMaterialDesign.h>
 #include <Functions.h>
 #include <Globals.h>
+#include <Logging.h>
 
 #include <Glacier/ZActor.h>
 #include <Glacier/ZCameraEntity.h>
@@ -353,9 +354,34 @@ namespace {
         ImGui::EndTable();
     }
 
+    void LogSnapshot(const ProbeSnapshot& p_Snapshot) {
+        Logger::Info("[AimAssist] ---- probe snapshot ----");
+
+        for (const std::string& s_Line : DescribeSummary(p_Snapshot)) {
+            Logger::Info("[AimAssist] {}", s_Line);
+        }
+
+        if (p_Snapshot.m_NearestActors.empty()) {
+            Logger::Info("[AimAssist] Nearest actors: none");
+        }
+
+        for (const ProbeActorRow& s_Row : p_Snapshot.m_NearestActors) {
+            const ActorRowText s_Text = DescribeActor(s_Row, p_Snapshot.HasCamera());
+
+            Logger::Info(
+                "[AimAssist] {} | {} | pos {} | dist {} | screen {}",
+                s_Text.m_Name, s_Text.m_State, s_Text.m_Position, s_Text.m_Distance, s_Text.m_Screen
+            );
+        }
+    }
+
     void DrawProbeWindow(const ProbeSnapshot& p_Snapshot) {
         for (const std::string& s_Line : DescribeSummary(p_Snapshot)) {
             ImGui::TextUnformatted(s_Line.c_str());
+        }
+
+        if (ImGui::Button("Dump snapshot to log")) {
+            LogSnapshot(p_Snapshot);
         }
 
         ImGui::Separator();

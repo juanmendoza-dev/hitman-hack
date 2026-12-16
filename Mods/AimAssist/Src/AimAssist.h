@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -38,8 +39,19 @@ struct ProbeSnapshot {
     bool HasCamera() const { return m_CameraProblem == nullptr; }
 };
 
+constexpr size_t c_EspMaxBoxes = 100;
+
+// Foot positions (metres, world Z up) of the actors to box, collected on the game thread. Fixed size, so the
+// per-frame path never allocates.
+struct EspFrame {
+    std::chrono::steady_clock::time_point m_Time;
+    size_t m_Count = 0;
+    std::array<SVector3, c_EspMaxBoxes> m_FootPositions;
+};
+
 // Single-player, read-only probe: shows the player, camera and nearest actors so their struct offsets can be
-// checked in-game. Game memory is read on the game thread only; the render thread draws a copied snapshot.
+// checked in-game. Also a 2D box ESP on the same reads. Game memory is read on the game thread only; the render
+// thread draws copied values.
 class AimAssist : public IPluginInterface {
 public:
     ~AimAssist() override;
@@ -52,10 +64,20 @@ public:
 private:
     void OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent);
     ProbeSnapshot CopyLiveSnapshot();
+    void UpdateEspFrame();
+    void DrawEspWindow();
+    void DrawEspBoxes(IRenderer* p_Renderer);
 
     std::atomic<bool> m_ShowWindow = false;
     std::mutex m_SnapshotMutex;
     ProbeSnapshot m_Snapshot;
+
+    std::atomic<bool> m_ShowEspWindow = false;
+    std::atomic<bool> m_EspEnabled = false;
+    std::atomic<float> m_EspMaxDistance = 60.f;
+    std::mutex m_EspMutex;
+    EspFrame m_EspFrame;
+    float m_EspColor[4] = { 1.f, 0.f, 0.f, 1.f }; // RGBA, guarded by m_EspMutex
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

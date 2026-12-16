@@ -29,6 +29,9 @@ namespace {
     const SVector4 c_DeadColor(1.f, 0.3f, 0.3f, 1.f);
     const SVector4 c_ForwardColor(1.f, 1.f, 0.f, 1.f);
 
+    constexpr float c_EspMinDistance = 10.f;
+    constexpr float c_EspMaxDistanceLimit = 200.f;
+
     struct ActorCandidate {
         ZActor* m_Actor;
         SVector3 m_Position;
@@ -194,6 +197,61 @@ namespace {
                     s_Candidate.m_Distance
                 }
             );
+        }
+    }
+
+    std::optional<SVector3> ReadPlayerPosition() {
+        const auto s_Player = SDK()->GetLocalPlayer();
+
+        if (!s_Player) {
+            return std::nullopt;
+        }
+
+        const auto* s_Spatial = s_Player.m_entityRef.QueryInterface<ZSpatialEntity>();
+
+        if (!s_Spatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {
+            return std::nullopt;
+        }
+
+        return s_Spatial->m_mTransform.Trans;
+    }
+
+    // Game thread. One pass over the activated actors, in array order, until c_EspMaxBoxes are found. Squared
+    // distance to the player comes before the IsAlive call. No player, camera or valid actor array: empty frame.
+    void CollectEspTargets(float p_MaxDistance, EspFrame& p_Frame) {
+        const std::optional<SVector3> s_PlayerPosition = ReadPlayerPosition();
+        const ZActorManager* s_Manager = Globals::ActorManager;
+
+        if (!s_PlayerPosition || !Functions::GetCurrentCamera->Call() || !s_Manager) {
+            return;
+        }
+
+        const auto& s_Actors = s_Manager->m_activatedActors;
+        const size_t s_ActorCount = s_Actors.size();
+
+        if (s_ActorCount > s_Actors.capacity()) {
+            return;
+        }
+
+        const float s_MaxDistanceSquared = p_MaxDistance * p_MaxDistance;
+
+        for (size_t i = 0; i < s_ActorCount && p_Frame.m_Count < c_EspMaxBoxes; ++i) {
+            const auto& s_Entry = s_Actors[i];
+            const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry);
+
+            // FindActorSpatial returns null when the entry's ZActor pointer is null, so IsAlive below has an actor.
+            if (!s_Spatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {
+                continue;
+            }
+
+            const SVector3 s_Position = s_Spatial->m_mTransform.Trans;
+            const SVector3 s_Offset = s_Position - *s_PlayerPosition;
+
+            if (s_Offset.Dot(s_Offset) > s_MaxDistanceSquared || !s_Entry.m_pInterfaceRef->IsAlive()) {
+                continue;
+            }
+
+            p_Frame.m_FootPositions[p_Frame.m_Count++] = s_Position;
         }
     }
 
@@ -440,6 +498,10 @@ void AimAssist::OnDrawMenu() {
 
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
 void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
+    if (m_EspEnabled.load()) {
+        UpdateEspFrame();
+    }
+
     if (!m_ShowWindow.load()) {
         return;
     }
@@ -453,6 +515,16 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
 
     std::scoped_lock s_Lock(m_SnapshotMutex);
     m_Snapshot = std::move(s_Snapshot);
+}
+
+void AimAssist::UpdateEspFrame() {
+    EspFrame s_Frame;
+    s_Frame.m_Time = std::chrono::steady_clock::now();
+
+    CollectEspTargets(m_EspMaxDistance.load(), s_Frame);
+
+    std::scoped_lock s_Lock(m_EspMutex);
+    m_EspFrame = s_Frame;
 }
 
 // eUpdatePlayMode stops in menus, loading and pause, so an old snapshot means "no live data".

@@ -47,6 +47,7 @@ public:
     void OnEngineInitialized() override;
     void OnDrawMenu() override;
     void OnDrawUI(bool p_HasFocus) override;
+    void OnDraw3D(IRenderer* p_Renderer) override;
 
 private:
     void OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent);

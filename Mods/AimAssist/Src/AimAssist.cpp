@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
+#include <numbers>
+#include <optional>
 
 #include <IconsMaterialDesign.h>
 #include <Functions.h>
@@ -11,6 +14,7 @@
 #include <Glacier/ZCameraEntity.h>
 #include <Glacier/ZGameLoopManager.h>
 #include <Glacier/ZHitman5.h>
+#include <Glacier/ZRender.h>
 #include <Glacier/ZSpatialEntity.h>
 
 namespace {
@@ -18,6 +22,11 @@ namespace {
     constexpr size_t c_MaxNameLength = 128;
     constexpr float c_MinAxisLength = 1e-6f;
     constexpr auto c_SnapshotMaxAge = std::chrono::milliseconds(500);
+    constexpr float c_ForwardMarkerDistance = 10.f;
+    constexpr float c_MarkerNameOffset = 12.f;
+    const SVector4 c_AliveColor(0.3f, 1.f, 0.3f, 1.f);
+    const SVector4 c_DeadColor(1.f, 0.3f, 0.3f, 1.f);
+    const SVector4 c_ForwardColor(1.f, 1.f, 0.f, 1.f);
 
     struct ActorCandidate {
         ZActor* m_Actor;
@@ -179,6 +188,205 @@ namespace {
             );
         }
     }
+
+    std::string FormatVector(const SVector3& p_Vector) {
+        return std::format("({:.2f}, {:.2f}, {:.2f})", p_Vector.x, p_Vector.y, p_Vector.z);
+    }
+
+    std::optional<SVector2> ProjectToScreen(const SVector3& p_WorldPosition) {
+        SVector2 s_Screen;
+
+        if (!SDK()->WorldToScreen(p_WorldPosition, s_Screen)) {
+            return std::nullopt;
+        }
+
+        return s_Screen;
+    }
+
+    std::string FormatScreen(const std::optional<SVector2>& p_Screen) {
+        if (!p_Screen) {
+            return "off-screen";
+        }
+
+        return std::format("({:.0f}, {:.0f})", p_Screen->x, p_Screen->y);
+    }
+
+    SVector3 ForwardMarkerPosition(const ProbeSnapshot& p_Snapshot) {
+        return p_Snapshot.m_CameraPosition + p_Snapshot.m_CameraForward * c_ForwardMarkerDistance;
+    }
+
+    // Render thread. m22 of a perspective projection is cot(fovY / 2). This is the matrix WorldToScreen projects
+    // with (DirectXTKRenderer.cpp:118-121), so it is the FOV the markers are drawn with.
+    std::optional<float> ReadRenderFovYDeg() {
+        const ZRenderManager* s_RenderManager = Globals::RenderManager;
+
+        if (!s_RenderManager || !s_RenderManager->m_pDevice) {
+            return std::nullopt;
+        }
+
+        const float s_YScale = s_RenderManager->m_pDevice->m_Constants.cameraViewToClip.m22;
+
+        if (!std::isfinite(s_YScale) || s_YScale <= 0.f) {
+            return std::nullopt;
+        }
+
+        return 2.f * std::atan(1.f / s_YScale) * 180.f / std::numbers::pi_v<float>;
+    }
+
+    void AppendCameraLines(const ProbeSnapshot& p_Snapshot, std::vector<std::string>& p_Lines) {
+        if (!p_Snapshot.HasCamera()) {
+            p_Lines.push_back(std::format("Camera: {}", p_Snapshot.m_CameraProblem));
+            return;
+        }
+
+        const ImVec2 s_DisplaySize = ImGui::GetIO().DisplaySize;
+
+        p_Lines.push_back("Camera position: " + FormatVector(p_Snapshot.m_CameraPosition));
+        p_Lines.push_back(
+            std::format(
+                "Camera forward: {} (raw |Z| {:.3f}, det {:.3f})",
+                FormatVector(p_Snapshot.m_CameraForward),
+                p_Snapshot.m_CameraZAxisLength,
+                p_Snapshot.m_CameraDeterminant
+            )
+        );
+        p_Lines.push_back(
+            std::format(
+                "Point 10 m ahead projects to {}, window centre ({:.0f}, {:.0f})",
+                FormatScreen(ProjectToScreen(ForwardMarkerPosition(p_Snapshot))),
+                s_DisplaySize.x / 2.f,
+                s_DisplaySize.y / 2.f
+            )
+        );
+    }
+
+    std::string DescribeActorCounts(const ProbeSnapshot& p_Snapshot) {
+        if (!p_Snapshot.m_HasActorManager) {
+            return "Actors: no actor data";
+        }
+
+        return std::format(
+            "Actors: m_activatedActors size {}, NextActorId {}, valid {}, skipped {}",
+            p_Snapshot.m_ActorArraySize,
+            p_Snapshot.m_NextActorId,
+            p_Snapshot.m_ValidActorCount,
+            p_Snapshot.m_SkippedActorCount
+        );
+    }
+
+    std::vector<std::string> DescribeSummary(const ProbeSnapshot& p_Snapshot) {
+        std::vector<std::string> s_Lines;
+
+        s_Lines.push_back(
+            p_Snapshot.IsLive() ? "Status: live" : "Status: no game update for 0.5 s (main menu, loading or paused)"
+        );
+        s_Lines.push_back(
+            p_Snapshot.m_HasPlayer ? "Player: " + FormatVector(p_Snapshot.m_PlayerPosition) : "Player: no player"
+        );
+
+        AppendCameraLines(p_Snapshot, s_Lines);
+
+        const auto s_FovYDeg = ReadRenderFovYDeg();
+        s_Lines.push_back(
+            s_FovYDeg ? std::format("Vertical FOV (render projection): {:.1f} deg", *s_FovYDeg)
+                      : "Vertical FOV: unavailable"
+        );
+        s_Lines.push_back(DescribeActorCounts(p_Snapshot));
+
+        return s_Lines;
+    }
+
+    struct ActorRowText {
+        std::string m_Name;
+        std::string m_State;
+        std::string m_Position;
+        std::string m_Distance;
+        std::string m_Screen;
+    };
+
+    // Spec: without a camera, distance and screen data are skipped.
+    ActorRowText DescribeActor(const ProbeActorRow& p_Row, bool p_HasCamera) {
+        return {
+            p_Row.m_Name.empty() ? "<empty>" : p_Row.m_Name,
+            p_Row.m_IsAlive ? "alive" : "dead",
+            FormatVector(p_Row.m_Position),
+            p_HasCamera ? std::format("{:.2f}", p_Row.m_Distance) : "-",
+            p_HasCamera ? FormatScreen(ProjectToScreen(p_Row.m_Position)) : "-"
+        };
+    }
+
+    void DrawActorTable(const ProbeSnapshot& p_Snapshot) {
+        if (p_Snapshot.m_NearestActors.empty()) {
+            ImGui::TextUnformatted("Nearest actors: none");
+            return;
+        }
+
+        ImGui::TextUnformatted(
+            p_Snapshot.HasCamera() ? "Nearest actors, by distance to camera:" : "Actors (no camera, array order):"
+        );
+
+        if (!ImGui::BeginTable(
+            "AimAssistActors", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit
+        )) {
+            return;
+        }
+
+        for (const char* s_Header : { "Name", "State", "Position (m)", "Distance (m)", "Screen (px)" }) {
+            ImGui::TableSetupColumn(s_Header);
+        }
+
+        ImGui::TableHeadersRow();
+
+        for (const ProbeActorRow& s_Row : p_Snapshot.m_NearestActors) {
+            const ActorRowText s_Text = DescribeActor(s_Row, p_Snapshot.HasCamera());
+
+            ImGui::TableNextRow();
+
+            for (const std::string* s_Cell : {
+                     &s_Text.m_Name, &s_Text.m_State, &s_Text.m_Position, &s_Text.m_Distance, &s_Text.m_Screen
+                 }) {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(s_Cell->c_str());
+            }
+        }
+
+        ImGui::EndTable();
+    }
+
+    void DrawProbeWindow(const ProbeSnapshot& p_Snapshot) {
+        for (const std::string& s_Line : DescribeSummary(p_Snapshot)) {
+            ImGui::TextUnformatted(s_Line.c_str());
+        }
+
+        ImGui::Separator();
+        DrawActorTable(p_Snapshot);
+    }
+
+    // ZString(std::string_view) only points at our NUL-terminated characters. Passing a string literal straight to
+    // DrawText2D would pick the allocating ZString constructor, which uses the game's allocator.
+    void DrawScreenText(
+        IRenderer* p_Renderer, const std::string& p_Text, const SVector2& p_Position, const SVector4& p_Color,
+        TextAlignment p_VerticalAlignment
+    ) {
+        p_Renderer->DrawText2D(
+            ZString(std::string_view(p_Text)), p_Position, p_Color, 0.f, 1.f, TextAlignment::Center,
+            p_VerticalAlignment
+        );
+    }
+
+    void DrawActorMarker(IRenderer* p_Renderer, const ProbeActorRow& p_Row) {
+        const auto s_Screen = ProjectToScreen(p_Row.m_Position);
+
+        if (!s_Screen) {
+            return;
+        }
+
+        const SVector4& s_Color = p_Row.m_IsAlive ? c_AliveColor : c_DeadColor;
+        const SVector2 s_NamePosition(s_Screen->x, s_Screen->y + c_MarkerNameOffset);
+
+        DrawScreenText(p_Renderer, "+", *s_Screen, s_Color, TextAlignment::Middle);
+        DrawScreenText(p_Renderer, p_Row.m_Name, s_NamePosition, s_Color, TextAlignment::Top);
+    }
 }
 
 AimAssist::~AimAssist() {
@@ -230,11 +438,16 @@ void AimAssist::OnDrawUI(bool) {
         return;
     }
 
+    const ProbeSnapshot s_Snapshot = CopyLiveSnapshot();
     bool s_ShowWindow = true;
 
     ImGui::PushFont(SDK()->GetImGuiBlackFont());
-    ImGui::Begin(ICON_MD_GPS_FIXED " AIM ASSIST PROBE", &s_ShowWindow);
+    const bool s_IsExpanded = ImGui::Begin(ICON_MD_GPS_FIXED " AIM ASSIST PROBE", &s_ShowWindow);
     ImGui::PushFont(SDK()->GetImGuiRegularFont());
+
+    if (s_IsExpanded) {
+        DrawProbeWindow(s_Snapshot);
+    }
 
     ImGui::PopFont();
     ImGui::End();
@@ -242,6 +455,27 @@ void AimAssist::OnDrawUI(bool) {
 
     if (!s_ShowWindow) {
         m_ShowWindow.store(false);
+    }
+}
+
+// Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.
+void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
+    if (!m_ShowWindow.load()) {
+        return;
+    }
+
+    const ProbeSnapshot s_Snapshot = CopyLiveSnapshot();
+
+    if (!s_Snapshot.HasCamera()) {
+        return;
+    }
+
+    for (const ProbeActorRow& s_Row : s_Snapshot.m_NearestActors) {
+        DrawActorMarker(p_Renderer, s_Row);
+    }
+
+    if (const auto s_ForwardScreen = ProjectToScreen(ForwardMarkerPosition(s_Snapshot))) {
+        DrawScreenText(p_Renderer, "o", *s_ForwardScreen, c_ForwardColor, TextAlignment::Middle);
     }
 }
 

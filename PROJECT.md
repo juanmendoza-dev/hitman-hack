@@ -93,7 +93,7 @@ Open decisions and next steps:
    features build on the same reads.
 4. User: consider Steam's "Only update this game when I launch it" for HITMAN 3, so the game can't change version
    under the mod between sessions.
-5. Then box ESP (it reuses the probe's actor and camera reads), per the build order above.
+5. Box ESP spec approved 2026-12-16 (`docs/specs/box-esp.md`): 2D box, 60 m cap, no boxes on dead NPCs, red default. Agent 2 needed. Next: Agent 1 prompt. Then box ESP (it reuses the probe's actor and camera reads), per the build order above.
 
 ## Environment (as of 2026-12-16)
 

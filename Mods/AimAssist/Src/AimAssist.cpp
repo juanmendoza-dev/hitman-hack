@@ -46,6 +46,8 @@ namespace {
     constexpr auto c_LookStatsWindow = std::chrono::seconds(1);
     // u_ref needs this many non-zero frames of the horizontal look name before the nudge test can start.
     constexpr uint32_t c_URefMinSamples = 30;
+    // A u_ref frame needs the horizontal value above this many times the vertical one.
+    constexpr float c_URefDominance = 2.f;
     const ImVec4 c_HistoryNameColor(1.f, 0.85f, 0.2f, 1.f);
 
     // Analog names the SDK itself blocked while its menu had focus, 2022 to 2023 (commits e21cd642 and bc8862ac).
@@ -1239,8 +1241,11 @@ const ActionName* AimAssist::FindReadyName(int p_Slot) const {
 // totals per name, publishes them once a second, and feeds u_ref from the chosen horizontal name.
 void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now) {
     const int s_HorizontalSlot = m_HorizontalChoice.load();
+    const int s_VerticalSlot = m_VerticalChoice.load();
     // Frozen while the nudge test is on, so u_ref can't change under a nudge or pick up fast aiming moves.
     const bool s_SampleURef = m_FindLookInputs.load() && !m_NudgeEnabled.load();
+    float s_HorizontalPeak = 0.f;
+    float s_VerticalPeak = 0.f;
 
     if (s_HorizontalSlot != m_URefSlot) {
         m_URefSlot = s_HorizontalSlot;
@@ -1265,8 +1270,11 @@ void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now) {
         s_Slot.m_WindowCalls += s_Slot.m_Calls.exchange(0, std::memory_order_relaxed);
         s_Slot.m_WindowPeak = std::max(s_Slot.m_WindowPeak, s_FramePeak);
 
-        if (s_SampleURef && static_cast<int>(i) == s_HorizontalSlot && s_FramePeak > 0.f) {
-            AddURefSample(s_FramePeak);
+        if (static_cast<int>(i) == s_HorizontalSlot) {
+            s_HorizontalPeak = s_FramePeak;
+        }
+        else if (static_cast<int>(i) == s_VerticalSlot) {
+            s_VerticalPeak = s_FramePeak;
         }
 
         ChooseDefaultName(static_cast<int>(i), s_Slot.m_Name);
@@ -1285,6 +1293,12 @@ void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now) {
         m_LookWindowStart = p_Now;
         m_LookWindowFrames = 0;
     }
+
+    // Only frames where the hand clearly moves sideways: an up-down move also leaks small horizontal values, and
+    // those would drag the median down. Before a vertical name is picked, s_VerticalPeak stays 0.
+    if (s_SampleURef && s_HorizontalPeak > 0.f && s_HorizontalPeak > c_URefDominance * s_VerticalPeak) {
+        AddURefSample(s_HorizontalPeak);
+    }
 }
 
 // Game thread. Picks the two eIAKBMLook* names the first time they are seen, unless a name was picked already.
@@ -1299,7 +1313,7 @@ void AimAssist::ChooseDefaultName(int p_Slot, const ActionName& p_Name) {
     }
 }
 
-// Game thread. u_ref = median of the last 128 non-zero per-frame |values| of the horizontal look name, so a few fast
+// Game thread. u_ref = median of the last 128 sideways frames' |values| of the horizontal look name, so a few fast
 // flicks don't move it. Fixed arrays, no allocation.
 void AimAssist::AddURefSample(float p_Value) {
     m_URefSamples[m_URefNextSample] = p_Value;

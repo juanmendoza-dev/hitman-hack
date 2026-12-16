@@ -51,7 +51,7 @@ memory.
 
 | Situation | Behavior |
 |---|---|
-| Menu, loading, paused | Draw nothing. |
+| Menu, loading, paused | Draw nothing. The last boxes can linger up to 200 ms after play stops (accepted, review F3). |
 | No player or no camera | Draw nothing. |
 | Actor array null or size out of range | Draw nothing. Bound loops by the real array size (500 max). |
 | Actor null, spatial entity null, non-finite position | Skip that actor. |
@@ -64,7 +64,8 @@ memory.
 - One pass over `m_activatedActors` per frame.
 - Distance check first, in squared distance, before any `IsAlive` call or projection.
 - No heap allocation and no sorting in the per-frame path. No `std::string` or vectors built per frame.
-- Hard cap on boxes drawn per frame (default 100).
+- Hard cap on boxes drawn per frame (default 100), counted after the on-screen tests. Collection keeps every alive
+  actor in range, up to the array's 500 (review F1).
 
 ## Constraints
 

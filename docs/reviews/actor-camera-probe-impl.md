@@ -1,0 +1,150 @@
+# Actor and camera probe: implementation report (Agent 1)
+
+Date: 2026-12-15. Spec: `docs/specs/actor-camera-probe.md`. SDK clone branch: `probe` (local only, never pushed).
+
+## 1. Built / not built
+
+Pending. `build-aim.bat` is running (first vcpkg dependency build). This section is filled in when it finishes.
+
+## 2. What I changed
+
+Commit range for Agent 2: `a3e3621f..17418ea7` on branch `probe` in
+`C:\Users\superCookie\projects\hitman-aim\ZHMModSDK`.
+
+- `Mods/AimAssist/Src/AimAssist.h`: snapshot structs (plain values only) and the plugin class.
+- `Mods/AimAssist/Src/AimAssist.cpp`: the whole probe. Game-thread collection, window, markers, log dump.
+- `CMakeLists.txt` (root): one line, `AimAssist` added to `MODS`.
+- `Mods/AimAssist/CMakeLists.txt`, `build-aim.bat`: unchanged from the cherry-picked stub commit (`0f446880`, now
+  `dc196fff` on `probe`).
+
+`probe` was made from `a3e3621f` and `0f446880` was cherry-picked onto it. `aimassist` is untouched.
+
+### Design, and where it differs from the spec's wording
+
+- **Threads.** `OnDrawUI` and `OnDraw3D` run on the render thread. The game changes actors and scenes on the game
+  thread. So every game pointer is read in a frame-update callback on the game thread
+  (`RegisterFrameUpdate`, `eUpdatePlayMode`, the same mechanism Noclip and DebugMod use). That callback copies plain
+  values (floats, `std::string`) into a snapshot behind a mutex. The render thread only copies the snapshot and draws
+  it. No game pointer crosses threads or frames. The callback does nothing while the probe window is closed.
+- **Stale data.** `eUpdatePlayMode` stops in menus, loading and pause. A snapshot older than 0.5 s is treated as
+  empty: the window shows "no player", "no camera", "none", and no markers are drawn.
+- **No hidden writes.** Three places in the SDK's usual code paths write game memory, and the probe avoids each:
+  - Transforms are read straight from `ZSpatialEntity::m_mTransform`, not through `GetObjectToWorldMatrix()`, which
+    calls the game's cache refresh (`ZSpatialEntity_UpdateCachedWorldMat`) when a dirty bit is set. Cost: a position
+    can lag one game update.
+  - `m_sActorName` is read by `const&` and copied as bytes (max 128). Copying a `ZString` bumps the game's
+    refcount. `ZActor::GetActorName()` is not used (it returns a `ZString` by value and does a resource lookup).
+  - Marker text goes to `DrawText2D` as a non-owning `ZString(std::string_view)`. A string literal would pick the
+    allocating `ZString` constructor, which uses the game's allocator.
+  - The only write is the one frame-update registration, the SDK's normal mod mechanism.
+- **Actor spatial entity.** Taken from the array entry's own `m_entityRef`, not from `s_Actor->GetID()`. That avoids
+  one unverified virtual call (`GetID` sits next to `Activate`/`Deactivate` in the vtable).
+- **Loop bound.** `min(m_activatedActors.m_nSize, 500)`. `NextActorId` is only displayed, never used as a bound.
+  Every entry, interface pointer and query result is null-checked. Entries with a non-finite position are skipped
+  (and counted) so the distance sort never sees NaN.
+- **FOV.** Not from `ICameraEntity::GetFovYDeg()`: that is a virtual call through an unverified slot that no default
+  SDK path calls (`ViewFrustum` only calls it when distance culling is on, which defaults to off). The user chose the
+  alternative: `fovY = 2·atan(1/m22)` of `RenderManager->m_pDevice->m_Constants.cameraViewToClip`, the matrix
+  `WorldToScreen` already projects with every frame. It is read on the render thread, where the SDK reads it.
+- **Markers.** Drawn in `OnDraw3D` with `IRenderer::DrawText2D` (a "+" glyph plus the name), not with ImGui.
+  `WorldToScreen` returns swapchain pixels and `DrawText2D` draws in the same space. ImGui uses the window's client
+  rect, which can differ. Green = alive, red = dead. A yellow "o" marks the point 10 m along the camera forward
+  vector, which should sit at the screen centre.
+- **No camera.** The actor table still lists up to 15 valid actors, in array order, with distance and screen shown
+  as "-". No markers are drawn.
+- **Extra diagnostics** (cheap, read-only): raw `|ZAxis|` and the 3x3 determinant of the camera matrix, the
+  projected forward point next to the window centre, and the actor counts (array size, `NextActorId`, valid, skipped).
+
+## 3. Conventions and math
+
+Stated in the comment block at the top of `ReadCamera` in `AimAssist.cpp`, with file and line references.
+
+- Units: metres. World Z is up (DebugMod puts head labels at the top of an actor's bounds on z).
+- `m_mTransform` stores the object's local axes in world space as rows (`XAxis`, `YAxis`, `ZAxis`, `Trans`), used
+  with row vectors.
+- Camera: X = right, Y = up, Z = backward. Forward = -Z, up = +Y. Right-handed.
+- Inputs assumed valid: a finite matrix with a non-zero Z axis. If any component is not finite, or |Z| < 1e-6, the
+  camera is reported invalid for that update ("camera matrix is not finite" / "camera Z axis has zero length"):
+  no forward vector, no distances, no markers, no division.
+
+Derivation:
+
+1. `ZMath.h:665-669` names the camera rows `CameraRight`, `CameraUp`, `CameraBackward`; `DirectXTKRenderer.cpp:110-115` builds the render camera's world matrix from rows (right, up, -cameraFwd, pos).
+2. So forward = -ZAxis / |ZAxis| (Noclip.cpp:109 also moves forward along -ZAxis).
+3. right × up = backward, so the basis is right-handed; the probe shows det = (X × Y) · Z, which should be about +1.
+4. distance = |actor.Trans − camera.Trans| in metres; nearest 15 by `partial_sort` on that.
+5. fovY = 2·atan(1 / P[1][1]) in degrees, since P[1][1] = cot(fovY / 2) for a perspective projection (`ViewFrustum.cpp:30` builds the same kind with `MatrixPerspectiveFovRH`).
+
+## 4. Assumptions still unverified
+
+None of these is proven. The SDK headers' `static_assert`s prove nothing about the game. "Git history" is what
+`git log -S` / `git show` on the headers at `a3e3621f` shows; it is context, not proof.
+
+| Field or slot | What I read | How the in-game test exposes a wrong value |
+|---|---|---|
+| `Globals::ActorManager`, `ZActorManager::m_activatedActors` at 0x1F68, its `m_nSize` (0x1F68 + 500×16 = 0x3EA8) | Pattern global resolves (scan). Offset added in `c2e1cc3d` (2025-12-08). Maintainer fixed later `ZActorManager` offsets in `04e53a1e` (2026-11-16) and left 0x1F68 as is. | "size" in the window is 0 with NPCs around, far above the visible count, or 500. "skipped" is large. Worst case a crash when the window opens. |
+| `Globals::NextActorId` | Pattern global. Displayed only. | Shown next to size. A wild value there doesn't affect anything else. |
+| Array entry layout `TEntityRef<ZActor>` = {`ZEntityRef`, `ZActor*`} | Header template; the entity ref is used for `QueryInterface<ZSpatialEntity>`. | "skipped" equals "size", or a crash. |
+| `ZActor::m_sActorName` at 0x498 (`ZString` {length+flags, `char*`}) | Last moved in `532bce77` (2026-08-27, "for game version 3.280.0.0"). `cc5760c8` (3.290.1.0) only changed tail padding. | Garbage, `?`-filled or `<empty>` names, or a crash when the window opens near NPCs. |
+| `IActor::IsAlive` (slot 11) and the `IActor` base offset inside `ZActor` | Slot order unchanged since `7b9c0d6f` (2021-05-19). The base offset depends on the whole `ZActor` base-class list, which changed in `532bce77`. No built mod calls `IsAlive` (only `Hitmen`, which is commented out of `MODS`). | A killed NPC stays "alive", or everyone reads "dead". If the base offset is wrong this calls some other function: possible crash or odd behaviour. **This is the riskiest call in the probe.** |
+| `ZSpatialEntity::m_mTransform` at 0x20 (`SMatrix43`) | Unchanged since 2021/2022 (`658909b4`, `9ac5dfd7`, `046fc8ba`). `4b3f9536` (2026-08-12) added vtable slots only. | Positions that don't move when NPCs walk, are all the same, or are absurd (> 10,000 m). Non-finite ones show up as "skipped". |
+| Raw `m_mTransform` instead of `GetObjectToWorldMatrix()` | Cache may be one update old. | At most a one-frame lag. If positions freeze while NPCs move, suspect the offset first, then the cache. |
+| `Functions::GetCurrentCamera` + forward = −ZAxis | Pattern resolves (scan). Convention per section 3. | Yellow "o" not at the screen centre; "Point 10 m ahead projects to" far from "window centre"; det about −1 (mirrored); raw \|Z\| far from 1 (wrong matrix). |
+| `RenderManager->m_pDevice` (0x14180) `->m_Constants` (0x400) `.cameraViewToClip.m22` | Same data `WorldToScreen` uses every frame. | FOV far outside about 30 to 100 degrees. If these were wrong, the SDK's own 3D drawing would be off too. |
+| `WorldToScreen` / `DrawText2D` | SDK renderer, swapchain pixels. `DrawText2D` is used by no existing mod. | Markers off the NPCs while positions look plausible. Markers tiny or huge (font scale unknown). |
+| `eUpdatePlayMode` stops in menus and loading | Assumption from the enum (`eUpdatePaused` is separate). | If it keeps ticking during loading, the window shows "live" there. Still safe: reads stay on the game thread. |
+| `SDK()->GetLocalPlayer()` | SDK internals (`PlayerRegistry`). | "no player" in a mission, or a player position that doesn't follow 47. |
+
+## 5. Untested
+
+- Nothing has run in the game. No agent launched or injected anything.
+- Every offset and slot in section 4.
+- The camera convention (forward = −ZAxis, right-handed) in the running game.
+- Whether `eUpdatePlayMode` really stops during loading, menus and pause.
+- `DrawText2D` marker size and look (no existing mod uses it).
+- Behaviour when the game window and swapchain sizes differ (e.g. DPI scaling).
+- Mod unload/reload from the SDK mod selector while the window is open.
+- There are no unit tests; the SDK has none for mods and the code is all game-memory access.
+- The SDK's own first-run behaviour with this build (crash-reporting dialog, update check), beyond reading its source.
+
+## 6. Install steps for the user
+
+Pending: exact file paths are taken from the finished build output.
+
+## 7. In-game test script
+
+Offline, a Hitman 1 mission (Paris or Sapienza). The spec's list, with what I learned added in *italics*.
+
+1. Start the game offline, load a mission, open the SDK menu, enable the AimAssist probe window.
+   *Open the SDK panel with `~` (`^` on QWERTZ); F11 shows or hides the SDK UI. Click "AIM ASSIST PROBE". Close the
+   SDK panel: the window stays on screen while you play. The first line should read "Status: live".*
+2. Walk around: player and camera position change. Camera is near the player (a few metres, third-person).
+3. Turn the camera: forward vector changes, stays unit length (about 1.0), points where you look.
+   *The shown forward is normalised, so check "raw |Z|" instead: it should stay about 1.000. "det" should stay
+   about +1.000. The yellow "o" should sit at the screen centre, and "Point 10 m ahead projects to" should be close to
+   "window centre". Look up: forward z goes positive. Look down: negative. The FOV line should show a plausible
+   vertical FOV (roughly 40 to 80 degrees).*
+4. Look at NPCs: markers sit on them. Names are readable words. Nearest-first order matches reality.
+   *The "+" marks the actor's origin, normally at the feet, not the head. Green = alive, red = dead. In the Actors
+   line, "size" should be in the same range as the number of NPCs loaded nearby, and "skipped" should normally be 0.*
+5. Walk toward one: its distance falls smoothly in metres.
+6. Pacify or kill one (offline, in-game as normal): its row flips to dead.
+   *Use a kill for this check. The game has separate `IsDead`, `IsAlive` and `IsPacified` functions, so a pacified
+   (knocked out) NPC is probably still "alive". That would not mean the slot is wrong.*
+7. Go back to the main menu and into another mission: no crash, window shows "no player" in between.
+   *During loading the window shows "Status: no game update for 0.5 s" with "no player" / "no camera" and an empty
+   table. The SDK notes that a player can exist on the main menu, so the menu itself may show a player position or
+   stay on "no game update". Pass = no crash, and no old actor rows or markers left after loading.*
+8. Press the dump button once, paste the log lines back to Agent 0.
+   *Open the SDK panel so the window takes mouse input, then click "Dump snapshot to log". The lines start with
+   `[AimAssist]` and appear in the SDK console (`~`) and in `ZHMModLoader.log`, written to the game's working folder
+   (normally `Retail`; search the `HITMAN 3` folder if it isn't there). The SDK truncates that file at every game
+   start, so copy the lines before relaunching.*
+
+Also check:
+
+- Pause menu: "Status: no game update" and the markers disappear. Expected.
+- If the game crashes, say when: when the window opened, near NPCs, on a kill, or during loading. Opening the window
+  near NPCs first exercises `m_activatedActors`, `m_sActorName` and `IsAlive`.
+
+Any failed check means that offset or convention is wrong. Report which one, using the table in section 4.

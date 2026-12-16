@@ -68,3 +68,15 @@ python -I tools\verify_patterns.py "<path>\HITMAN3.exe" "<path to SDK clone>" ou
 ```
 
 Raw outputs: `pattern-scan-a3e3621f.md` and `pattern-scan-head.md` in this folder.
+
+## Re-scan on 3.300.1.0 (2026-12-16)
+
+Installed `HITMAN3.exe` 3.300.1.0 (SHA-256 `2856380E...F24F8F`), same tool.
+
+| SDK source | Exactly 1 match | Ambiguous | No match |
+|---|---|---|---|
+| `a3e3621f` (probe base) | 263 | 3 | 1 (`ZWorldInventory_DestroyItem`) |
+| `d5aa0173` (latest upstream) | 264 | 3 | **0** |
+
+`d5aa0173` resolves every pattern on the installed game. The same 3 ambiguous globals as before (not used for aim
+work). Moving the probe base to `d5aa0173` is safe on patterns; struct offsets still need an in-game check.

@@ -1,0 +1,34 @@
+Could not locate address for function 'ZWorldInventory_DestroyItem'. This probably means that the game was updated and the SDK requires changes.
+Could not load requested module 'EOSSDK-Win64-Shipping.dll' for hook 'EOS_Platform_Create' (error: 126).
+Could not find address for hook 'EOS_Platform_Create'. This probably means that the game was updated and the SDK requires changes.
+No SMF deployment found for Retail folder '\\?\C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail' (expected at 'C:\Users\superCookie\AppData\Local\Simple Mod Framework\deployments\7e553e88066b1f75f8b13a21ada6317a').
+Attempting to load mod 'aimassist'.
+Mod aimassist successfully loaded.
+Could not find pattern in call to PatchCode. Game might have been updated.
+Could not patch SetUnhandledExceptionFilter. Crash reporting will not work.
+Raised the resource package limit to 255.
+[DirectXTKRenderer] Renderer ready (hwnd=0xd071a).
+[ImGuiRenderer] Renderer ready (hwnd=0xd071a).
+[AimAssist] ---- probe snapshot ----
+[AimAssist] Status: live
+[AimAssist] Player: (-94.19, 21.20, -1.53)
+[AimAssist] Camera position: (-90.39, 19.62, 0.21)
+[AimAssist] Camera forward: (-0.88, 0.47, -0.02) (raw |Z| 1.000, det 1.000)
+[AimAssist] Point 10 m ahead projects to (1280, 540), window centre (1280, 540)
+[AimAssist] Vertical FOV (render projection): 40.0 deg
+[AimAssist] Actors: m_activatedActors size 337, NextActorId 337, valid 337, skipped 0
+[AimAssist] Jay Smart | alive | pos (-94.60, 17.84, -1.53) | dist 4.89 | screen (-547, 1411)
+[AimAssist] Lindsey La Coeur | alive | pos (-97.08, 16.97, -1.54) | dist 7.40 | screen (-466, 1074)
+[AimAssist] Andr? Beaul? | alive | pos (-77.59, 17.09, -1.54) | dist 13.16 | screen off-screen
+[AimAssist] Hugues Ducharme | alive | pos (-77.40, 12.47, -1.54) | dist 14.93 | screen off-screen
+[AimAssist] Malou A. Christiansen | alive | pos (-100.91, 5.58, -1.53) | dist 17.63 | screen (-8399, 1489)
+[AimAssist] Val?rie Lazure | alive | pos (-101.49, 4.40, -1.53) | dist 18.91 | screen (-9295, 1505)
+[AimAssist] William Brae DeLey | alive | pos (-101.74, 4.02, -1.53) | dist 19.37 | screen (-9409, 1491)
+[AimAssist] Axel Lindholm | alive | pos (-106.22, 4.82, -1.53) | dist 21.74 | screen (-3080, 887)
+[AimAssist] Nicolas Bernard | alive | pos (-111.16, 1.07, -1.54) | dist 27.90 | screen (-2778, 789)
+[AimAssist] Roland Bertrand | alive | pos (-112.07, 1.44, -1.54) | dist 28.34 | screen (-2419, 764)
+[AimAssist] Benoit Vadeboncoeur | alive | pos (-119.10, 18.23, -1.54) | dist 28.79 | screen (391, 623)
+[AimAssist] Felicienne Rancourt | alive | pos (-120.44, 14.61, -1.53) | dist 30.51 | screen (137, 624)
+[AimAssist] Georges Cliche | alive | pos (-124.30, 23.95, -1.50) | dist 34.23 | screen (713, 597)
+[AimAssist] Hilaire Durepos | alive | pos (-124.47, 14.36, -1.53) | dist 34.52 | screen (164, 611)
+[AimAssist] R?my Guibord | alive | pos (-96.15, -16.16, -1.50) | dist 36.29 | screen off-screen

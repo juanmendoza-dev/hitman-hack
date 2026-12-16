@@ -250,3 +250,23 @@ Any failed check means that offset or convention is wrong. Report which one, usi
   - EOS (Epic Games build only) and "No SMF deployment found" (Simple Mod Framework not installed): expected.
 - For Agent 0: record the probed offsets against 3.300.1.0, and decide whether to move the SDK base to `d5aa0173`
   and re-run `tools/verify_patterns.py`, as `docs/version-check.md` recommends after an update.
+
+## 9. Dump result (2026-12-16, game 3.300.1.0, SDK built from `a3e3621f`)
+
+Second dump, taken in a live mission, offline. Full log: `docs/probe-dump-3.300.1.0.log`. (The first dump was taken
+on a menu/loading screen and showed "no player", so it proves nothing.)
+
+Confirmed on 3.300.1.0 by logged numbers:
+- `m_activatedActors` at 0x1F68: size 337, `NextActorId` 337, valid 337, skipped 0.
+- `ZActor::m_sActorName` at 0x498: real names (non-ASCII letters show as `?`, that's the probe's ASCII filter).
+- `IActor::IsAlive` call: returned "alive" for all listed actors. The dead case is **not** yet seen.
+- `ZSpatialEntity::m_mTransform` at 0x20: plausible positions, distinct per actor, foot level.
+- Camera: position and forward sane (raw |Z| 1.000, det 1.000). A point 10 m ahead projects to (1280, 540), the
+  window centre (1280, 540). So the forward = -ZAxis convention and the projection are right.
+- Axes: **Z is up.** Every actor and the player sit at Z about -1.53 (flat floor) while X and Y vary by tens of
+  metres, and the camera Z is 0.21, 1.74 m above the player's feet Z. So the camera is at eye height over a
+  foot-level player position. The head position is therefore roughly feet Z + 1.7 m for a standing NPC, to be
+  replaced by a proper bone lookup in the aimbot research spec.
+- `RenderManager` projection: vertical FOV 32.4 deg (first dump) and 40.0 deg (second). Both in range.
+
+Still unconfirmed: `IsAlive` on a dead NPC; head position (no bone lookup in the SDK).

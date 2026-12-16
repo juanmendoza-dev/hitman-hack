@@ -85,8 +85,8 @@ Actor and camera probe (`docs/specs/actor-camera-probe.md`):
 
 Open decisions and next steps:
 
-1. Agent 0: record the probe's offsets as confirmed on 3.300.1.0 (they're listed in report section 4).
-2. Agent 0 + user: move the SDK base from `a3e3621f` to `d5aa0173` (targets 3.300.1.0) and re-run
+1. DONE 2026-12-16: probe offsets confirmed on 3.300.1.0 by a live dump (report section 9). Not yet seen: `IsAlive` on a dead NPC.
+2. Pattern re-scan done: `d5aa0173` resolves all patterns on 3.300.1.0 (`docs/version-check.md`). Remaining: user decides whether to move the SDK base from `a3e3621f` to `d5aa0173` (targets 3.300.1.0) and re-run
    `tools/verify_patterns.py`, as `docs/version-check.md` recommends after an update. Rebuild and re-test the probe
    after that.
 3. Agent 0 + user: whether Agent 2 still reviews the probe. It's read-only and passed in-game, but the next

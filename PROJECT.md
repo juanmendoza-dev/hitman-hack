@@ -38,11 +38,17 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 4. Repeat 3 until Agent 2 is satisfied.
 5. **The user** tests in-game, offline, and reports back to Agent 0.
 
-### Open questions (to settle with Agent 0)
+### Decisions (2026-12-15)
 
-- Where specs and reviews live (suggestion: `docs/specs/` and `docs/reviews/`, one file per feature).
-- Branch per feature, and who commits (suggestion: Agent 1 commits, Agent 2 never edits implementation files).
-- Whether the project is one repo (a private fork of ZHMModSDK) or this folder plus the SDK clone as a submodule.
+- Specs live in `docs/specs/<feature>.md`, reviews in `docs/reviews/<feature>.md`, handoff prompts in
+  `docs/handoff-prompts/`.
+- One branch per feature in the SDK clone. Agent 1 commits. Agent 2 never edits implementation files.
+- Mod code lives in the SDK clone (private fork of ZHMModSDK), pinned to base commit `a3e3621f` (matches the
+  installed game 3.300.0.0). Specs, reviews and tools stay in this repo. Not a submodule.
+- The SDK clone's `origin` is upstream (someone else's). Nobody pushes to it. Until the user creates a private
+  repo and says so, SDK-clone commits stay local.
+- First feature: read-only actor and camera probe (`docs/specs/actor-camera-probe.md`). No aim logic until the
+  struct offsets it reads have been confirmed in-game.
 
 ## Environment (as of 2026-12-15)
 

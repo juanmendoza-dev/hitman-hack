@@ -10,7 +10,7 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 - Target features (decided by the user 2026-12-15): (1) an **aimbot**, head only (not a soft aim assist);
   (2) a **box ESP** that draws a highlighted box around every nearby NPC. Both offline only. Both must be
   efficient: performance is a stated goal, expect many iterations. Anything beyond these two is not decided.
-- Nothing is implemented yet. We are in the planning phase.
+- Implemented so far: the read-only actor and camera probe only (see "Status and next steps" below).
 
 ### Ground rules
 
@@ -44,8 +44,9 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 - Specs live in `docs/specs/<feature>.md`, reviews in `docs/reviews/<feature>.md`, handoff prompts in
   `docs/handoff-prompts/`.
 - One branch per feature in the SDK clone. Agent 1 commits. Agent 2 never edits implementation files.
-- Mod code lives in the SDK clone (private fork of ZHMModSDK), pinned to base commit `a3e3621f` (matches the
-  installed game 3.300.0.0). Specs, reviews and tools stay in this repo. Not a submodule.
+- Mod code lives in the SDK clone (private fork of ZHMModSDK), pinned to base commit `a3e3621f` (matched the
+  installed game 3.300.0.0; the game is now 3.300.1.0, see "Status and next steps"). Specs, reviews and tools stay
+  in this repo. Not a submodule.
 - The SDK clone's `origin` is upstream (someone else's). Nobody pushes to it. Until the user creates a private
   repo and says so, SDK-clone commits stay local.
 - Build order: probe, then box ESP, then aimbot. The ESP reuses the probe's actor and camera reads. The aimbot
@@ -62,18 +63,53 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 - First feature: read-only actor and camera probe (`docs/specs/actor-camera-probe.md`). No aim logic until the
   struct offsets it reads have been confirmed in-game.
 
-## Environment (as of 2026-12-15)
+## Status and next steps (2026-12-16)
+
+Actor and camera probe (`docs/specs/actor-camera-probe.md`):
+
+- Implemented by Agent 1 on SDK branch `probe` (`a3e3621f..2561117d`, local commits only). Built clean.
+  Report: `docs/reviews/actor-camera-probe-impl.md`.
+- Installed into the game folder at the user's request (report section 6). The SDK panel opens with **Insert**
+  (`console_key = 0x52` in `Retail\mods.ini`; Numpad 0 with NumLock off also opens it). F11 hides or shows the
+  whole SDK UI.
+- **In-game test passed** (user, offline, 2026-12-16): all eight checks in report section 7. The user saw the
+  markers sit on the NPCs.
+- The "Dump snapshot to log" button was **not** pressed, so there are no logged numbers yet. Optional next
+  session: load a mission, Insert, click the dump button, then read `HITMAN 3\ZHMModLoader.log` (game root, not
+  `Retail`; wiped at every launch).
+- **The game updated itself to 3.300.1.0** (Steam, 2026-12-16 00:19, before the test). So the probe's offsets
+  were confirmed on 3.300.1.0, with an SDK built from `a3e3621f` (made for 3.300.0.0). The log showed
+  `ZWorldInventory_DestroyItem` unresolved (only the Editor mod uses it; upstream `d5aa0173` updates it) and the
+  `SetUnhandledExceptionFilter` patch failing (crash reporting only, which is off). Details: report section 8.
+- Agent 2 has **not** reviewed the probe code yet.
+
+Open decisions and next steps:
+
+1. Agent 0: record the probe's offsets as confirmed on 3.300.1.0 (they're listed in report section 4).
+2. Agent 0 + user: move the SDK base from `a3e3621f` to `d5aa0173` (targets 3.300.1.0) and re-run
+   `tools/verify_patterns.py`, as `docs/version-check.md` recommends after an update. Rebuild and re-test the probe
+   after that.
+3. Agent 0 + user: whether Agent 2 still reviews the probe. It's read-only and passed in-game, but the next
+   features build on the same reads.
+4. User: consider Steam's "Only update this game when I launch it" for HITMAN 3, so the game can't change version
+   under the mod between sessions.
+5. Then box ESP (it reuses the probe's actor and camera reads), per the build order above.
+
+## Environment (as of 2026-12-16)
 
 - OS: Windows 11. Editor: VS Code. Compiler: Visual Studio 2026 Community (MSVC 14.50, Windows SDK 10.0.26100).
-- Game: `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3` (D3D12 build, `Retail\HITMAN3.exe`).
-- SDK clone: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK` on local branch `aimassist`
-  (to be moved or replaced; the upstream remote is someone else's repo and must not be pushed to).
+- Game: `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3` (D3D12 build, `Retail\HITMAN3.exe`),
+  **version 3.300.1.0** since 2026-12-16 (SHA-256 `2856380E…F24F8F`). ZHMModSDK (our `probe` build) is installed in
+  `Retail`; to remove it, delete `Retail\dinput8.dll`.
+- SDK clone: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK`, current branch `probe`. `aimassist` is the old
+  branch on newer upstream, kept untouched. The upstream remote is someone else's repo and must not be pushed to.
 - Build: `build-aim.bat` in the SDK clone (CMake preset `x64-Release`, vcpkg dependencies; slow first build).
   First full build passed 2026-12-16 on branch `probe`. The SDK also needs Rust **nightly** (rustup installed via
   winget, nightly toolchain added). Run the build with `RUSTUP_TOOLCHAIN=nightly` set, or the Rust header step
   fails on stable. Details: `docs/reviews/actor-camera-probe-impl.md`, section 1.
-- GitHub: the `gh` login token is invalid. The user must run `gh auth login` before anything can be pushed.
-- Disk: about 25 GB free on C:. The vcpkg dependency build is large.
+- GitHub: `git push` to this notes repo works (used 2026-12-16). The `gh` CLI token was invalid on 2026-12-15 and
+  hasn't been rechecked.
+- Disk: about 39 GB free on C: after the first full build (2026-12-16).
 
 ## First task for Agent 0: verify the SDK matches the installed game
 

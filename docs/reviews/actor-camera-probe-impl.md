@@ -230,14 +230,18 @@ Any failed check means that offset or convention is wrong. Report which one, usi
 
 ## 8. In-game test result (2026-12-16)
 
-- **User reports all eight checks in section 7 passed**, offline, no crash.
+- **User reports all checks in section 7 passed**, offline, no crash. In the user's words: "everything does
+  work. I see the NPCs being marked." Markers on the NPCs means the transform offset, the camera and the projection
+  all agree (spec, "Markers").
 - **Game version at test time was 3.300.1.0, not 3.300.0.0.** Steam updated `HITMAN3.exe` at 2026-12-16 00:19:21,
   one minute after the install and before the test. Now: size 41,930,632 bytes, SHA-256
   `2856380E426639AF0F3326140CC8081CD08B943FFAB002FED2F5AEF0FDF24F8F`, file version 3.300.1.0.
   `docs/version-check.md` still describes 3.300.0.0. So the probe's offsets passed on **3.300.1.0**, with an SDK
   built from `a3e3621f` (made for 3.300.0.0).
-- **No dump numbers yet.** `HITMAN 3\ZHMModLoader.log` (the game root, not `Retail`) had no `[AimAssist]` lines
-  when read at 00:34; it was last written at 00:30 and holds only startup lines. Either the game was relaunched after the test (the SDK truncates the log at every launch) or the dump button wasn't pressed.
+- **Step 8 (dump) was skipped:** the user confirmed the button wasn't pressed, so no numbers were logged.
+  `HITMAN 3\ZHMModLoader.log` (the game root, not `Retail`) had only startup lines when read at 00:34. To get
+  numbers later: load a mission, press Insert, click "Dump snapshot to log", and read the log before relaunching
+  (the SDK wipes it at every launch).
 - Other log lines, none affecting the probe:
   - `Could not locate address for function 'ZWorldInventory_DestroyItem'`: the 3.300.1.0 change the version
     check predicted. Only the Editor mod uses it (not installed). Upstream `d5aa0173` updates this pattern.

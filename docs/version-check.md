@@ -1,5 +1,11 @@
 # SDK vs installed game: version check
 
+> **Out of date since 2026-12-16 00:19:** Steam updated the game to **3.300.1.0** (size 41,930,632 bytes,
+> SHA-256 `2856380E426639AF0F3326140CC8081CD08B943FFAB002FED2F5AEF0FDF24F8F`). Everything below describes
+> 3.300.0.0. At runtime, the `a3e3621f` SDK build logged `ZWorldInventory_DestroyItem` as unresolved, as predicted
+> below. Re-run the scan against 3.300.1.0 before relying on these results. See
+> `docs/reviews/actor-camera-probe-impl.md` section 8.
+
 Date: 2026-12-15. Method: read-only byte-pattern scan of the installed `HITMAN3.exe` using every pattern the
 ZHMModSDK source defines (`tools/verify_patterns.py`). Nothing was run, injected or modified.
 

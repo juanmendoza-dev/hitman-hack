@@ -95,7 +95,7 @@ Open decisions and next steps:
 4. User: consider Steam's "Only update this game when I launch it" for HITMAN 3, so the game can't change version
    under the mod between sessions.
 5. Box ESP spec approved 2026-12-16 (`docs/specs/box-esp.md`): 2D box, 60 m cap, no boxes on dead NPCs, red default.
-   Implemented 2026-12-16 on SDK branch `esp` (`probe..esp` = `2561117d..516e295b`, local only), built clean.
+   Implemented 2026-12-16 on SDK branch `esp` (`probe..esp` = `2561117d..92dfec4a`, local only), built clean.
    Report: `docs/reviews/box-esp-impl.md`. User decision: F11 hides the boxes too (the SDK stops all mod drawing
    while the UI is hidden). Next: Agent 2 review of `probe..esp` (spec says needed), install the new
    `AimAssist.dll` when the user says so, then the in-game test (report section 8).

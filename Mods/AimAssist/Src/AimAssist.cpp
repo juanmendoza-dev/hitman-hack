@@ -2939,6 +2939,12 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     }
     else if (s_Pressed && !p_Frame.m_HasFocus) {
         StartAimbot(p_Frame.m_Now);
+
+        // A cached gain locks and turns on the press frame itself (StepAimbot skips the settle wait for it). A frame
+        // gap is left to next frame's stop check.
+        if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Settling && m_Aimbot.m_Cached && !p_Frame.m_FrameGap) {
+            StepAimbot(p_Frame);
+        }
     }
     else if (!s_Held) {
         // The x stays until the button is let go after a stop.
@@ -2997,6 +3003,8 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     s_Result.m_HorizontalSlot = s_Horizontal;
     s_Result.m_VerticalSlot = s_Vertical;
     s_Result.m_URef = s_URef;
+    m_Aimbot.m_Cached = std::isfinite(m_GainCache.m_Yaw) && std::isfinite(m_GainCache.m_Pitch) &&
+        m_GainCache.m_HorizontalSlot == s_Horizontal && m_GainCache.m_VerticalSlot == s_Vertical;
     s_Result.m_Settings = AimbotSettings {
         m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load(),
         m_AimbotHardLock.load()
@@ -3042,10 +3050,13 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
     }
 
     if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Settling) {
-        const bool s_Settled = StepAimbotSettleCheck(
-            m_Aimbot.m_Settle, *s_Pose, s_Result.m_CameraToPlayer, s_Result.m_RenderFovDeg,
-            p_Frame.m_Now - m_Aimbot.m_PressTime
-        );
+        // Hard lock fix: with a cached gain nothing is measured, so the lock doesn't wait for the aim-in (StepAimIn
+        // keeps what the wait protected). The first press of a scene still waits: the calibration needs it (A6).
+        const bool s_Settled = m_Aimbot.m_Cached ||
+            StepAimbotSettleCheck(
+                m_Aimbot.m_Settle, *s_Pose, s_Result.m_CameraToPlayer, s_Result.m_RenderFovDeg,
+                p_Frame.m_Now - m_Aimbot.m_PressTime
+            );
 
         if (!s_Settled || !LockTarget(*s_Pose, s_PlayerFoot, p_Frame.m_Now)) {
             return;
@@ -3063,6 +3074,10 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
         return;
     }
 
+    if (!m_Aimbot.m_AimInDone && !StepAimIn(*s_Pose, p_Frame.m_Now)) {
+        return;
+    }
+
     if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Calibrating) {
         StepAimbotCalibration(*s_Pose, p_Frame);
     }
@@ -3071,8 +3086,9 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
     }
 }
 
-// Game thread, once per press. Picks the target from a fresh actor pass, then uses the cached gain if it was measured
-// for the same two look names, else starts the calibration. False when it stopped the press.
+// Game thread, once per press. Picks the target from a fresh actor pass, then uses the cached gain if StartAimbot found
+// one for the same two look names (its render FOV is checked when the aim-in is over, StepAimIn), else starts the
+// calibration. False when it stopped the press.
 bool AimAssist::LockTarget(
     const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
 ) {
@@ -3104,24 +3120,15 @@ bool AimAssist::LockTarget(
     s_Result.m_LockDistance = s_Choice.m_Distance;
     s_Status.m_HasTarget = true;
 
-    bool s_HasCachedGain = std::isfinite(m_GainCache.m_Yaw) && std::isfinite(m_GainCache.m_Pitch) &&
-        m_GainCache.m_HorizontalSlot == s_Result.m_HorizontalSlot &&
-        m_GainCache.m_VerticalSlot == s_Result.m_VerticalSlot;
-
-    // Review A1. Either FOV unknown (NaN): the cache is used as before.
-    if (s_HasCachedGain && std::isfinite(m_GainCache.m_FovDeg) && std::isfinite(s_Result.m_RenderFovDeg) &&
-        std::fabs(s_Result.m_RenderFovDeg - m_GainCache.m_FovDeg) > c_GainCacheFovTolerance * m_GainCache.m_FovDeg) {
-        DropCachedGain("dropped: render FOV changed since it was measured (scope or precision aim?)");
-        s_HasCachedGain = false;
-    }
-
-    if (s_HasCachedGain) {
+    if (m_Aimbot.m_Cached) {
         s_Result.m_GainYaw = m_GainCache.m_Yaw;
         s_Result.m_GainPitch = m_GainCache.m_Pitch;
         s_Result.m_GainSource = "cached";
         s_Status.m_Phase = AimbotPhase::Tracking;
         s_Status.m_Message = "tracking the head";
         m_Aimbot.m_TrackingStart = p_Now;
+        m_Aimbot.m_AimInDone = false;
+        m_Aimbot.m_CacheFovDeg = m_GainCache.m_FovDeg;
         return true;
     }
 
@@ -3194,6 +3201,41 @@ bool AimAssist::CheckCamera(
     s_Run.m_LastForward = p_Pose.m_Forward;
     s_Run.m_LastExpectedTurn = s_ExpectedTurn;
     s_Run.m_CameraId = p_Pose.m_CameraId;
+    return true;
+}
+
+// Game thread, every frame of a cached press until the aim-in is over: the render FOV still (under 0.05 deg a frame) for
+// 5 frames and 0.3 s since the press, or 0.5 s, as the A6 settle. Then review A1's check, moved here from the lock: the
+// FOV is compared with the one the cached gain was measured at, and over 10% apart stops the press and drops the cache
+// (the next press measures again). Either FOV unknown (NaN): the cache is used. False when it stopped the press.
+bool AimAssist::StepAimIn(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now) {
+    AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+    SettleCheck& s_Check = m_Aimbot.m_AimIn;
+    const float s_FovStep = std::fabs(s_Result.m_RenderFovDeg - s_Check.m_PreviousFovDeg);
+    const auto s_SincePress = p_Now - m_Aimbot.m_PressTime;
+
+    s_Check.m_PreviousFovDeg = s_Result.m_RenderFovDeg;
+    s_Check.m_StableFrames = !(s_FovStep >= c_SettleMaxFovStepDeg) ? s_Check.m_StableFrames + 1 : 0;
+
+    if (!((s_Check.m_StableFrames >= c_SettleFrames && s_SincePress >= c_AimbotSettleMinTime) ||
+          s_SincePress >= c_SettleMaxTime)) {
+        return true;
+    }
+
+    m_Aimbot.m_AimInDone = true;
+
+    if (std::isfinite(m_Aimbot.m_CacheFovDeg) && std::isfinite(s_Result.m_RenderFovDeg) &&
+        std::fabs(s_Result.m_RenderFovDeg - m_Aimbot.m_CacheFovDeg) > c_GainCacheFovTolerance * m_Aimbot.m_CacheFovDeg) {
+        DropCachedGain("dropped: render FOV changed since it was measured (scope or precision aim?)");
+        StopAimbot(
+            "stopped: render FOV differs from the cached gain's",
+            "scope or precision aim? Press again to measure the gain at this FOV"
+        );
+        return false;
+    }
+
+    // The windows so far gave no verdict (the aim-in may have moved the camera); a short one starts now.
+    BeginProgressWindow(m_Aimbot.m_Progress, p_Pose, c_FirstProgressFrames);
     return true;
 }
 
@@ -3350,7 +3392,7 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     const float s_MaxRatio = std::min(c_MaxGainRatio, c_StableLoopGain / s_Result.m_Settings.m_Strength);
     const ProgressVerdict s_Progress = StepProgressWindow(
         m_Aimbot.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch, s_MaxRatio,
-        ShotWithin(p_Frame.m_Now, c_RecoilProgressGrace)
+        ShotWithin(p_Frame.m_Now, c_RecoilProgressGrace) || !m_Aimbot.m_AimInDone
     );
     s_Result.m_ProgressRatio = m_Aimbot.m_Progress.m_LastRatio;
 

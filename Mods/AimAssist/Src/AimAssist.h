@@ -412,6 +412,13 @@ struct AimbotRun {
     std::chrono::steady_clock::time_point m_PressTime;
     std::chrono::steady_clock::time_point m_TrackingStart;
     SettleCheck m_Settle;
+    // Hard lock fix: a usable cached gain at the press. The lock is on the press frame, with no settle wait, and the
+    // aim-in is watched while tracking instead (m_AimIn): until it is over, progress windows give no verdict, and at
+    // its end the render FOV is compared with the cache's (review A1, moved here from the lock).
+    bool m_Cached = false;
+    bool m_AimInDone = true;
+    SettleCheck m_AimIn; // only its FOV fields
+    float m_CacheFovDeg = c_NotMeasured;
     CalibrationRun m_Calibration;
     ProgressWindow m_Progress;
     uintptr_t m_TargetId = 0; // compared only, see ActorSample
@@ -532,6 +539,7 @@ private:
         const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
     );
     bool CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look, bool p_Recoil);
+    bool StepAimIn(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
     void StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);

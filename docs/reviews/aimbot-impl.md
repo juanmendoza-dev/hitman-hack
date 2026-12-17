@@ -9,6 +9,11 @@ lists the fixes for Agent 2's findings A1 to A7 (`3585b1ee..d94a2038`). The two 
 3 and 4) are corrected in place. The test script (section 11) and the rows of sections 8 and 10 about the F5 lifetime
 are updated to the fixed build.
 
+**Update 2026-12-17 (hard lock):** section 13 covers `d94a2038..4827dc27`: the hard lock (the mouse can't pull the
+view off while locked), the faster lock-on, the model numbers before and after, every path where the game gets a
+value other than the user's, and a new test script (13.10). Where sections 1 to 12 disagree with it, section 13 is the
+current build.
+
 ## 1. Built / not built
 
 **Built.** Branch `aimbot` at `3585b1ee`, preset `x64-Release`, incremental build.
@@ -475,6 +480,9 @@ This DLL contains the probe, the box ESP, the nudge test and the aimbot. Everyth
 
 ## 11. In-game test script
 
+For the hard-lock build, also run section 13.10 (after steps 0, 1 and 2b here). Where this script describes the lock
+timing, the twitch or the Strength range, 13.10 is current.
+
 Offline, Paris, practice on non-hostile NPCs, mouse (not controller). Spec Verification step 3 plus Agent 2's
 additions from the nudge review, adjusted to what was built.
 
@@ -829,3 +837,415 @@ The scratch model is `fix_model.py`: the fixed press, ported onto the 3D orbit c
   A2 does nothing.
 - **When it shows:** step 3a, in the first minutes of the test.
 - **Close second:** whether Hitman's real recoil, and its recovery, fit inside the 0.3 s and 1 s graces (step 4a).
+
+## 13. Hard lock and faster lock-on
+
+Date: 2026-12-17. Prompt: the Agent 1 hard-lock prompt (from the user's first in-game test, 2026-12-17). SDK branch
+`aimbot`, commits `d94a2038..4827dc27`, 9 commits, local only: not pushed, not installed. Every commit built with
+`BUILD OK`, exit 0 and zero `warning C`, and every one is signed. Diff: `AimAssist.cpp` and `AimAssist.h` only, +442 /
+−79. The DLL still imports only `ZHMModSDK.dll` and `kernel32.dll` (`dumpbin /imports`: no `user32`, no `SendInput`,
+`mouse_event`, hooks or raw input). Nothing ran in the game. Install steps are unchanged (section 9).
+
+What the user saw, and why:
+
+1. **Slow lock.** Every press waited for the A6 settle (at least 0.3 s), then turned at most 0.5 deg per frame with
+   k = 0.3. Model, cached gain, 5 deg off at 10 m: 0.43 s to within 1 deg at 165 fps, 0.63 s at 60 fps; 30 deg off:
+   0.87 s and 1.85 s.
+2. **The mouse still moved the view.** By design: the detour added our delta to the user's value.
+3. **Through walls.** Expected, no line-of-sight check in v1. Unchanged.
+
+| Commit | Goal | Change |
+|---|---|---|
+| `1b7678cf` | 1, 3, 4 | Hard lock in the detour: our value replaces the user's. The user's raw input kept apart as "ignored". Tickbox, on by default |
+| `96ecd94a` | 2 | Cached gain: lock on the press frame. The aim-in is watched while tracking; FOV check moved to its end |
+| `0cd88044` | 2 | Predictor law, Lock speed slider (replaces 0.5 deg/frame), Strength 0.05 to 0.5, default 0.4 |
+| `55b38c3b` | 2, 3 | Soft start for cached presses (1 deg/frame until the gain is seen to fit; wrong way stops) |
+| `fb586024` | 3 | Camera-jump check uses the expected turn of this frame and the 2 before |
+| `8d5b465b` | 3 | Total-turn cap 2x FOV + 20 deg (was FOV + 20) |
+| `892d5431` | 2 | First press: both axes calibrated at once, 2 quiet frames before the drift (aimbot only) |
+| `dc35ee5c` | 5 | Status and dump: press to lock / within 1 deg / on the head, soft start end, largest value sent; trace column for ignored mouse |
+| `4827dc27` | - | Two StartAimbot comments fixed |
+
+### 13.1 Goal 1: hard lock
+
+- **Detour** (`ZInputAction_Analog`): nothing changes on the way in. With "Find look inputs" off and no output it still
+  returns `Continue` after the same two atomic loads. `FindLookDelta` still decides whether the output is live:
+  - one of the two chosen names;
+  - its owner's toggle on;
+  - right mouse held as read at the start of the last game frame;
+  - SDK panel not focused;
+  - last publish at most 50 ms old.
+
+  It now also returns the replace flag. With the flag set the call returns our value only: the publish's delta the
+  first time per axis (A5), then 0 for every later call, dead-zone frame and calibration zero frame. The user's raw
+  value is recorded only as "ignored" (largest |value|) and goes nowhere else.
+- **When the flag is set:** every aimbot publish carries `m_HardLock` from the press's settings, read at the press
+  (sliders and tickboxes apply from the next press). The aimbot publishes on every frame from the lock to the stop:
+  calibration (including its quiet, drift and settle zero frames) and tracking (including dead-zone frames). So from
+  the lock on, the user's mouse does nothing on those two names.
+- **When it isn't:** before the lock (the first press's 0.3 to 0.5 s settle, where nothing is published) the mouse
+  works as usual. That is the prompt's "no lock" case. The nudge test always publishes with the flag off: it stays
+  additive.
+- **Order:** `PublishLookOutput` stores the flag, then the owner, the deltas, then the time stamp. `ClearLookOutput`
+  clears the flag first, then the deltas, then the time stamp.
+- **UI:** "Hard lock (ignore my mouse while locked)" under the sliders, ticked by default, with a line saying release
+  or End gives the mouse back. Unticked = the old additive behaviour, same control law.
+- **A3 bookkeeping:** `LookFrame`'s user fields only count input that reached the game. Under the hard lock they stay
+  0, so the progress window, turned-away count, sign-change count, camera-jump expected turn, the calibration's "not
+  kept" rule and the soft start all see only what was applied. An ignored hand can't trip "not consumed", "turned
+  away" or "gain no longer fits". With the hard lock on, a calibration is cached even if the hand moved (its input
+  didn't reach the game).
+
+### 13.2 Goal 2: faster lock-on
+
+**Cached gain: lock on the press frame.** `UpdateAimbot` runs the first `StepAimbot` on the press frame itself
+(unless that frame is a frame gap). The settle is skipped; the target is chosen, tracking starts and the first output
+goes out that frame. What the settle protected, and what replaced it:
+
+- *Nothing is measured on a cached press,* so the aim-in camera move can't spoil a gain.
+- *The aim-in can still move the camera while tracking,* which the progress check would read as a wrong gain. So
+  until the aim-in is over (render FOV still under 0.05 deg a frame for 5 frames and 0.3 s since the press, or 0.5 s:
+  the A6 numbers), progress windows give no verdict. A 10-frame window starts when it ends.
+- *A1's FOV key* used to be checked at the lock, after the settle. At the press the FOV is still the hip FOV, so the
+  check moved to the end of the aim-in: over 10% from the cache's FOV stops the press ("render FOV differs from the
+  cached gain's") and drops the cache. The next press measures again. See deviations.
+- *Kept:* the first press of a scene still waits the full A6 settle, because the calibration measures the gain and
+  the aim-in would spoil it.
+
+**Lock speed.** "Lock speed (deg/s)" slider, 60 to 1440, default 720. It replaces F1's 0.5 deg/frame cap in tracking
+only, which runs only once the gain is known: cached, or measured this press. The cap is on the turn vector (yaw and
+pitch together), `Lock speed x min(frame time, 1/30 s)`, so a hitch can't make one big step. No u_ref cap in
+tracking. The calibration pulses keep F1 unchanged: 0.5 u_ref per frame, each axis stopped at 2 deg.
+
+**Strength ceiling: a predictor instead of a raised k.** The old law `u = k e / g` rings because of the lag: input
+already sent but not yet seen is sent again. The new law takes the turn still on its way off the error first:
+
+`v = k (e - g c)`, `u = v / g` per axis,
+
+where `c` is the input the game took since the last frame (ours plus the user's applied part, 0 under the hard
+lock). Linear model, plant `e[n+1] = e[n] - a v[n+1-L]`, where `a` = (real gain / used gain) x orbit factor:
+
+| Law | Largest stable a at L = 1 / 2 / 3 | Frames to 1% at a = 1, L = 1 / 2 / 3 | Overshoot at a = 1, L = 1 / 2 / 3 |
+|---|---|---|---|
+| Old, k = 0.3 (default before) | 3.99 / 3.32 / 2.05 | 13 / 9 / 24 | 0 / 1% / 26% |
+| Old, k = 0.6 (max before) | 3.33 / 1.66 / 1.02 | 8 / 20 / never | 0 / 44% / rings |
+| Predictor, k = 0.3 | 3.99 / 3.99 / 2.80 | 19 / 14 / 14 | 0 / 0 / 6% |
+| **Predictor, k = 0.4 (default)** | **2.99 / 3.49 / 2.29** | **15 / 11 / 17** | **0 / 0 / 16%** |
+| Predictor, k = 0.5 (max) | 1.99 / 2.99 / 1.99 | 14 / 9 / 18 | 0 / 0 / 28% |
+| Predictor, k = 0.6 | 1.33 / 2.66 / 1.32 | | |
+| Predictor, k = 0.7 | 0.85 / 2.42 / 0.85 (rings with the right gain at L = 1 or 3) | | |
+
+So Strength now runs 0.05 to 0.5, default 0.4. The ceiling went down in k but the loop is faster: the old ceiling
+existed because k e rings with lag, and the speed came from removing the 0.5 deg cap. A1's upper progress bound
+min(2.5, 0.9 / k) stays: 2.25 at k = 0.4 and 1.8 at k = 0.5, below the stable limit at every lag.
+
+**Soft start (cached presses only).** A cache can be wrong (another weapon, a sensitivity change, a wrong sign).
+Until the camera has been seen turning 0.5 to 2 times what the cached gain expects (checked once 0.3 deg is
+expected), the turn is capped at 1 deg a frame. A ratio of -0.5 or less stops the press ("turned the wrong way at the
+start") and drops the cache. Within 1 s of a shot the check starts over (recoil). The status shows when it ended.
+
+**First press.** The twitch stays, faster:
+
+- Both axes are calibrated at once (aimbot only; the nudge keeps its sequential run).
+- 2 zero frames come first, so mouse input already on its way at the lock (the hard lock replaces it from the lock
+  on) doesn't land in the drift. Without them a moving hand gave "not consumed" in the model.
+- Then 3 drift frames, the pulses (0.5 u_ref per frame on both axes, each stopped at 2 deg or 6 frames, F1
+  unchanged), and 3 settle frames.
+- Model: 11 / 12 / 13 frames at L = 1 / 2 / 3, against 18 / 20 / 22 before. At 165 fps that is 73 ms at L = 2, at
+  60 fps 200 ms.
+- Same gain to 5 digits, with or without drift. With input in flight at the lock the old run gave "not consumed" and
+  the new one the right gain.
+- The twitch is about 3.9 / 5.2 / 6.5 deg (both axes together) at L = 1 / 2 / 3, the same size as before.
+- The lock itself still comes after the A6 settle: 0.33 s (165 fps) / 0.38 s (60 fps) after the press.
+
+### 13.3 Model numbers (`hl_model.py`, scratch)
+
+The model is the per-press model from section 12 extended:
+
+- both builds, both laws;
+- aim-in: camera distance and FOV settling over about 0.3 s, cache measured at the settled FOV;
+- camera orbit factor from 4.1 m (pessimistic);
+- walking target 1.5 m/s across;
+- L = 1 to 3 frames;
+- the checks as built: the 3-frame jump history, the 0.9 / k ratio bound, 2x FOV + 20 for the new build and FOV + 20
+  for the old.
+
+The old build is `d94a2038` (k 0.3, 0.5 deg cap, settle on every press). 90 and 180 deg start errors can't happen in
+the build (the FOV slider stops at 60 deg and the cone check at 2x FOV), so those rows are loop-only, with caps off.
+
+**A. Cached gain, press to within 1 deg / press to on the head (dead zone), ms, L = 1, 2, 3.** FOV 15 for 5 deg, 30
+for 30 deg, 720 deg/s. "never" for walking targets means the miss stays above the 3 cm dead zone; table D gives the
+miss.
+
+| fps | start error | build | still 10 m | still 50 m | walking 10 m | walking 50 m |
+|---|---|---|---|---|---|---|
+| 165 | 5 deg | old | 424/491, 430/479, 436/473 | 388/455, 394/430, 400/485 | 473/never, 479/never, 485/521 | 394/never, 400/never, 406/509 |
+| 165 | 5 deg | **new** | **42/267, 36/273, 42/279** | **30/109, 30/67, 36/121** | **42/never, 42/never, 42/never** | **30/never, 30/never, 36/121** |
+| 165 | 30 deg | old | 861/927, 867/921, 873/909 | 715/782, 721/758, 727/818 | never | 733/never, 739/782, 745/848 |
+| 165 | 30 deg | **new** | **115/267, 91/273, 79/279** | **85/182, 61/103, 61/212** | **121/never, 91/never, 79/never** | **85/never, 61/never, 97/never** |
+| 165 | 90 deg | old | 1764/1830, 1770/1824, 1776/1812 | 1479/1539, 1485/1521, 1491/1576 | 1964/never, 1970/never, 1976/2012 | 1509/never, 1515/1558, 1521/1624 |
+| 165 | 90 deg | **new** | **206/285, 182/273, 170/279** | **164/255, 133/188, 170/236** | **212/never, 188/never, 170/never** | **164/never, 139/never, 170/230** |
+| 165 | 180 deg | old | 2515/2582, 2521/2576, 2527/2564 | 2503/2570, 2509/2545, 2515/2600 | 2261/2333, 2267/never, 2273/never | 2558/never, 2564/2606, 2570/2673 |
+| 165 | 180 deg | **new** | **285/352, 261/321, 248/309** | **267/345, 242/291, 242/333** | **291/never, 267/never, 255/never** | **273/never, 248/never, 242/333** |
+| 60 | 5 deg | old | 633/817, 633/783, 650/767 | 533/700, 550/633, 567/800 | 883/never, 900/never, 917/never | 567/never, 583/never, 600/never |
+| 60 | 5 deg | **new** | **133/400, 117/367, 133/367** | **83/333, 83/300, 100/350** | **217/never, 183/never, 150/never** | **83/never, 83/never, 100/never** |
+| 60 | 30 deg | old | 1833/2017, 1850/2000, 1867/1967 | 1433/1617, 1450/1550, 1467/1717 | never | 1517/never, 1533/never, 1550/never |
+| 60 | 30 deg | **new** | **317/517, 250/417, 167/333** | **250/450, 150/300, 233/467** | **367/never, 283/never, 167/never** | **250/never, 150/never, 233/400** |
+| 60 | 90 deg | old | never | 3533/3700, 3533/3633, 3550/3800 | never | 3733/never, 3750/never, 3767/never |
+| 60 | 90 deg | **new** | **417/617, 333/500, 250/450** | **333/550, 233/367, 200/517** | **483/never, 367/never, 267/never** | **350/never, 233/never, 200/never** |
+| 60 | 180 deg | old | never | never | never | never |
+| 60 | 180 deg | **new** | **500/700, 417/583, 350/533** | **450/667, 350/483, 317/617** | **567/never, 467/never, 367/never** | **467/never, 367/never, 317/never** |
+
+Within 1 deg is 5 to 14 times sooner. The dead-zone entry at 10 m (about 0.27 s at 165 fps) is held back by the
+modelled aim-in: the camera is still dollying in, so the error doesn't stop moving (the entry needs under 0.02 deg a
+frame). How long the real aim-in takes is a guess.
+
+**B. First press of a scene (calibration), still target, press to lock / to within 1 deg / to on the head, ms,
+L = 1, 2, 3.**
+
+| fps | start error | old 10 m | new 10 m | old 50 m | new 50 m |
+|---|---|---|---|---|---|
+| 165 | 5 deg | 333/570/636, 333/594/648, 333/624/667 | 333/461/533, 333/461/521, 333/455/485 | 333/533/594, 333/564/594, 333/588/679 | 333/442/521, 333/442/491, 333/448/533 |
+| 165 | 14 deg | 333/727/794, 333/758/806, 333/788/824 | 333/485/558, 333/479/539, 333/473/527 | 333/648/715, 333/679/715, 333/709/800 | 333/467/539, 333/461/509, 333/455/545 |
+| 60 | 5 deg | 383/1033/1200, 383/1100/1250, 383/1183/1283 | 383/733/933, 383/733/900, 383/717/800 | 383/933/1100, 383/1000/1100, 383/1083/1333 | 383/683/900, 383/683/817, 383/700/933 |
+| 60 | 14 deg | 383/1467/1650, 383/1550/1683, 383/1617/1733 | 383/800/983, 383/783/933, 383/750/900 | 383/1250/1433, 383/1333/1433, 383/1417/1667 | 383/733/950, 383/717/850, 383/700/967 |
+
+**C. Lock speed**, cached, 30 deg off at 10 m, still, L = 2, FOV 30: press to within 1 deg / on the head, ms, and
+the largest look value sent in one frame (game units; the user's own mouse showed about 30 a frame in the u_ref
+sample).
+
+| Lock speed | 165 fps | 60 fps |
+|---|---|---|
+| 90 deg/s | 448/509, 8 units | 517/683, 23 units |
+| 180 deg/s | 218/285, 17 units | 317/483, 46 units |
+| 360 deg/s | 127/273, 34 units | 267/433, 93 units |
+| 720 deg/s (default) | 91/273, 68 units | 250/417, 174 units |
+| 1440 deg/s (max) | 79/273, 135 units | 250/417, 174 units |
+
+At 60 fps 720 and 1440 are the same: the loop (k = 0.4 of the remaining error) is the limit, not the cap. At the
+default the largest value is 2 to 6 times u_ref (30, sampled while moving the mouse slowly), on the first frame or
+two.
+
+**D. Walking 1.5 m/s across, cached, mean / largest miss at the head after first on target, cm, L = 1, 2, 3.**
+
+| | old (k 0.3) | new (k 0.4) |
+|---|---|---|
+| 165 fps, 10 m | 4.0/4.2, 4.0/4.2, 4.0/4.2 | 4.3/4.6, 4.3/4.5, 4.3/4.5 |
+| 165 fps, 50 m | 3.3/3.3, 3.3/3.3, 5.1/8.6 | 3.4/3.5, 3.4/3.4, 3.4/3.5 |
+| 60 fps, 10 m | 11.0/11.5, 11.0/11.4, 11.0/11.4 | 11.8/12.6, 11.7/12.5, 11.7/12.2 |
+| 60 fps, 50 m | 9.0/9.2, 9.0/9.0, 9.0/9.2 | 9.5/10.4, 9.5/9.7, 9.4/9.6 |
+
+A walking target is about as good as before. The predictor doesn't lead a moving target; v1 still has no target
+prediction.
+
+**E. False stops, right gain, hands off.** 2304 runs per Strength: L 1 to 3, 60/165 fps, 6/10/30/50 m, still and
+walking, lock 1/5/14 deg, orbit 2 and 4.1 m, aim-in gain 0.85 and 1.0, cached and first press, jump history 2 and 3
+frames.
+
+| Strength | Stops |
+|---|---|
+| 0.3 | 96 total-turn stops, all walking targets (by design) |
+| 0.4 (default) | 96 total-turn stops, all walking targets |
+| 0.5 (max) | 94 total-turn stops; 22 "camera jumped", all with the 2-frame history (0 with the 3 frames built); 8 "gain no longer fits" at L = 3, 165 fps, ratio 1.85 to 2.06 against the 1.8 bound |
+
+The walking stops come late: in this sweep only at 6 m, after 1.7 to 2.2 s (none at 10 m or farther within 2.5 s).
+A 5 deg lock at 60 fps follows for 3.3 s at 6 m and 6 s at 10 m. With FOV + 20 kept, a target walking at 6 m was
+dropped after as little as 0.5 s.
+
+**F. Wrong cached gain, k = 0.4, hands off, 36 runs each.** Worst swing the wrong way, soft start off -> on:
+
+| Real / cached | Soft start off | Soft start on (as built) |
+|---|---|---|
+| -1 (wrong sign) | turned away 23, left the cone 13; swing 25.7 deg | wrong way at the start 34, turned away 2; swing 2.2 deg, stop after 12 to 133 ms |
+| 0.33 | gain off 18, no stop 18 | gain off 19, no stop 17 (slow, then on the head) |
+| 0.5 | no stop | no stop |
+| 2 | no stop 22, shaking 14; swing 2.0 deg | no stop 29, shaking 7; swing 0.4 deg |
+| 3 | camera jumped 25, shaking 7, no stop 4; swing 6.1 deg | shaking 23, wrong way 3, no stop 10; swing 4.1 deg |
+| 4 | camera jumped 32, shaking 4; swing 6.8 deg | camera jumped 27, shaking 5, wrong way 4; swing 6.8 deg |
+
+**G. Hand on the mouse and recoil, k = 0.4, 72 runs each (L 2/3, 60/165 fps, 10/50 m, still/walking, 9 seeds):**
+
+| Case | Stops | Mean / largest miss |
+|---|---|---|
+| Hands off, hard lock | none | 4.5 / 11.9 cm |
+| Hand resting (30% of frames, 1 to 2 counts), hard lock | none | 4.5 / 11.9 cm (identical: ignored) |
+| Hard swing ±300 counts every 6 frames, hard lock | none | 4.5 / 11.9 cm |
+| Hand resting, hard lock off | none | 7.6 / 13.7 cm |
+| Hand moving (90%, up to 10 counts), hard lock off | 5 "shaking" | 34.5 / 65.3 cm |
+| Hard swing, hard lock off | 72 total-turn | - |
+| First press, hand moving, hard lock | none | 4.3 / 11.7 cm |
+
+Recoil: 512 runs (L 2/3, 10/50 m, still/walking, kicks 0.5 to 6 deg, recovery none to 1 s, 3 spaced or 4 fast
+shots): no stop. One run tripped "wrong way at the start" before the soft start's 1 s recoil restart was added.
+
+### 13.4 Goal 3: every stop kept
+
+| Stop | Status |
+|---|---|
+| Right mouse released, Aimbot unticked, End, panel focus, pause/menu/loading (frame gap, 50 ms output age), scene clear | Unchanged. They also end the replace at once (13.5) |
+| Target dead, gone, out of range, too close, left the cone (A4 wide cone) | Unchanged |
+| Camera far from 47, camera moved over 1 m | Unchanged |
+| Camera jumped (forward) | Limit now 3x the largest expected turn of this frame and the 2 before (was this and 1 before). At 3 frames of lag a fast lock's turn lands 2 frames after it was reported; with 1 frame back the model stopped falsely |
+| Total turn | 2x FOV + 20 deg (was FOV + 20). The camera orbits 47, so a near target needs more turn than its angle: at the cone edge, 6 m from 47, 4.1 m orbit, the model needs 29 / 54 / 103 deg at FOV 15 / 30 / 60, over FOV + 20 (35 / 50 / 80) at FOV 30 and 60. 2x FOV + 20 gives 50 / 80 / 140. A walking target still ends on it, later (E) |
+| Turned away 6 frames, shaking (A1), progress check (F2, A1 first window), recoil grace (A2) | Unchanged, fed with applied input only (A3). Progress windows give no verdict during a cached press's aim-in |
+| Calibration "not consumed" | Unchanged threshold, now per axis on the both-axes run |
+| New: render FOV differs from the cache's (end of aim-in) | Moved from the lock; now stops the press |
+| New: turned the wrong way at the start | Soft start, cached presses |
+
+### 13.5 Goal 4: the user always gets the mouse back
+
+- **Release right mouse:** `ReadAimKey` stores the key state once per game frame, before anything else. The next
+  detour call after that frame's read gets `nullopt` from `FindLookDelta` and returns the user's value. The same
+  frame, `UpdateAimbot` stops the press and `ClearLookOutput` drops the replace flag. So the mouse is back within one
+  game frame of the release (the game reads the key and the look names in the same frame; how they are ordered inside
+  the frame is unknown).
+- **End:** `HandlePanicKey` unticks Aimbot. From the next detour call `IsLookOwnerEnabled` is false and the user's
+  value goes through. The same frame it stops the press and clears the output.
+- **Panel focus, pause, menu, loading:** focus is checked in `FindLookDelta` on every call. With no game-thread
+  update the output is over 50 ms old within 50 ms and stops applying. Scene clear clears from the hook.
+- **No path leaves the user's input replaced after a stop:** every stop goes through `StopAimbot`, which clears the
+  flag first. Nothing is replaced unless a publish is under 50 ms old, so a missed clear would end within 50 ms. A
+  new press publishes nothing until its lock.
+- **One race:** a detour call that is already past its time-stamp check when the clear starts can return our
+  last value (or 0) once. That is one call, the same race the add path had.
+- **Everything off:** the detour's first lines are unchanged: two atomic loads, then `Continue`.
+
+### 13.6 Every code path where the returned value differs from the user's
+
+The detour is the only place that changes a value the game gets. In `ZInputAction_Analog`:
+
+1. **Replace (hard lock).** All of these hold: "Find look inputs" off or on (no effect), output time stamp non-zero,
+   the name not truncated, `FindLookDelta` returns a delta, and that delta's replace flag is set.
+   - `FindLookDelta` returns a delta when the name is one of the two chosen slots, the owner's toggle is on, right
+     mouse was held at the last frame's read, the panel isn't focused and the last publish is at most 50 ms old.
+   - The flag is set only by aimbot publishes of a press that started with Hard lock ticked: lock to stop,
+     calibration and tracking.
+   - The call returns our delta (first call per publish per axis), or 0 (already taken, a zero frame, or a non-finite
+     delta). The user's value is dropped.
+2. **Add.** The same conditions, with the flag clear (the nudge test, or the aimbot with Hard lock unticked), and the
+   delta non-zero and finite: it returns the user's value plus our delta. This is the path as it was.
+3. **The clear race** (13.5): one call at most after a stop can still take path 1 or 2.
+
+Every other call returns the game's own value (`Continue`, or `Return` with the original value when recording).
+`RecordLookInput` only reads it. Nothing else writes game memory beyond the existing `AddBindings` call.
+
+### 13.7 Deviations
+
+- **FOV mismatch on a cached press stops it** (and drops the cache) at the end of the aim-in, instead of dropping the
+  cache before the lock. The lock now comes before the aim-in is over, so the check had to move after it. It costs
+  one extra press after switching to a scope or precision aim (the next press measures again, with the twitch).
+- **Strength: max 0.6 -> 0.5, default 0.3 -> 0.4.** The prompt allowed raising the ceiling if the model showed it
+  stable. With the predictor, k = 0.5 is the most that stays stable at 1 to 3 frames with a gain up to 2x off (k =
+  0.6 only up to 1.3x). At a = 1 and 2 frames of lag, k = 0.4 reaches 1% in 11 frames with no overshoot; the old law
+  at 0.6 took 20 frames with 44% overshoot.
+- **Total-turn cap 2x FOV + 20** (see 13.4).
+- **Soft start** wasn't asked for. It is what makes the immediate lock safe with a wrong cache: a wrong sign swings
+  2.2 deg instead of 25.7. It adds a new stop.
+- **Lock speed** is applied to the combined yaw/pitch turn, with the frame time capped at 1/30 s.
+- **Both-axes calibration** counts the user's applied input as calibration input (it is 0 with the hard lock on).
+  With the hard lock off and a moving hand, the old run didn't count it. The cache is not kept in that case either
+  way.
+- **The hard lock covers the whole lock:** the calibration's zero frames and the dead-zone frames too, so the mouse
+  can't nudge the view while "on the head". It doesn't cover the first press's settle (no lock yet).
+
+### 13.8 Untested
+
+- Nothing ran in the game. Every number above is the scratch model's.
+- Whether the game turns the view from anything besides the two look names (for example `KBMMouseMotionX/Y`, seen
+  in the "Find look inputs" table). If it does, the mouse still moves the view under the hard lock (test H3).
+- Whether returning 0 on the second and later calls per frame does anything else in the game (calls per frame were
+  measured at 1.0, so there may be none).
+- The real aim-in on a cached press (how long the camera dollies, whether it turns the forward). It decides the
+  dead-zone time at 10 m and whether the soft start or the first progress window reads it as a gain problem.
+- 1440 deg/s at 165 fps against the camera-jump limit in the real game (the model shows no stop).
+- Strength 0.5 at 3 frames of lag (model: 8 false "gain no longer fits" in 2304 runs).
+- Everything in section 10 and section 12's "left open".
+
+### 13.9 Least sure
+
+**Leaks on another input.**
+
+- **The worry:** the hard lock replaces only `eIAKBMLookHorizontal` / `eIAKBMLookVertical`. If Hitman also turns the
+  camera from a raw mouse action, a hard swing will still move the view while locked.
+- **When it shows:** test H3, at once.
+- **What then:** report it. Replacing another name is a new decision, and that name's scale is unmeasured.
+
+**Close second: the immediate cached lock during the aim-in.** It rests on a guessed aim-in shape. If the real
+aim-in turns the forward by more than half the expected turn against our turn in the first frames, the soft start
+could stop with "turned the wrong way at the start" on a good cache (test H2: watch for that message).
+
+### 13.10 In-game test script: Hard lock
+
+Offline, Paris, practice on non-hostile NPCs, mouse. Do section 11's step 0 (nothing ticked: aim and fire normally),
+step 1 (look names and u_ref) and step 2b (the nudge test still works; it shares the changed detour) first. Then tick
+**Aimbot**, leave the sliders at their defaults (Strength 0.4, Lock speed 720, FOV 15, Hard lock ticked), and close
+the panel.
+
+Every step: Insert, **Dump aimbot result to log**, and note the "from the press" line (lock / within 1 deg / on the
+head, in seconds and frames; frame 0 is the press frame).
+
+- **H1. First press of a scene: timing.** New scene or level start. NPC standing 10 to 20 m away, inside about 10 deg
+  of the crosshair. Hold right mouse, hand off the mouse.
+  - Expect: 47 aims in, about 0.3 to 0.4 s later one short diagonal twitch of a few degrees, then the view goes to the
+    head.
+  - Model: lock 0.33 s (165 fps) to 0.38 s (60 fps), within 1 deg 0.45 to 0.8 s, on the head 0.5 to 1 s. Before:
+    within 1 deg 0.5 to 1.6 s.
+  - The dump says "measured this press" and the cache "measured this scene".
+- **H2. Cached press: timing.** Let go, put the crosshair a few degrees off the same NPC, press again.
+  - Expect: no twitch. The turn starts as 47 raises the gun. "lock 0.00 s (frame 0)". Within 1 deg in about 0.05 s
+    (165 fps) to 0.15 s (60 fps) for 5 deg. On the head by about 0.3 to 0.4 s. "Soft start over" a few hundredths of
+    a second after the press.
+  - If the press stops with "turned the wrong way at the start" on a good cache: least sure (13.9). Report the dump
+    and the trace.
+- **H3. Hard mouse swing while locked.** Once on the head, swing the mouse hard left and right for 2 s, still holding
+  right mouse.
+  - Expect: the view stays on the head, with no shake. The dump shows "ignored by the hard lock" well above 0, and
+    "user mouse input that reached the game" 0 for tracking.
+  - If the view follows the mouse even partly, the game turns the camera from another input. Let go, untick Aimbot,
+    report the dump and trace.
+- **H4. Release gives the mouse back.** While locked, start swinging and let go of right mouse mid-swing.
+  - Expect: the view follows the mouse from the very next frame, with no stuck or dead moment. 47 lowers the gun as
+    usual.
+- **H5. End gives the mouse back.** While locked and swinging, press End, keeping right mouse held.
+  - Expect: the view follows the mouse at once and 47 keeps aiming, normally. Aimbot is unticked, and the status
+    says "stopped: panic key (End)".
+  - Tick Aimbot again for the next steps.
+- **H6. Untick Hard lock (old behaviour).** Untick **Hard lock**, close the panel, lock as in H2, then move the mouse
+  gently.
+  - Expect: the mouse adds to the turn as before. The view moves with it and the aimbot pulls back to the head. The
+    dump shows "hard lock off" and "ignored" 0.
+  - Tick Hard lock again.
+- **H7. Lock speed low and high.** Lock on an NPC about 15 deg off with Lock speed 60, then 1440 (between presses).
+  - Expect at 60: a slow, even turn, a quarter of a second or more for 15 deg.
+  - Expect at 1440: about as fast as 720 at 60 fps, a little faster at high fps.
+  - No stop at either. Note "largest look value sent" for both (model at 165 fps: about 6 units at 60 deg/s, 135
+    at 1440).
+  - Put it back to 720.
+- **H8. Walking NPC.** Lock on an NPC walking across at about 10 m.
+  - Expect: the "x" stays on the head, a little behind (model: about 4 cm at 165 fps, 12 cm at 60 fps).
+  - After a few seconds of following, "stopped: total turn over 2x FOV + 20 deg" is expected, not a bug.
+- **H9. Fire while locked (recoil).** On the head, fire 3 shots about 0.5 s apart, then 4 quickly.
+  - Expect: no stop, and the view comes back to the head after each kick. "Shots seen" counts them.
+- **H10. Hand on the mouse.** Lock with your hand resting on the mouse (small involuntary movement).
+  - Expect: no stop and no wobble. "ignored" a small number, "reached the game" 0.
+- **H11. Scope (if a scoped weapon is at hand).** Calibrate with the pistol (H1), then switch to the scoped weapon and
+  press.
+  - Expect: "stopped: render FOV differs from the cached gain's", and the cache note "dropped: render FOV changed".
+    The next press twitches once and then works.
+- **H12. Menu while locked.** Hold right mouse on the head, press Esc.
+  - Expect: the menu works normally with the mouse. Back in the game: no turning until a new press.
+
+What to report:
+
+| You see | Meaning |
+|---|---|
+| H3: the view follows the mouse while locked | Another input turns the camera. Report; don't work around it |
+| H4 / H5: a dead or stuck moment after release or End | Bug. Report the trace (the "ignored" column shows frames still replaced) |
+| H2: "turned the wrong way at the start" with a good cache | The aim-in confuses the soft start (13.9). Report |
+| H2: twitch on every press | The cache is dropped each time. The dump's cache note says why |
+| "gain no longer fits" or "view shaking" at the defaults | Report the dump: ratio, sign changes, trace |
+| "camera jumped" at Lock speed 1440 | The jump limit is too tight for the real lag. Report |
+| H7: a stop at Lock speed 60 | Report: the slow turn shouldn't trip anything |
+
+**Pass:** steps 0, 1 and 2b of section 11 as before. H1 and H2 faster than the first test. H3: the view doesn't
+follow the mouse. H4 and H5: the mouse is back at once. H6 behaves like the old build. H7 to H12 as described.

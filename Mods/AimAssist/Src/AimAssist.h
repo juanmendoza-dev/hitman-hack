@@ -172,14 +172,17 @@ struct AxisCalibration {
 };
 
 enum class CalibrationStage : uint32_t {
+    Quiet, // aimbot only: frames of 0 before the drift
     Drift,
     Pulse,
     Settle,
 };
 
-// Game thread only. Yaw first, then pitch.
+// Game thread only. The nudge test: yaw first, then pitch. The aimbot: both at once (hard lock fix).
 struct CalibrationRun {
     bool m_IsPitch = false;
+    bool m_YawPulsing = true; // aimbot: the axis still gets its pulse (off for good once it stopped)
+    bool m_PitchPulsing = true;
     CalibrationStage m_Stage = CalibrationStage::Drift;
     int m_Frame = 0;
     float m_StartYaw = 0.f; // camera angles at the start of the current stage

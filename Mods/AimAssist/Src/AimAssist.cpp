@@ -93,6 +93,10 @@ namespace {
     // the whole turn before it is measured.
     constexpr int c_CalibrationSettleFrames = 3;
     constexpr float c_CalibrationPulseScale = 0.5f;
+    // Hard lock fix, aimbot only: frames of 0 at the lock before the drift, so mouse input already on its way (the hard
+    // lock replaces it from the lock on) doesn't land in the drift. Scratch model: without them a moving hand at the
+    // lock stopped the first press with "not consumed".
+    constexpr int c_CalibrationQuietFrames = 2;
     // Review F1: the pulse ends early once its axis has turned this far (u_ref may be larger than it looked).
     constexpr float c_PulseStopDeg = 2.f;
     // Review F2: a pulse counts as consumed only if its drift-corrected turn is at least the larger of 0.05 deg and 3
@@ -682,6 +686,98 @@ namespace {
         RestartCalibrationStage(p_Run, CalibrationStage::Drift, p_Pose);
 
         return StepCalibrationRun(p_Run, p_Pose, LookFrame {});
+    }
+
+    // Hard lock fix, aimbot only (the nudge test keeps StepCalibrationRun): both axes at once, 8 frames shorter. 2 frames
+    // of 0 (c_CalibrationQuietFrames); 3 frames of 0 for both drifts; each axis gets 0.5 u_ref a frame until 6 frames or
+    // a 2 deg turn on that axis (F1, off for good per axis); 3 frames of 0 once both stopped; then each gain as in
+    // StepCalibrationRun, over the frames since the first pulse frame. The input counted is what the game took: ours
+    // and, with the hard lock off, the user's own (review A3). Starts in the Quiet stage.
+    CalibrationStep StepBothAxesCalibration(CalibrationRun& p_Run, const CameraPose& p_Pose, const LookFrame& p_Look) {
+        p_Run.m_UserInput = std::max(p_Run.m_UserInput, p_Look.m_UserInput);
+
+        if (p_Run.m_Stage == CalibrationStage::Pulse || p_Run.m_Stage == CalibrationStage::Settle) {
+            p_Run.m_Yaw.m_Input += p_Look.m_ConsumedHorizontal + p_Look.m_UserHorizontal;
+            p_Run.m_Pitch.m_Input += p_Look.m_ConsumedVertical + p_Look.m_UserVertical;
+        }
+
+        if (p_Run.m_Stage == CalibrationStage::Quiet) {
+            if (p_Run.m_Frame < c_CalibrationQuietFrames) {
+                ++p_Run.m_Frame;
+                return {};
+            }
+
+            RestartCalibrationStage(p_Run, CalibrationStage::Drift, p_Pose);
+        }
+
+        const float s_YawChange = WrapDegrees(p_Pose.m_Yaw - p_Run.m_StartYaw);
+        const float s_PitchChange = p_Pose.m_Pitch - p_Run.m_StartPitch;
+
+        if (p_Run.m_Stage == CalibrationStage::Drift) {
+            if (p_Run.m_Frame < c_DriftFrames) {
+                ++p_Run.m_Frame;
+                return {};
+            }
+
+            p_Run.m_Yaw.m_DriftPerFrame = s_YawChange / static_cast<float>(c_DriftFrames);
+            p_Run.m_Pitch.m_DriftPerFrame = s_PitchChange / static_cast<float>(c_DriftFrames);
+            RestartCalibrationStage(p_Run, CalibrationStage::Pulse, p_Pose);
+            return StepBothAxesCalibration(p_Run, p_Pose, LookFrame {});
+        }
+
+        if (p_Run.m_Stage == CalibrationStage::Pulse) {
+            p_Run.m_YawPulsing = p_Run.m_YawPulsing && p_Run.m_Yaw.m_PulseFrames < c_CalibrationPulseFrames &&
+                !(std::fabs(s_YawChange) >= c_PulseStopDeg);
+            p_Run.m_PitchPulsing = p_Run.m_PitchPulsing && p_Run.m_Pitch.m_PulseFrames < c_CalibrationPulseFrames &&
+                !(std::fabs(s_PitchChange) >= c_PulseStopDeg);
+
+            if (p_Run.m_YawPulsing || p_Run.m_PitchPulsing) {
+                p_Run.m_Yaw.m_PulseFrames += p_Run.m_YawPulsing ? 1 : 0;
+                p_Run.m_Pitch.m_PulseFrames += p_Run.m_PitchPulsing ? 1 : 0;
+
+                return CalibrationStep {
+                    CalibrationOutcome::Running, p_Run.m_YawPulsing ? p_Run.m_Pulse : 0.f,
+                    p_Run.m_PitchPulsing ? p_Run.m_Pulse : 0.f
+                };
+            }
+
+            // The settle keeps the pulse's start angles: the turn is measured from the first pulse frame.
+            p_Run.m_Stage = CalibrationStage::Settle;
+            p_Run.m_Frame = 0;
+        }
+
+        if (p_Run.m_Frame < c_CalibrationSettleFrames) {
+            ++p_Run.m_Frame;
+            return {};
+        }
+
+        const float s_Frames = static_cast<float>(
+            std::max(p_Run.m_Yaw.m_PulseFrames, p_Run.m_Pitch.m_PulseFrames) + c_CalibrationSettleFrames
+        );
+        const auto s_Measure = [s_Frames](AxisCalibration& p_Axis, float p_Turn) {
+            const float s_Threshold = std::max(
+                c_NotConsumedDeg, c_NotConsumedDriftFactor * std::fabs(p_Axis.m_DriftPerFrame) *
+                                      static_cast<float>(c_MaxPulseAndSettleFrames)
+            );
+
+            p_Axis.m_Turn = p_Turn;
+            p_Axis.m_CorrectedTurn = p_Turn - p_Axis.m_DriftPerFrame * s_Frames;
+            p_Axis.m_Gain = p_Axis.m_CorrectedTurn / p_Axis.m_Input;
+
+            if (!(std::fabs(p_Axis.m_CorrectedTurn) >= s_Threshold) || !std::isfinite(p_Axis.m_Gain) ||
+                p_Axis.m_Gain == 0.f) {
+                p_Axis.m_Gain = c_NotMeasured;
+                return false;
+            }
+
+            return true;
+        };
+
+        if (!s_Measure(p_Run.m_Yaw, s_YawChange) || !s_Measure(p_Run.m_Pitch, s_PitchChange)) {
+            return CalibrationStep { CalibrationOutcome::NotConsumed };
+        }
+
+        return CalibrationStep { CalibrationOutcome::Done };
     }
 
     // Spec section 4 with review F1: u = clamp(k e / g) per axis, the limit being the smaller of u_ref and the input
@@ -3165,6 +3261,7 @@ bool AimAssist::LockTarget(
     s_Status.m_Message = "measuring the look gain";
     m_Aimbot.m_WideCone = true;
     BeginCalibrationRun(m_Aimbot.m_Calibration, p_Pose, s_Result.m_URef);
+    RestartCalibrationStage(m_Aimbot.m_Calibration, CalibrationStage::Quiet, p_Pose);
     return true;
 }
 
@@ -3391,13 +3488,13 @@ bool AimAssist::UpdateLockedTarget(
     return true;
 }
 
-// Game thread. The shared calibration; the gain is cached for later presses unless the user's own mouse moved during
-// the pulses. Tracking starts on the frame it finishes.
+// Game thread. The both-axes calibration (hard lock fix); the gain is cached for later presses unless the user's own
+// mouse moved the camera during the pulses (with the hard lock on it can't). Tracking starts on the frame it finishes.
 void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame) {
     CalibrationRun& s_Run = m_Aimbot.m_Calibration;
     AimbotStatus& s_Status = m_Aimbot.m_Status;
     AimbotResult& s_Result = s_Status.m_Result;
-    const CalibrationStep s_Step = StepCalibrationRun(s_Run, p_Pose, p_Frame.m_Look);
+    const CalibrationStep s_Step = StepBothAxesCalibration(s_Run, p_Pose, p_Frame.m_Look);
 
     s_Result.m_CalibrationYaw = s_Run.m_Yaw;
     s_Result.m_CalibrationPitch = s_Run.m_Pitch;
@@ -3408,15 +3505,15 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
     if (s_Step.m_Outcome == CalibrationOutcome::NotConsumed) {
         StopAimbot(
             "stopped: look input not consumed",
-            s_Run.m_IsPitch ? "vertical pulse turned the camera less than the threshold (0.05 deg or 3x drift)"
-                            : "horizontal pulse turned the camera less than the threshold (0.05 deg or 3x drift)"
+            std::isnan(s_Run.m_Yaw.m_Gain)
+                ? "horizontal pulse turned the camera less than the threshold (0.05 deg or 3x drift)"
+                : "vertical pulse turned the camera less than the threshold (0.05 deg or 3x drift)"
         );
         return;
     }
 
     if (s_Step.m_Outcome == CalibrationOutcome::Running) {
-        s_Status.m_Message = s_Run.m_IsPitch ? "measuring the look gain, vertical pulse"
-                                             : "measuring the look gain, horizontal pulse";
+        s_Status.m_Message = "measuring the look gain, both axes at once";
         PublishAimbotOutput(s_Step.m_Horizontal, s_Step.m_Vertical, p_Frame.m_Now);
         return;
     }

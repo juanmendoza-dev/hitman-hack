@@ -443,7 +443,8 @@ struct AimbotRun {
 // The opt-in check of the candidate "Aim at" read on the actor the aimbot would pick now. Values only.
 struct ActorTypeCheck {
     bool m_HasActor = false;
-    bool m_OutfitPlausible = false;
+    bool m_ActorReadable = false; // the ZActor bytes read below are in committed, readable memory (review A7)
+    bool m_OutfitPlausible = false; // the outfit pointer looks valid and its m_eActorType is readable (review A7)
     int32_t m_ActorType = -1; // EActorType: 0 civilian, 1 guard, 2 hitman
     bool m_ContractTarget = false;
     float m_Distance = 0.f; // from 47

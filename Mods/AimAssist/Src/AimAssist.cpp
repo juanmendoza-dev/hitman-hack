@@ -873,10 +873,31 @@ namespace {
         return s_Address >= 0x10000 && s_Address <= 0x7FFFFFFFFFFF && s_Address % alignof(void*) == 0;
     }
 
+    // Review A7. All of [p_Address, p_Address + p_Size) lies in one committed region that can be read (no guard or
+    // no-access page), per VirtualQuery (kernel32, read-only). A page another thread frees between this and the read
+    // can still fault, which is why the type line stays opt-in.
+    bool IsReadable(const void* p_Address, size_t p_Size) {
+        constexpr DWORD c_ReadableProtect = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+            PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+        MEMORY_BASIC_INFORMATION s_Info {};
+
+        if (VirtualQuery(p_Address, &s_Info, sizeof(s_Info)) != sizeof(s_Info)) {
+            return false;
+        }
+
+        const auto s_Start = reinterpret_cast<uintptr_t>(p_Address);
+        const auto s_RegionEnd = reinterpret_cast<uintptr_t>(s_Info.BaseAddress) + s_Info.RegionSize;
+
+        return s_Info.State == MEM_COMMIT && (s_Info.Protect & c_ReadableProtect) != 0 &&
+            (s_Info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0 && s_Start + p_Size <= s_RegionEnd;
+    }
+
     // Game thread, only for the opt-in "Check actor type read" line; nothing acts on it. NOT CONFIRMED on this
     // install: ZActor::m_rOutfit (0xFF8) -> ZGlobalOutfitKit::m_eActorType (0x108), the read the upstream Editor
     // (Components/Actors.cpp:104-117) and Randomizer use, and ZActor::m_bContractTarget (bit at 0x117A). The actor is
-    // found by comparing live entries' addresses with p_Id, as ReadLockedTarget does.
+    // found by comparing live entries' addresses with p_Id, as ReadLockedTarget does. Review A7: only runs while the
+    // AIMBOT window is open and the line is ticked (UpdateActorTypeCheck), and every byte it reads is checked with
+    // IsReadable first; the address math (&member) reads nothing.
     ActorTypeCheck ReadActorType(uintptr_t p_Id) {
         ActorTypeCheck s_Check;
         const ZActorManager* s_Manager = Globals::ActorManager;
@@ -899,11 +920,22 @@ namespace {
                 continue;
             }
 
+            s_Check.m_HasActor = true;
+
+            // m_rOutfit (0xFF8) up to m_nActorRuntimeId (0x119C) covers both ZActor reads, the contract bit included.
+            const auto* s_First = reinterpret_cast<const char*>(&s_Actor->m_rOutfit);
+            const auto* s_End = reinterpret_cast<const char*>(&s_Actor->m_nActorRuntimeId);
+            s_Check.m_ActorReadable = IsReadable(s_First, static_cast<size_t>(s_End - s_First));
+
+            if (!s_Check.m_ActorReadable) {
+                return s_Check;
+            }
+
             const ZGlobalOutfitKit* s_Outfit = s_Actor->m_rOutfit.m_pInterfaceRef;
 
-            s_Check.m_HasActor = true;
             s_Check.m_ContractTarget = s_Actor->m_bContractTarget;
-            s_Check.m_OutfitPlausible = IsPlausiblePointer(s_Outfit);
+            s_Check.m_OutfitPlausible = IsPlausiblePointer(s_Outfit) &&
+                IsReadable(&s_Outfit->m_eActorType, sizeof(s_Outfit->m_eActorType));
 
             if (s_Check.m_OutfitPlausible) {
                 s_Check.m_ActorType = static_cast<int32_t>(s_Outfit->m_eActorType);
@@ -930,10 +962,17 @@ namespace {
             return "no actor in the cone";
         }
 
+        if (!p_Check.m_ActorReadable) {
+            return std::format(
+                "{:.1f} m, {:.1f} deg off: actor bytes at 0xFF8-0x119C not readable, nothing read", p_Check.m_Distance,
+                p_Check.m_Angle
+            );
+        }
+
         if (!p_Check.m_OutfitPlausible) {
             return std::format(
-                "{:.1f} m, {:.1f} deg off: outfit pointer not plausible, contract target bit {}", p_Check.m_Distance,
-                p_Check.m_Angle, p_Check.m_ContractTarget ? "set" : "clear"
+                "{:.1f} m, {:.1f} deg off: outfit pointer not plausible or not readable, contract target bit {}",
+                p_Check.m_Distance, p_Check.m_Angle, p_Check.m_ContractTarget ? "set" : "clear"
             );
         }
 

@@ -489,6 +489,7 @@ struct AimbotRun {
     uintptr_t m_TargetId = 0; // compared only, see ActorSample
     SVector3 m_TargetFoot; // last frame's
     std::chrono::steady_clock::time_point m_LostTime; // fight tracking: when the last target was lost (Waiting)
+    int m_RelockHold = 0; // fight tracking: frames after a re-lock in which the user's last mouse input still lands
     LeadEstimate m_Lead;
     SVector3 m_StartForward; // at the lock
     float m_LastYaw = c_NotMeasured; // last frame's camera and errors, for the turned-away check

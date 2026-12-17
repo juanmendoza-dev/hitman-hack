@@ -177,6 +177,11 @@ namespace {
     // Fight tracking: losses that weren't kills (vanished, out of range, too close, left the cone) allowed in one press
     // before it stops, and the retarget delay slider (s).
     constexpr int c_AimbotMaxLostWithoutKill = 3;
+    // The user's mouse is free while waiting, and what it sent just before a re-lock still turns the camera in the next
+    // frames (measured lag: seen 2 frames after it was sent, 3 at worst). For this many tracking frames after a re-lock
+    // the soft start and the first progress window start over and the forward-jump check is off, so that turn isn't read
+    // as a wrong gain ("turned the wrong way", "gain no longer fits", both drop the cache) or as a cut.
+    constexpr int c_RelockHoldFrames = 3;
     constexpr float c_AimbotMinRetargetDelay = 0.f;
     constexpr float c_AimbotMaxRetargetDelay = 0.5f;
     // Lead (fight tracking). The velocity filter's time constant, the most a target is taken to move (a faster step is a
@@ -3442,6 +3447,7 @@ void AimAssist::RelockTarget(const CameraPose& p_Pose, std::chrono::steady_clock
     s_Run.m_SignsYaw = SignChanges {};
     s_Run.m_SignsPitch = SignChanges {};
     s_Run.m_InDeadZone = false;
+    s_Run.m_RelockHold = c_RelockHoldFrames;
     BeginProgressWindow(s_Run.m_Progress, p_Pose, c_FirstProgressFrames);
 }
 
@@ -3543,7 +3549,8 @@ bool AimAssist::CheckCamera(
             c_CameraJumpFactor * std::max({ s_ExpectedTurn, s_Run.m_LastExpectedTurns[0], s_Run.m_LastExpectedTurns[1] })
         );
 
-        if (s_GainKnown && !p_Recoil && AngleBetweenDeg(s_Run.m_LastForward, p_Pose.m_Forward) > s_Limit) {
+        if (s_GainKnown && !p_Recoil && s_Run.m_RelockHold == 0 &&
+            AngleBetweenDeg(s_Run.m_LastForward, p_Pose.m_Forward) > s_Limit) {
             StopAimbot("stopped: camera jumped", "turned more in one frame than the input explains: cut?");
             return false;
         }
@@ -3802,6 +3809,16 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     ++s_Result.m_TrackingFrames;
 
     const bool s_Recoil = ShotWithin(p_Frame.m_Now, c_RecoilGrace);
+
+    // Fight tracking, right after a re-lock (c_RelockHoldFrames): both measurements start from this frame's pose.
+    if (m_Aimbot.m_RelockHold > 0) {
+        --m_Aimbot.m_RelockHold;
+        BeginProgressWindow(m_Aimbot.m_Progress, p_Pose, c_FirstProgressFrames);
+        m_Aimbot.m_VerifyStartYaw = p_Pose.m_Yaw;
+        m_Aimbot.m_VerifyStartPitch = p_Pose.m_Pitch;
+        m_Aimbot.m_VerifyExpectedYaw = 0.f;
+        m_Aimbot.m_VerifyExpectedPitch = 0.f;
+    }
 
     if (!m_Aimbot.m_Verified && !StepSoftStart(p_Pose, p_Frame)) {
         return;

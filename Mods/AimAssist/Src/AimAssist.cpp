@@ -146,6 +146,10 @@ namespace {
     // A locked target that moves further than this in one frame was replaced or respawned: stop.
     constexpr float c_AimbotMaxTargetStep = 2.f;
     constexpr float c_AimbotLostConeFactor = 2.f;
+    // Review A4: the calibration pulses turn the camera 3 to 5 deg one way, so while calibrating, and until tracking
+    // first brings the head back inside 2x FOV (at most 0.5 s), the cone is at least FOV + 10 deg.
+    constexpr float c_CalibrationConeMarginDeg = 10.f;
+    constexpr auto c_WideConeMaxTime = std::chrono::milliseconds(500);
     constexpr float c_AimbotTurnMarginDeg = 20.f;
     // Dead zone: stop sending when the miss at the target is under 3 cm and the error has stopped moving (under
     // 0.02 deg since the last frame), start again above 6 cm. Never wider than the spec's 0.2 and 0.4 deg.
@@ -2938,7 +2942,7 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
         }
     }
 
-    if (!UpdateLockedTarget(*s_Pose, s_PlayerFoot)) {
+    if (!UpdateLockedTarget(*s_Pose, s_PlayerFoot, p_Frame.m_Now)) {
         return;
     }
 
@@ -3007,6 +3011,7 @@ bool AimAssist::LockTarget(
 
     s_Status.m_Phase = AimbotPhase::Calibrating;
     s_Status.m_Message = "measuring the look gain";
+    m_Aimbot.m_WideCone = true;
     BeginCalibrationRun(m_Aimbot.m_Calibration, p_Pose, s_Result.m_URef);
     return true;
 }
@@ -3077,8 +3082,11 @@ bool AimAssist::CheckCamera(
 }
 
 // Game thread, every frame after the lock. Spec: stop for this press if the target dies, vanishes, leaves range or
-// goes outside twice the FOV cone. Fills in the distances, angle and errors. False when it stopped the press.
-bool AimAssist::UpdateLockedTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot) {
+// goes outside twice the FOV cone (wider around a calibration, review A4). Fills in the distances, angle and errors.
+// False when it stopped the press.
+bool AimAssist::UpdateLockedTarget(
+    const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
+) {
     AimbotStatus& s_Status = m_Aimbot.m_Status;
     AimbotResult& s_Result = s_Status.m_Result;
     const AimbotSettings& s_Settings = s_Result.m_Settings;
@@ -3123,9 +3131,21 @@ bool AimAssist::UpdateLockedTarget(const CameraPose& p_Pose, const SVector3& p_P
         return false;
     }
 
-    if (!(s_Result.m_Angle <= c_AimbotLostConeFactor * s_Settings.m_FovDeg)) {
-        StopAimbot("stopped: target left the cone", "over twice the FOV angle from the crosshair");
+    const float s_Cone = c_AimbotLostConeFactor * s_Settings.m_FovDeg;
+    const float s_ConeLimit =
+        m_Aimbot.m_WideCone ? std::max(s_Cone, s_Settings.m_FovDeg + c_CalibrationConeMarginDeg) : s_Cone;
+
+    if (!(s_Result.m_Angle <= s_ConeLimit)) {
+        StopAimbot(
+            "stopped: target left the cone",
+            "over twice the FOV angle from the crosshair (FOV + 10 deg around the gain measurement)"
+        );
         return false;
+    }
+
+    if (m_Aimbot.m_WideCone && s_Status.m_Phase == AimbotPhase::Tracking &&
+        (s_Result.m_Angle <= s_Cone || p_Now - m_Aimbot.m_TrackingStart > c_WideConeMaxTime)) {
+        m_Aimbot.m_WideCone = false;
     }
 
     const std::optional<AimError> s_Error = ComputeAimError(p_Pose, s_Status.m_Head);

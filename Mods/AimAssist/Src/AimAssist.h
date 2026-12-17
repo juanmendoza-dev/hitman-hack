@@ -420,6 +420,7 @@ struct AimbotRun {
     uintptr_t m_CameraId = 0;
     uint32_t m_ShootPressesAtStart = 0;
     bool m_ShotDuringCalibration = false;
+    bool m_WideCone = false; // calibrating, or tracking hasn't brought the head back inside 2x FOV yet (review A4)
     uint32_t m_SentHistory = 0; // bit n: output sent n frames ago
     int m_AwayFrames = 0;
     SignChanges m_SignsYaw;
@@ -512,7 +513,9 @@ private:
     void StartAimbot(std::chrono::steady_clock::time_point p_Now);
     void StepAimbot(const FrameInput& p_Frame);
     bool LockTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
-    bool UpdateLockedTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot);
+    bool UpdateLockedTarget(
+        const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
+    );
     bool CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look, bool p_Recoil);
     void StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame);

@@ -7,6 +7,7 @@ Status: **built, not run in-game, not reviewed yet.**
   - `c07162ce` GetBoneID fault message (review B1, B2)
   - `4cdba360` keep the whole actor matrix with the selection
   - `f43545cd` v2 lines, Dump v2, skeleton overlay
+  - `370b11b1` 10b grades conj against plain, line 9 compares model and world head
 - The clone is left on `bonememprobe2`, so the next `build-aim.bat` builds this branch.
 - DLL: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\_build\x64-Release\Mods\BoneProbe\BoneProbe.dll` (not installed).
 - Build (Git Bash): `PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=nightly cmd //c "C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\build-aim.bat"`.
@@ -33,12 +34,14 @@ WARN yellow, FAIL red, FAULT magenta, not run grey), recomputed every good frame
 | 6 | `rig2global[headIdx]` (inline bit 62 of `[bd+0x108]`, data `[bd+0xF8]`) | `== 7` and pointer storage | `== 7` but inline storage (implausible) | anything else: then trust neither the map nor this array |
 | 7 | head parent chain up to the root (first 32 indices printed) | reaches the pelvis index | | broken (parent `>= n`, walk `> n`) or never reaches the pelvis |
 | 8 | model head with the conjugate recipe; pelvis; plain `rotate(q, v)` as information | head z in 0.9..1.8 and above the pelvis | z outside 0.9..1.8, or no pelvis to compare | invalid math, or head at or below the pelvis |
-| 9 | world head with the actor `m_mTransform`; `head.z - foot.z`; horizontal distance to the foot; axis lengths | dz in 1.55..1.75 (standing) or 1.1..1.3 (seated), horizontal `< 0.6` | dz between the bands or between 0.3 and 1.1 | dz `< 0.3` or `> 2.2`, horizontal `>= 0.6`, matrix not finite |
+| 9 | world head with the actor `m_mTransform`; `head.z - foot.z`; horizontal distance to the foot; the same two numbers in model space; axis lengths | dz in 1.55..1.75 (standing) or 1.1..1.3 (seated), horizontal `< 0.6`, world and model numbers within 0.05 | dz outside both bands; horizontal `>= 0.6`; FRAME MISMATCH (world and model numbers differ by more than 0.05) | dz `< 0.3` or `> 2.2`, matrix not finite |
 | 10 | world pelvis, both hands, feet, shoulders (upperarm), knees (calf), each printed minus the foot | every bone placed, inside a 2.5 m box around the foot, feet within 0.15 m of foot z, hands between the lowest foot and the head | a foot or hand outside its height range | a bone has no index, bad math, is outside the box, or all bones are within 1 cm of each other |
-| 10b | mirror error for shoulders, knees and feet in model space, conj and plain | conj error `<= 0.10` on shoulders and knees | `0.10..0.25` | `> 0.25` or invalid. Feet and plain are information |
+| 10b | mirror error for shoulders, knees and feet in model space, conj and plain; per pair `plain - conj`; sums over shoulders and knees | each conj error `<= 0.10` **and** plain sum - conj sum `>= 0.03` (conj clearly better) | otherwise; the line then says "does not decide the convention, use the overlay" | a conj error `> 0.25`, conj invalid, or conj sum - plain sum `>= 0.03` (plain clearly better). Feet are information |
 
 Mirror error (10b) = `|L.z - R.z| + | |L.xy - P.xy| - |R.xy - P.xy| |`, P = pelvis, all in model space with one
-convention for the whole walk. It needs no lateral axis (unknown in model space): a mirrored pair has equal height and
+convention for the whole walk. Conj and plain differ by only 9 to 13 degrees at the pelvis, which moves this error by a
+few centimetres. A small conj error alone could therefore pass with the wrong convention too, so 10b grades the
+**difference** between the two. It needs no lateral axis (unknown in model space): a mirrored pair has equal height and
 equal horizontal distance from the pelvis. Shoulders use the upperarm bone and knees the calf bone (pass 1 table:
 "l_upperarm / r_upperarm (shoulders)", "l_calf / r_calf (knees)").
 
@@ -50,7 +53,7 @@ conjugate recipe and the actor matrix. Only for the selected NPC. Bones whose ma
 0), are not drawn. Nothing is drawn if the last good result is older than 250 ms (NPC gone, chain failing) or the window
 is closed. It uses the SDK's `DrawLine3D` like the box ESP, and it shows only while the SDK UI is visible.
 
-## Math (as coded, `BoneProbe.cpp:320-413`)
+## Math (as coded, `BoneProbe.cpp:322-415`)
 
 ```
 Rot(q, v) = v + q.w*c + cross(c, q.xyz), c = 2*cross(v, q.xyz)      // = rotate(conj(q), v), as the game does it
@@ -96,14 +99,23 @@ world = p.x*W.XAxis + p.y*W.YAxis + p.z*W.ZAxis + W.Trans           // row vecto
 - **All PASS on the three NPCs, overlay on the body:** the offsets, the head lookup, the conjugate recipe and the actor
   matrix are right. The head feature can be built from this.
 - **Line 6 FAIL:** the map and `rig2global` disagree. Trust neither.
-- **Lines 1 to 7 PASS, line 8 fine, line 9 FAIL with horizontal distance large or dz odd:** the actor
-  `m_mTransform` is not the bone root frame. The `ZLinkedEntity` path from the research's section 7 is then needed.
-  Also look at the axis lengths: they should all be 1.000.
-- **Line 8 or 10b FAIL while the plain values look right:** the conjugate reading is wrong. Report both rows.
+- **Line 9: compare the world numbers with the model numbers on the same line.**
+  - If they match (no FRAME MISMATCH), the actor matrix is upright and unscaled. A large horizontal distance is then
+    the pose, e.g. a seated NPC leaning forward, not a wrong frame.
+  - If they differ, the matrix tilts or scales the model. Also look at the axis lengths: they should all be 1.000.
+  - A matching but wrong frame is still possible: e.g. the NPC faces one way and the skeleton another. Only the
+    overlay shows that. If the overlay sits off the body, the actor `m_mTransform` is not the bone root frame, and
+    the `ZLinkedEntity` path from the research's section 7 is needed.
+- **The convention is decided by 10b's comparison and by the overlay on the seated NPC.** With the knees bent about
+  90 degrees, the wrong convention bends the shins the wrong way.
+  - 10b "conj clearly better" supports the research.
+  - "PLAIN CLEARLY BETTER" means the conjugate reading is wrong.
+  - "does not decide" means: trust the overlay.
+  - Report both rows either way.
 - **Line 9 WARN between bands:** probably a crouch or a lean. Note the pose.
 - **Line 2 says `== n` or `n+1`:** information for the research. Either passes.
 
-## Offsets used (constants block at the top of `BoneProbe.cpp:52-120`)
+## Offsets used (constants block at the top of `BoneProbe.cpp:52-122`)
 
 | constant | value | row in `bone-head-index-research.md` section 2 |
 |---|---|---|
@@ -123,27 +135,32 @@ world = p.x*W.XAxis + p.y*W.YAxis + p.z*W.ZAxis + W.Trans           // row vecto
 
 | item | answer | where |
 |---|---|---|
-| null check on every pointer | yes. Every game read goes through `ReadValue`/`CopyBytes`/`IsReadable`, which refuse 0 and unmapped memory. The parent begin is also checked `!= 0`. The v2 code is inside `__try` | `BoneProbe.cpp:138`, `:164`, `:175`, `:480-482`, `:776` |
-| every loop bounded | yes. Parent copy n ≤ 400 (`:486`), sanity loop and cycle walk ≤ n each (`:495`, `:506`), hash chain ≤ 64 steps and node index ≤ 65536 (`:429`), bone walk ≤ n (`:402`), head chain ≤ n (`:600`), 15 lookups (`:547`), skeleton ≤ n (`:764`), overlay ≤ n (`:1780`) | as listed |
-| no pointers kept across frames | yes. `m_Work = {}` every frame (`:1508`), and bd, the table and the map are re-read every frame. The view holds addresses only as numbers to print. The actor matrix is copied by value (`BoneProbe.h:183`, `:244`) | |
+| null check on every pointer | yes. Every game read goes through `ReadValue`/`CopyBytes`/`IsReadable`, which refuse 0 and unmapped memory. The parent begin is also checked `!= 0`. The v2 code is inside `__try` | `BoneProbe.cpp:140`, `:166`, `:177`, `:482-485`, `:800-817` |
+| every loop bounded | yes. Parent copy n ≤ 400 (`:488`), sanity loop and cycle walk ≤ n each (`:497`, `:508`), hash chain ≤ 64 steps and node index ≤ 65536 (`:431`), bone walk ≤ n (`:404`), head chain ≤ n (`:602`), 15 lookups (`:549`), skeleton ≤ n (`:789`), overlay ≤ n (`:1822`) | as listed |
+| no pointers kept across frames | yes. `m_Work = {}` every frame (`:1550`), and bd, the table and the map are re-read every frame. The view holds addresses only as numbers to print. The actor matrix is copied by value (`BoneProbe.h:183`, `:244`) | |
 | no allocation in per-frame code | **game thread: yes.** v2 uses fixed arrays inside `ChainResult` (`BoneProbe.h:82` etc.) and the existing `m_Work` member. **Render thread: no.** The window and Dump v2 build `std::string`/`std::vector` text every drawn frame, as pass 1 already does | |
 | every file touched within `Mods/BoneProbe/` | yes. `BoneProbe.cpp`, `BoneProbe.h` only | `git diff --stat bonememprobe..bonememprobe2` |
 | no writes to game memory | yes, none. `CopyBytes` writes only into the probe's own arrays | |
-| no game call beyond the existing ones | yes. No new game function calls. Added only: the `OnDraw3D` plugin callback and `IRenderer::DrawLine3D` (SDK renderer, not game code), and a 48-byte copy of the actor `m_mTransform` from the existing `QueryInterface<ZSpatialEntity>` result instead of 12 bytes | `:1279`, `:1765-1786` |
-| `0x10FD0B0` never called | yes. It appears only in a comment. The lookup is re-implemented with checked reads | `:415-457` |
-| division by `bucketCount` guarded against zero | yes. Line 4 requires `bucketCount >= 1` before line 5 runs, and `LookUpRigIndex` checks `== 0` again before `%` | `:418`, `:424` |
+| no game call beyond the existing ones | yes. No new game function calls. Added only: the `OnDraw3D` plugin callback and `IRenderer::DrawLine3D` (SDK renderer, not game code), and a 48-byte copy of the actor `m_mTransform` from the existing `QueryInterface<ZSpatialEntity>` result instead of 12 bytes | `:1321`, `:1807-1828` |
+| `0x10FD0B0` never called | yes. It appears only in a comment. The lookup is re-implemented with checked reads | `:417-459` |
+| division by `bucketCount` guarded against zero | yes. Line 4 requires `bucketCount >= 1` before line 5 runs, and `LookUpRigIndex` checks `== 0` again before `%` | `:420`, `:426` |
 
 ## Deviations and choices
 
 - **Bands:** WARN is used for "in neither band but not absurd" on lines 8 and 9. The probe cannot tell standing from
   seated, so it passes either band.
+- **Line 9 horizontal `>= 0.6` is WARN, not FAIL.** The spec lists it only under PASS, and a seated or leaning NPC can
+  have it legitimately. The model-versus-world comparison on the same line tells pose from frame.
+- **10b compares the two conventions** instead of grading the conj error alone (see above).
 - **Line 6 inline storage** is WARN even if the value is 7: n ints stored inside `bd` is not plausible.
 - **Line 10 "left/right mirror about the body"** is covered by 10b. Line 10 itself does not know the body's lateral
   axis in world space.
 - **10b grades shoulders and knees only.** Feet are printed: a walking NPC lifts one.
 - **The skeleton is drawn with the conjugate recipe only.** The plain recipe appears only in lines 8 and 10b.
-- The diff is larger than "small": about 870 added lines in the cpp. Most of it is per-line text formatting.
-  The checks themselves are about 450 lines (`:320-792`).
+- **One large commit** (`f43545cd`) holds all of v2, Dump v2 and the overlay. They are interleaved in one file, and
+  splitting without interactive staging was not worth it.
+- The diff is larger than "small": about 910 added lines in the cpp. Most of it is per-line text formatting.
+  The checks themselves are about 450 lines (`:322-817`).
 - Review fixes: B1 (fault message plus `Logger::Error`) and B2 (no second call after a fault). B4 is covered for v2 by
   the timestamp gate, but the GetBoneID button itself is unchanged. B3, B5, B6 and B7 are not touched.
 

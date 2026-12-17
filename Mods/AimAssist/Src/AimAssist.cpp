@@ -1184,17 +1184,17 @@ namespace {
     void LogTrace(const std::vector<TraceRow>& p_Trace) {
         Logger::Info(
             "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v | shot | "
-        "camera to 47 m | render FOV deg):",
+            "camera to 47 m | render FOV deg | mouse ignored by the hard lock):",
             p_Trace.size()
         );
 
         for (const TraceRow& s_Row : p_Trace) {
             Logger::Info(
-                "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g} | {} | {} | {}", s_Row.m_Seconds,
-                s_Row.m_Phase, s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""),
+                "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g} | {} | {} | {} | {:.4g}",
+                s_Row.m_Seconds, s_Row.m_Phase, s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""),
                 FormatMeasured(s_Row.m_ErrorPitch, ""), s_Row.m_OutputHorizontal, s_Row.m_OutputVertical,
                 s_Row.m_Shot ? "shot" : "-", FormatMeasured(s_Row.m_CameraToPlayer, ""),
-                FormatMeasured(s_Row.m_RenderFovDeg, "")
+                FormatMeasured(s_Row.m_RenderFovDeg, ""), s_Row.m_IgnoredInput
             );
         }
     }
@@ -3032,6 +3032,7 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     m_AimbotWasEnabled = s_Enabled;
     m_Aimbot.m_OutputHorizontal = 0.f;
     m_Aimbot.m_OutputVertical = 0.f;
+    m_Aimbot.m_IgnoredInput = p_Frame.m_Look.m_IgnoredInput;
 
     if (p_Frame.m_SceneCleared) {
         DropCachedGain("dropped: new scene");
@@ -3042,6 +3043,7 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     if (s_WasActive) {
         AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
         s_Result.m_Shots = static_cast<int>(m_ShootPressCount - m_Aimbot.m_ShootPressesAtStart);
+        ++m_Aimbot.m_PressFrames;
 
         if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Tracking) {
             s_Result.m_TrackingMouseInput = std::max(s_Result.m_TrackingMouseInput, p_Frame.m_Look.m_UserInput);
@@ -3189,6 +3191,13 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
         return;
     }
 
+    const float s_LargerError = std::max(std::fabs(s_Result.m_ErrorYaw), std::fabs(s_Result.m_ErrorPitch));
+
+    if (s_Result.m_OneDegFrame < 0 && s_LargerError <= 1.f) {
+        s_Result.m_OneDegFrame = m_Aimbot.m_PressFrames;
+        s_Result.m_OneDegSeconds = std::chrono::duration<float>(p_Frame.m_Now - m_Aimbot.m_PressTime).count();
+    }
+
     s_Result.m_TotalTurn = AngleBetweenDeg(m_Aimbot.m_StartForward, s_Pose->m_Forward);
 
     if (!(s_Result.m_TotalTurn <= c_AimbotTurnFovFactor * s_Result.m_Settings.m_FovDeg + c_AimbotTurnMarginDeg)) {
@@ -3238,6 +3247,8 @@ bool AimAssist::LockTarget(
     m_Aimbot.m_TargetId = s_Choice.m_Actor->m_Id;
     m_Aimbot.m_TargetFoot = s_Choice.m_Actor->m_Foot;
     m_Aimbot.m_StartForward = p_Pose.m_Forward;
+    s_Result.m_LockFrame = m_Aimbot.m_PressFrames;
+    s_Result.m_LockSeconds = std::chrono::duration<float>(p_Now - m_Aimbot.m_PressTime).count();
     s_Result.m_LockAngle = s_Choice.m_Angle;
     s_Result.m_LockDistance = s_Choice.m_Distance;
     s_Status.m_HasTarget = true;
@@ -3662,6 +3673,8 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
         if (std::isnan(s_Result.m_FirstOnTargetSeconds)) {
             s_Result.m_FirstOnTargetSeconds =
                 std::chrono::duration<float>(p_Frame.m_Now - m_Aimbot.m_TrackingStart).count();
+            s_Result.m_OnHeadFrame = m_Aimbot.m_PressFrames;
+            s_Result.m_OnHeadSeconds = std::chrono::duration<float>(p_Frame.m_Now - m_Aimbot.m_PressTime).count();
         }
     }
 
@@ -3716,6 +3729,9 @@ void AimAssist::PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::c
     m_Aimbot.m_OutputHorizontal = p_Horizontal;
     m_Aimbot.m_OutputVertical = p_Vertical;
     ++m_Aimbot.m_OutputFrames;
+
+    float& s_MaxOutput = m_Aimbot.m_Status.m_Result.m_MaxOutput;
+    s_MaxOutput = std::max({ s_MaxOutput, std::fabs(p_Horizontal), std::fabs(p_Vertical) });
 }
 
 // Game thread. Output to 0 first, then the numbers for the window and the dump.
@@ -3760,7 +3776,8 @@ void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_cloc
             {
                 s_Result.m_Seconds, s_OnTarget ? "on head" : AimbotPhaseName(m_Aimbot.m_Status.m_Phase), m_Aimbot.m_Yaw,
                 m_Aimbot.m_Pitch, s_Result.m_ErrorYaw, s_Result.m_ErrorPitch, m_Aimbot.m_OutputHorizontal,
-                m_Aimbot.m_OutputVertical, m_ShootHeld, s_Result.m_CameraToPlayer, s_Result.m_RenderFovDeg
+                m_Aimbot.m_OutputVertical, m_ShootHeld, s_Result.m_CameraToPlayer, s_Result.m_RenderFovDeg,
+                m_Aimbot.m_IgnoredInput
             }
         );
     }
@@ -3947,6 +3964,14 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "").c_str(), s_Result.m_MostSignChanges
     );
     ImGui::Text(
+        "From the press: lock %s (frame %d), within 1 deg %s (frame %d), on the head %s (frame %d), soft start over %s",
+        FormatMeasured(s_Result.m_LockSeconds, " s").c_str(), s_Result.m_LockFrame,
+        FormatMeasured(s_Result.m_OneDegSeconds, " s").c_str(), s_Result.m_OneDegFrame,
+        FormatMeasured(s_Result.m_OnHeadSeconds, " s").c_str(), s_Result.m_OnHeadFrame,
+        FormatMeasured(s_Result.m_SoftStartSeconds, " s").c_str()
+    );
+    ImGui::Text("Largest look value sent in one frame: %.4g units", s_Result.m_MaxOutput);
+    ImGui::Text(
         "Your mouse input while it ran: calibration %.4g, tracking %.4g, ignored by the hard lock %.4g. Shots seen: %d",
         s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_IgnoredMouseInput, s_Result.m_Shots
     );
@@ -4019,6 +4044,14 @@ void AimAssist::LogAimbot() {
         s_Result.m_TrackingFrames, s_Result.m_DeadZoneFrames, s_Result.m_DeadZoneChanges,
         FormatMeasured(s_Result.m_FirstOnTargetSeconds, " s"), s_Result.m_MaxErrorAfterOnTarget, s_Result.m_TotalTurn,
         FormatMeasured(s_Result.m_ProgressRatio, ""), s_Result.m_MostSignChanges
+    );
+    Logger::Info(
+        "[AimAssist] from the press: lock {} (frame {}), within 1 deg {} (frame {}), on the head {} (frame {}), soft "
+        "start over {}; largest look value sent in one frame {:.4g} units",
+        FormatMeasured(s_Result.m_LockSeconds, " s"), s_Result.m_LockFrame,
+        FormatMeasured(s_Result.m_OneDegSeconds, " s"), s_Result.m_OneDegFrame,
+        FormatMeasured(s_Result.m_OnHeadSeconds, " s"), s_Result.m_OnHeadFrame,
+        FormatMeasured(s_Result.m_SoftStartSeconds, " s"), s_Result.m_MaxOutput
     );
     Logger::Info(
         "[AimAssist] calls per frame (output frames the game took, 1 = all) horizontal {} vertical {}, user mouse input "

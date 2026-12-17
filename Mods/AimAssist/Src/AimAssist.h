@@ -282,6 +282,7 @@ struct TraceRow {
     bool m_Shot = false; // the game's shoot action read held this frame (review A2)
     float m_CameraToPlayer = c_NotMeasured; // camera to 47's head point, m (review A6, aimbot only)
     float m_RenderFovDeg = c_NotMeasured; // vertical, from the render projection (review A6, aimbot only)
+    float m_IgnoredInput = 0.f; // largest raw |value| of the user's mouse the hard lock replaced this frame (aimbot)
 };
 
 constexpr size_t c_TraceCapacity = 512;
@@ -384,6 +385,15 @@ struct AimbotResult {
     int m_DeadZoneChanges = 0; // entries plus exits
     float m_FirstOnTargetSeconds = c_NotMeasured; // from the start of tracking to the first dead-zone entry
     float m_SoftStartSeconds = c_NotMeasured; // from the press to the end of the soft start (cached presses)
+    // Hard lock fix, from the press (frame 0 is the press frame; -1 / NaN until it happens): the lock, the first frame
+    // with both errors within 1 deg, the first dead-zone entry.
+    int m_LockFrame = -1;
+    float m_LockSeconds = c_NotMeasured;
+    int m_OneDegFrame = -1;
+    float m_OneDegSeconds = c_NotMeasured;
+    int m_OnHeadFrame = -1;
+    float m_OnHeadSeconds = c_NotMeasured;
+    float m_MaxOutput = 0.f; // largest |look value| sent in one frame (calibration pulses too), game units
     float m_MaxErrorAfterOnTarget = 0.f; // largest max(|yaw|, |pitch|) error after that
     float m_TotalTurn = 0.f; // angle between the forward at the lock and now
     float m_ProgressRatio = c_NotMeasured; // last 30-frame window, actual / expected turn
@@ -432,6 +442,8 @@ struct AimbotRun {
     float m_VerifyStartPitch = 0.f;
     float m_VerifyExpectedYaw = 0.f;
     float m_VerifyExpectedPitch = 0.f;
+    int m_PressFrames = 0; // frame updates since the press frame
+    float m_IgnoredInput = 0.f; // this frame's, for the trace
     CalibrationRun m_Calibration;
     ProgressWindow m_Progress;
     uintptr_t m_TargetId = 0; // compared only, see ActorSample

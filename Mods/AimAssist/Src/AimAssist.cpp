@@ -152,6 +152,15 @@ namespace {
     constexpr float c_AimbotMinLockSpeed = 60.f;
     constexpr float c_AimbotMaxLockSpeed = 1440.f;
     constexpr float c_MaxSpeedFrameSeconds = 1.f / 30.f;
+    // Hard lock fix, soft start (cached presses only): until the camera has turned 0.5 to 2 times the turn the cached gain
+    // expects (checked once 0.3 deg is expected), the tracking turns at most 1 deg a frame; -0.5 or less means the gain
+    // is wrong (sign) and stops the press. Within 1 s of a shot the check starts over (recoil). Scratch model: a cache
+    // with the wrong sign swings the view 2.2 deg the wrong way before the stop, 25.7 deg without the soft start.
+    constexpr float c_SoftStartMaxTurnDeg = 1.f;
+    constexpr float c_SoftStartMinExpectedDeg = 0.3f;
+    constexpr float c_SoftStartMinRatio = 0.5f;
+    constexpr float c_SoftStartMaxRatio = 2.f;
+    constexpr float c_SoftStartWrongWayRatio = -0.5f;
     constexpr float c_AimbotMinHeadHeight = 1.2f;
     constexpr float c_AimbotMaxHeadHeight = 1.9f;
     // A candidate is at least this far from 47, and its head at least this much farther from the camera than 47's.
@@ -3139,6 +3148,9 @@ bool AimAssist::LockTarget(
         m_Aimbot.m_TrackingStart = p_Now;
         m_Aimbot.m_AimInDone = false;
         m_Aimbot.m_CacheFovDeg = m_GainCache.m_FovDeg;
+        m_Aimbot.m_Verified = false;
+        m_Aimbot.m_VerifyStartYaw = p_Pose.m_Yaw;
+        m_Aimbot.m_VerifyStartPitch = p_Pose.m_Pitch;
         return true;
     }
 
@@ -3246,6 +3258,49 @@ bool AimAssist::StepAimIn(const CameraPose& p_Pose, std::chrono::steady_clock::t
 
     // The windows so far gave no verdict (the aim-in may have moved the camera); a short one starts now.
     BeginProgressWindow(m_Aimbot.m_Progress, p_Pose, c_FirstProgressFrames);
+    return true;
+}
+
+// Game thread, every tracking frame of a cached press until the soft start is over (c_SoftStartMaxTurnDeg). This frame's
+// input is added after the check: it shows in the next frame's pose, as in the progress window. False when it stopped
+// the press.
+bool AimAssist::StepSoftStart(const CameraPose& p_Pose, const FrameInput& p_Frame) {
+    AimbotRun& s_Run = m_Aimbot;
+    AimbotResult& s_Result = s_Run.m_Status.m_Result;
+
+    if (ShotWithin(p_Frame.m_Now, c_RecoilProgressGrace)) {
+        s_Run.m_VerifyStartYaw = p_Pose.m_Yaw;
+        s_Run.m_VerifyStartPitch = p_Pose.m_Pitch;
+        s_Run.m_VerifyExpectedYaw = 0.f;
+        s_Run.m_VerifyExpectedPitch = 0.f;
+    }
+    else {
+        const float s_ExpectedSquared = s_Run.m_VerifyExpectedYaw * s_Run.m_VerifyExpectedYaw +
+            s_Run.m_VerifyExpectedPitch * s_Run.m_VerifyExpectedPitch;
+
+        if (s_ExpectedSquared >= c_SoftStartMinExpectedDeg * c_SoftStartMinExpectedDeg) {
+            const float s_Ratio = (WrapDegrees(p_Pose.m_Yaw - s_Run.m_VerifyStartYaw) * s_Run.m_VerifyExpectedYaw +
+                                   (p_Pose.m_Pitch - s_Run.m_VerifyStartPitch) * s_Run.m_VerifyExpectedPitch) /
+                s_ExpectedSquared;
+
+            if (s_Ratio >= c_SoftStartMinRatio && s_Ratio <= c_SoftStartMaxRatio) {
+                s_Run.m_Verified = true;
+                s_Result.m_SoftStartSeconds = std::chrono::duration<float>(p_Frame.m_Now - s_Run.m_PressTime).count();
+                return true;
+            }
+
+            if (s_Ratio <= c_SoftStartWrongWayRatio) {
+                DropCachedGain("dropped: turned the wrong way at the start");
+                StopAimbot("stopped: turned the wrong way at the start", "the cached gain's sign looks wrong");
+                return false;
+            }
+        }
+    }
+
+    s_Run.m_VerifyExpectedYaw +=
+        s_Result.m_GainYaw * (p_Frame.m_Look.m_ConsumedHorizontal + p_Frame.m_Look.m_UserHorizontal);
+    s_Run.m_VerifyExpectedPitch +=
+        s_Result.m_GainPitch * (p_Frame.m_Look.m_ConsumedVertical + p_Frame.m_Look.m_UserVertical);
     return true;
 }
 
@@ -3399,6 +3454,11 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     ++s_Result.m_TrackingFrames;
 
     const bool s_Recoil = ShotWithin(p_Frame.m_Now, c_RecoilGrace);
+
+    if (!m_Aimbot.m_Verified && !StepSoftStart(p_Pose, p_Frame)) {
+        return;
+    }
+
     const float s_MaxRatio = std::min(c_MaxGainRatio, c_StableLoopGain / s_Result.m_Settings.m_Strength);
     const ProgressVerdict s_Progress = StepProgressWindow(
         m_Aimbot.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch, s_MaxRatio,
@@ -3528,7 +3588,8 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
         const float s_TurnPitch = s_Settings.m_Strength *
             (s_ErrorPitch - s_GainPitch * (p_Frame.m_Look.m_ConsumedVertical + p_Frame.m_Look.m_UserVertical));
         const float s_Turn = std::hypot(s_TurnYaw, s_TurnPitch);
-        const float s_MaxTurn = s_Settings.m_LockSpeed * std::min(p_Frame.m_FrameSeconds, c_MaxSpeedFrameSeconds);
+        const float s_SpeedTurn = s_Settings.m_LockSpeed * std::min(p_Frame.m_FrameSeconds, c_MaxSpeedFrameSeconds);
+        const float s_MaxTurn = m_Aimbot.m_Verified ? s_SpeedTurn : std::min(s_SpeedTurn, c_SoftStartMaxTurnDeg);
         const float s_Scale = s_Turn > s_MaxTurn ? s_MaxTurn / s_Turn : 1.f;
 
         s_Horizontal = s_TurnYaw * s_Scale / s_GainYaw;

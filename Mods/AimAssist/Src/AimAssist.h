@@ -380,6 +380,7 @@ struct AimbotResult {
     int m_DeadZoneFrames = 0;
     int m_DeadZoneChanges = 0; // entries plus exits
     float m_FirstOnTargetSeconds = c_NotMeasured; // from the start of tracking to the first dead-zone entry
+    float m_SoftStartSeconds = c_NotMeasured; // from the press to the end of the soft start (cached presses)
     float m_MaxErrorAfterOnTarget = 0.f; // largest max(|yaw|, |pitch|) error after that
     float m_TotalTurn = 0.f; // angle between the forward at the lock and now
     float m_ProgressRatio = c_NotMeasured; // last 30-frame window, actual / expected turn
@@ -421,6 +422,13 @@ struct AimbotRun {
     bool m_AimInDone = true;
     SettleCheck m_AimIn; // only its FOV fields
     float m_CacheFovDeg = c_NotMeasured;
+    // Hard lock fix, soft start: false from a cached lock until the camera has been seen turning the way the cached
+    // gain says. The camera at the start of the check and the turn the input since then should have made.
+    bool m_Verified = true;
+    float m_VerifyStartYaw = 0.f;
+    float m_VerifyStartPitch = 0.f;
+    float m_VerifyExpectedYaw = 0.f;
+    float m_VerifyExpectedPitch = 0.f;
     CalibrationRun m_Calibration;
     ProgressWindow m_Progress;
     uintptr_t m_TargetId = 0; // compared only, see ActorSample
@@ -542,6 +550,7 @@ private:
     );
     bool CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look, bool p_Recoil);
     bool StepAimIn(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
+    bool StepSoftStart(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);

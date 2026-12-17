@@ -2,7 +2,8 @@
 
 Status: **built, not run in-game, not reviewed yet.**
 
-- Mod: `Mods/BoneProbe/` in the SDK clone, branch `bonememprobe` (local only, off `aimbot` `4827dc27`).
+- Mod: `Mods/BoneProbe/` in the SDK clone, branch `bonememprobe` (local only, off `aimbot` `4827dc27`, head
+  `292cfced`). The clone is left checked out on `bonememprobe`, so the next `build-aim.bat` builds this branch.
 - DLL: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\_build\x64-Release\Mods\BoneProbe\BoneProbe.dll` (not installed).
 - Build: `PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=nightly cmd //c "C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\build-aim.bat"`
   (Git Bash). Without `RUSTUP_TOOLCHAIN=nightly` the SDK's Rust header step fails, and that has nothing to do with this mod.
@@ -77,7 +78,8 @@ prove it. The window keeps the last good result and shows its age.
   pose. If **pos is constant but rot changed**, that is expected for a live skeleton: local bone translations are
   bone lengths and mostly stay fixed, while rotations animate. For this reason the probe records rot as well as pos,
   which differs from the prompt (see below).
-- **Busy or torn frames close to 100%:** the game thread almost always sees the buffer mid-write. The busy-flag
+- **Busy or torn close to the frame total** (the `this actor: busy X / torn Y of Z frames` line, reset on every actor
+  change): the game thread almost always sees the buffer mid-write. The busy-flag
   model is then wrong, or the read needs a different time in the frame.
 - **Step 7 bone count different from `bd + 0xB0`:** the network array and the rig disagree. Note both numbers.
 - **Head ID 7 / -1:** the registry address and name-to-ID mapping are confirmed. Anything else: report it, nothing
@@ -124,6 +126,13 @@ RVAs resolve through RTTI to `ZMorphemeEntity` (offsets 0, 0x88, 0x90), `ZMorphe
 3. **The GetBoneID byte check** before the call.
 4. **The game build string is not available** from the SDK. The dump prints the SDK version and the exe's PE timestamp
    instead.
+5. **Actor selection is not behind the safe helper.** Picking the nearest alive NPC needs `IsAlive`, a virtual call
+   into game code, so section 7's "no game calls beyond GetBoneID" is not strictly met. Selection reads
+   `m_activatedActors`, `QueryInterface<ZSpatialEntity>`, `m_mTransform` and `GetCurrentCamera()` through plain SDK
+   accessors, the same way AimAssist does. Only the bone chain goes through `ReadValue` / `CopyBytes`. The reviewer
+   should decide whether that is acceptable.
+6. **All `n` entries are copied every frame**, not only the 4 that 5.4 names, because the every-entry table needs
+   them. That is at most 12.8 KB and makes the window for a torn read slightly larger.
 
 ## What this does not prove
 

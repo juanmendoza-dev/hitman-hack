@@ -144,7 +144,9 @@ struct CameraPose {
 struct LookFrame {
     float m_ConsumedHorizontal = 0.f; // sum of the deltas the detour added (input the game actually received)
     float m_ConsumedVertical = 0.f;
-    float m_UserInput = 0.f; // largest raw |value| on the two names while adding: the user's own mouse
+    float m_UserInput = 0.f; // largest raw |value| on the two names while the output is live: the user's own mouse
+    float m_UserHorizontal = 0.f; // sum of the user's own raw values per name while the output is live (review A3)
+    float m_UserVertical = 0.f;
 };
 
 // The delta the detour adds for one call, and which axis it belongs to.
@@ -193,7 +195,7 @@ struct ProgressWindow {
     float m_StartPitch = 0.f;
     float m_ExpectedYaw = 0.f;
     float m_ExpectedPitch = 0.f;
-    bool m_UserMoved = false;
+    float m_UserPath = 0.f; // the same for the user's own input: no verdict when it is the larger (review A3)
     bool m_Disturbed = false; // a shot's recoil may have turned the camera in this window: no verdict (review A2)
     float m_LastRatio = c_NotMeasured; // actual / expected of the last window that gave a verdict
 };
@@ -406,7 +408,11 @@ struct AimbotRun {
     float m_LastPitch = c_NotMeasured;
     float m_LastErrorYaw = c_NotMeasured;
     float m_LastErrorPitch = c_NotMeasured;
-    float m_LastUserInput = 0.f;
+    // Last frame's reported input (consumed and the user's own), which this frame's camera turn shows (review A3).
+    float m_LastConsumedHorizontal = 0.f;
+    float m_LastConsumedVertical = 0.f;
+    float m_LastUserHorizontal = 0.f;
+    float m_LastUserVertical = 0.f;
     bool m_HasLastCamera = false; // the camera fields below are set (from the first frame after the lock)
     SVector3 m_LastCameraPosition;
     SVector3 m_LastForward;
@@ -595,6 +601,8 @@ private:
     std::atomic<uint32_t> m_LookHitsHorizontal = 0;
     std::atomic<uint32_t> m_LookHitsVertical = 0;
     std::atomic<float> m_LookUserInput = 0.f;
+    std::atomic<float> m_LookUserHorizontal = 0.f;
+    std::atomic<float> m_LookUserVertical = 0.f;
     // Sum of the deltas the detour actually returned to the game, per axis.
     std::atomic<float> m_LookConsumedHorizontal = 0.f;
     std::atomic<float> m_LookConsumedVertical = 0.f;

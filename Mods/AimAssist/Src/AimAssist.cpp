@@ -672,7 +672,7 @@ namespace {
         p_Window.m_StartPitch = p_Pose.m_Pitch;
         p_Window.m_ExpectedYaw = 0.f;
         p_Window.m_ExpectedPitch = 0.f;
-        p_Window.m_UserMoved = false;
+        p_Window.m_UserPath = 0.f;
         p_Window.m_Disturbed = false;
     }
 
@@ -693,9 +693,9 @@ namespace {
             const float s_ActualPitch = p_Pose.m_Pitch - p_Window.m_StartPitch;
             const float s_ExpectedSquared =
                 p_Window.m_ExpectedYaw * p_Window.m_ExpectedYaw + p_Window.m_ExpectedPitch * p_Window.m_ExpectedPitch;
-            const float s_MinNet = c_ProgressMinNetShare * p_Window.m_OurPath;
+            const float s_MinNet = c_ProgressMinNetShare * (p_Window.m_OurPath + p_Window.m_UserPath);
 
-            if (!p_Window.m_UserMoved && !p_Window.m_Disturbed &&
+            if (!(p_Window.m_UserPath > p_Window.m_OurPath) && !p_Window.m_Disturbed &&
                 s_ExpectedSquared >= c_ProgressMinExpectedDeg * c_ProgressMinExpectedDeg &&
                 s_ExpectedSquared >= s_MinNet * s_MinNet) {
                 const float s_Ratio =
@@ -711,11 +711,12 @@ namespace {
             BeginProgressWindow(p_Window, p_Pose);
         }
 
-        p_Window.m_ExpectedYaw += p_GainYaw * p_Look.m_ConsumedHorizontal;
-        p_Window.m_ExpectedPitch += p_GainPitch * p_Look.m_ConsumedVertical;
+        // Review A3: the user's own input turns the camera by the same gain, so it counts toward the expected turn.
+        p_Window.m_ExpectedYaw += p_GainYaw * (p_Look.m_ConsumedHorizontal + p_Look.m_UserHorizontal);
+        p_Window.m_ExpectedPitch += p_GainPitch * (p_Look.m_ConsumedVertical + p_Look.m_UserVertical);
         p_Window.m_OurPath +=
             std::hypot(p_GainYaw * p_Look.m_ConsumedHorizontal, p_GainPitch * p_Look.m_ConsumedVertical);
-        p_Window.m_UserMoved = p_Window.m_UserMoved || p_Look.m_UserInput > 0.f;
+        p_Window.m_UserPath += std::hypot(p_GainYaw * p_Look.m_UserHorizontal, p_GainPitch * p_Look.m_UserVertical);
         ++p_Window.m_Frames;
 
         return s_Verdict;
@@ -1763,7 +1764,14 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
         return HookResult<float>(HookAction::Return(), s_Value);
     }
 
+    // Review A3: the user's own input on the two names on every call while the output is live, whether or not this
+    // call adds a delta, so a hand on the mouse is accounted for instead of switching the checks off.
     StoreMax(m_LookUserInput, std::fabs(s_Value));
+
+    if (std::isfinite(s_Value)) {
+        (s_Delta->m_IsVertical ? m_LookUserVertical : m_LookUserHorizontal)
+            .fetch_add(s_Value, std::memory_order_relaxed);
+    }
 
     if (s_Delta->m_Value == 0.f || !std::isfinite(s_Delta->m_Value)) {
         return HookResult<float>(HookAction::Return(), s_Value);
@@ -1809,7 +1817,8 @@ std::optional<LookDelta> AimAssist::FindLookDelta(const ActionName& p_Name, int6
 // Game thread, once per frame: what the detour did since the last frame.
 LookFrame AimAssist::TakeLookFrame() {
     return LookFrame {
-        m_LookConsumedHorizontal.exchange(0.f), m_LookConsumedVertical.exchange(0.f), m_LookUserInput.exchange(0.f)
+        m_LookConsumedHorizontal.exchange(0.f), m_LookConsumedVertical.exchange(0.f), m_LookUserInput.exchange(0.f),
+        m_LookUserHorizontal.exchange(0.f), m_LookUserVertical.exchange(0.f)
     };
 }
 
@@ -3227,14 +3236,22 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     const float s_EnterDeg = DeadZoneDeg(c_DeadZoneEnterMetres, s_Result.m_CameraDistance, c_DeadZoneEnterDeg);
     const float s_RestartDeg = DeadZoneDeg(c_DeadZoneRestartMetres, s_Result.m_CameraDistance, c_DeadZoneRestartDeg);
 
-    // Turned away: the camera moved against last frame's error. The user's own mouse is left out (it may turn away on
-    // purpose, and it lands a frame later, so this frame's and last frame's input both count).
-    const float s_LastErrorSize = std::hypot(m_Aimbot.m_LastErrorYaw, m_Aimbot.m_LastErrorPitch);
-    const bool s_UserMoved = p_Frame.m_Look.m_UserInput > 0.f || m_Aimbot.m_LastUserInput > 0.f;
+    // Review A3: this frame's camera turn shows last frame's reported input. The user's own part is taken out of the
+    // turn, and the turned-away and oscillation counts skip a frame only when the user's part was the larger.
+    const float s_OurPart = std::hypot(
+        s_GainYaw * m_Aimbot.m_LastConsumedHorizontal, s_GainPitch * m_Aimbot.m_LastConsumedVertical
+    );
+    const float s_UserPart =
+        std::hypot(s_GainYaw * m_Aimbot.m_LastUserHorizontal, s_GainPitch * m_Aimbot.m_LastUserVertical);
+    const bool s_UserLeads = s_UserPart > s_OurPart;
 
-    if (s_LastErrorSize > s_RestartDeg && m_Aimbot.m_SentHistory != 0 && !s_UserMoved && !s_Recoil) {
-        const float s_TurnYaw = WrapDegrees(p_Pose.m_Yaw - m_Aimbot.m_LastYaw);
-        const float s_TurnPitch = p_Pose.m_Pitch - m_Aimbot.m_LastPitch;
+    // Turned away: the camera moved against last frame's error, less the user's own turn.
+    const float s_LastErrorSize = std::hypot(m_Aimbot.m_LastErrorYaw, m_Aimbot.m_LastErrorPitch);
+
+    if (s_LastErrorSize > s_RestartDeg && m_Aimbot.m_SentHistory != 0 && !s_UserLeads && !s_Recoil) {
+        const float s_TurnYaw =
+            WrapDegrees(p_Pose.m_Yaw - m_Aimbot.m_LastYaw) - s_GainYaw * m_Aimbot.m_LastUserHorizontal;
+        const float s_TurnPitch = p_Pose.m_Pitch - m_Aimbot.m_LastPitch - s_GainPitch * m_Aimbot.m_LastUserVertical;
         const float s_Along =
             (s_TurnYaw * m_Aimbot.m_LastErrorYaw + s_TurnPitch * m_Aimbot.m_LastErrorPitch) / s_LastErrorSize;
 
@@ -3253,7 +3270,7 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     // Review A1: a gain too small for this camera gives a steady shake around the head that the checks above miss
     // (its turn sums to about 0 over a window, and it never turns away 6 frames in a row).
     const float s_SignFloor = std::max(s_RestartDeg, c_OscillationFloorDeg);
-    const bool s_CountSigns = m_Aimbot.m_SentHistory != 0 && !s_UserMoved && !s_Recoil;
+    const bool s_CountSigns = m_Aimbot.m_SentHistory != 0 && !s_UserLeads && !s_Recoil;
     const int s_YawChanges = StepSignChanges(m_Aimbot.m_SignsYaw, s_ErrorYaw, s_SignFloor, s_CountSigns);
     const int s_PitchChanges = StepSignChanges(m_Aimbot.m_SignsPitch, s_ErrorPitch, s_SignFloor, s_CountSigns);
     s_Result.m_MostSignChanges = std::max({ s_Result.m_MostSignChanges, s_YawChanges, s_PitchChanges });
@@ -3303,7 +3320,10 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     m_Aimbot.m_LastPitch = p_Pose.m_Pitch;
     m_Aimbot.m_LastErrorYaw = s_ErrorYaw;
     m_Aimbot.m_LastErrorPitch = s_ErrorPitch;
-    m_Aimbot.m_LastUserInput = p_Frame.m_Look.m_UserInput;
+    m_Aimbot.m_LastConsumedHorizontal = p_Frame.m_Look.m_ConsumedHorizontal;
+    m_Aimbot.m_LastConsumedVertical = p_Frame.m_Look.m_ConsumedVertical;
+    m_Aimbot.m_LastUserHorizontal = p_Frame.m_Look.m_UserHorizontal;
+    m_Aimbot.m_LastUserVertical = p_Frame.m_Look.m_UserVertical;
     m_Aimbot.m_Status.m_Message = m_Aimbot.m_InDeadZone ? "on the head" : "tracking the head";
 
     const float s_Strength = s_Result.m_Settings.m_Strength;

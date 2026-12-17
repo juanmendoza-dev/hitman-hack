@@ -1175,6 +1175,18 @@ namespace {
         return std::isnan(p_Value) ? std::string("-") : std::format("{:.4g}{}", p_Value, p_Unit);
     }
 
+    // Render thread. "at 1.234 s (0.170 s after the loss)", or "none yet".
+    std::string DescribeNextLock(const AimbotSwitch& p_Switch) {
+        if (std::isnan(p_Switch.m_NextLockSeconds)) {
+            return "none yet";
+        }
+
+        return std::format(
+            "at {:.3f} s ({:.3f} s after the loss)", p_Switch.m_NextLockSeconds,
+            p_Switch.m_NextLockSeconds - p_Switch.m_LostSeconds
+        );
+    }
+
     // One calibration axis for the window and the log, e.g. "yaw 2.9 deg (drift 0.001 deg/frame, corrected 2.89),
     // pitch 0.01 deg, 4 pulse frames, input 45, gain -0.0645 deg per unit".
     std::string DescribeCalibration(const AxisCalibration& p_Axis, const char* p_TurnName, const char* p_CrossName) {
@@ -4029,8 +4041,8 @@ void AimAssist::DrawAimbotControls() {
         ImGui::TextUnformatted("Needs two different look names picked and u_ref measured (Look inputs above).");
     }
 
-    ImGui::TextUnformatted("While ticked: close the panel, then hold right mouse. One lock per press, on the head");
-    ImGui::TextUnformatted("nearest the crosshair inside the cone. Sliders apply from the next press.");
+    ImGui::TextUnformatted("While ticked: close the panel, then hold right mouse. It locks on the head nearest the");
+    ImGui::TextUnformatted("crosshair inside the cone. Sliders and tickboxes apply from the next press.");
     ImGui::TextUnformatted("Panic key: End (unticks Aimbot and stops any turn).");
 
     DrawClampedSlider("FOV half-angle (deg)", m_AimbotFovDeg, c_AimbotMinFovDeg, c_AimbotMaxFovDeg, "%.0f");
@@ -4049,6 +4061,21 @@ void AimAssist::DrawAimbotControls() {
         s_HardLock ? "While locked the game gets the aimbot's look value only. Let go of right mouse or press End to get"
                      " your mouse back."
                    : "Unticked: your mouse adds to the aimbot's turn (the old behaviour)."
+    );
+
+    bool s_AutoSwitch = m_AimbotAutoSwitch.load();
+
+    if (ImGui::Checkbox("Auto switch target", &s_AutoSwitch)) {
+        m_AimbotAutoSwitch.store(s_AutoSwitch);
+    }
+
+    DrawClampedSlider(
+        "Retarget delay (s)", m_AimbotRetargetDelay, c_AimbotMinRetargetDelay, c_AimbotMaxRetargetDelay, "%.2f"
+    );
+    ImGui::TextUnformatted(
+        s_AutoSwitch ? "Ticked: when the target dies or is lost, your mouse is free for the delay, then it locks the next"
+                       " one in the cone while right mouse is held (up to 10 a press)."
+                     : "Unticked: one target per press; after a kill let go and press again."
     );
 
     // Spec "Target filter": no confirmed read for hostile or civilian, so Everyone only.
@@ -4132,6 +4159,20 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
     );
     ImGui::Text("Largest look value sent in one frame: %.4g units", s_Result.m_MaxOutput);
     ImGui::Text(
+        "Auto switch: %d targets locked this press, %d switches (%d lost without a kill)", s_Result.m_Locks,
+        s_Result.m_SwitchCount, s_Result.m_LostWithoutKill
+    );
+
+    for (int i = 0; i < s_Result.m_SwitchCount && i < static_cast<int>(s_Result.m_Switches.size()); ++i) {
+        const AimbotSwitch& s_Switch = s_Result.m_Switches[i];
+
+        ImGui::Text(
+            "  %d: %s at %.2f s, next lock %s", i + 1, s_Switch.m_Reason, s_Switch.m_LostSeconds,
+            DescribeNextLock(s_Switch).c_str()
+        );
+    }
+
+    ImGui::Text(
         "Your mouse input while it ran: calibration %.4g, tracking %.4g, ignored by the hard lock %.4g. Shots seen: %d",
         s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_IgnoredMouseInput, s_Result.m_Shots
     );
@@ -4213,6 +4254,22 @@ void AimAssist::LogAimbot() {
         FormatMeasured(s_Result.m_OnHeadSeconds, " s"), s_Result.m_OnHeadFrame,
         FormatMeasured(s_Result.m_SoftStartSeconds, " s"), s_Result.m_MaxOutput
     );
+    Logger::Info(
+        "[AimAssist] auto switch {}, retarget delay {:.2f} s: {} targets locked this press, {} switches ({} lost "
+        "without a kill)",
+        s_Settings.m_AutoSwitch ? "on" : "off", s_Settings.m_RetargetDelaySeconds, s_Result.m_Locks,
+        s_Result.m_SwitchCount, s_Result.m_LostWithoutKill
+    );
+
+    for (int i = 0; i < s_Result.m_SwitchCount && i < static_cast<int>(s_Result.m_Switches.size()); ++i) {
+        const AimbotSwitch& s_Switch = s_Result.m_Switches[i];
+
+        Logger::Info(
+            "[AimAssist] switch {}: {} at {:.3f} s since the press, next lock {}", i + 1, s_Switch.m_Reason,
+            s_Switch.m_LostSeconds, DescribeNextLock(s_Switch)
+        );
+    }
+
     Logger::Info(
         "[AimAssist] calls per frame (output frames the game took, 1 = all) horizontal {} vertical {}, user mouse input "
         "that reached the game: calibration {:.4g} tracking {:.4g}, ignored by the hard lock {:.4g}, shots seen {}",

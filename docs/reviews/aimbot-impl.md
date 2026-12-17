@@ -1457,12 +1457,12 @@ Conventions: metres, seconds, world Z up; angles in degrees, yaw and pitch as th
     depend on our own turn.
   - The camera orbits 47, so turning it by 1 deg closes only ρ = 1 − (camera to 47) / (camera to head) deg of the
     error. w is divided by ρ, at most ×2. Without this the feed-forward fell short, and the dead zone switched 17 to 64
-    times in 2 s at 165 fps.
+    times in 2.7 s at 165 fps (Lead 0.75 and 1).
   - w is scaled by the Lead slider. A non-finite w is set to 0.
 - **Law:** v = k (e − g c + w) + w (was v = k (e − g c)). With Lead 0, w = 0 and the law is the old one exactly.
 - **Dead zone:** inside the zone only w is sent, which is 0 without a lead, as before. A walking target then stays
-  inside the zone instead of drifting out of it each cycle. Gating the lead off in the zone was worse: 26 to 136
-  zone changes in 2.7 s.
+  inside the zone instead of drifting out of it each cycle. Gating the lead off in the zone was worse: 22 to 127
+  zone changes in 2.7 s at Lead 1.
 - **Turned-away check:** unchanged (the feed-forward is not taken out). In the model, walk-then-stop, walk-then-reverse,
   run-then-stop and run-then-reverse at 1 to 3 frames of lag never tripped it or any other stop. Only the by-design
   total-turn stop fired, on the 10 m crossing runner.
@@ -1496,7 +1496,7 @@ same dead-zone entries. With ±1 cm of noise a frame on the foot position: 1.4 /
   - A walker that stops or reverses: largest transient miss 6 to 18 cm with Lead 1, against 4.5 to 15 cm with
     Lead 0.
   - A runner that reverses at once (an 8 m/s change in one frame): 12 to 44 cm with Lead 1, against 12 to 35 cm with
-    Lead 0. It recovers within about 0.3 s.
+    Lead 0.
   - No stops in any of these.
 
 **Ten NPCs:** table in 14.1. One press instead of ten; on the head at the kill 88 to 90% at 60 fps (was 61 to 62%),

@@ -4,7 +4,7 @@ Static, read-only analysis of a copy of `HITMAN3.exe` at `C:\Users\superCookie\p
 The SHA-256 `2856380E426639AF0F3326140CC8081CD08B943FFAB002FED2F5AEF0FDF24F8F` was checked on both the original and the copy.
 Tools: Python `pefile` for the PE, RTTI and table parsing, and MSYS2 `objdump -M intel` for disassembly. REA/Ghidra
 12.2 was opened on the copy, but its auto-analysis of the 28 MB `.text` had not finished by the time of writing, so
-nothing below comes from Ghidra output. Scripts and the full disassembly listing are in `re-work\scripts\` and
+nothing below comes from Ghidra output. All three queued Ghidra requests later failed with `java.lang.OutOfMemoryError: Java heap space`. Retrying needs a larger `GHIDRA_HEADLESS_MAXMEM` and an MCP restart, so that is left for the user to decide. Scripts and the full disassembly listing are in `re-work\scripts\` and
 `re-work\text.asm`.
 
 All addresses are **RVAs** (add the module base). Confidence labels:
@@ -19,7 +19,8 @@ buffer. What is verified: the transform format (32-byte quat+translation, parent
 the game uses to build model-space bone transforms, the global bone-name table (`head` = 7, matching
 `BoneId_Enum`), the name-to-ID lookup function, and the morpheme entity's bone-data pointer (`+0xE0`). The
 character-to-morpheme link (`+0x88`) is header-only, and `+0xE0` very likely points at the rig resource (bind pose),
-not the animated pose. Overall confidence for "head position from memory" is **inferred, not verified**.
+not the animated pose. Best lead for the live pose (verified chain, semantics inferred): morpheme entity `+0x150` →
+network instance → `[+0x18]` → QV array `+0x110` (begin) / `+0x118` (end), with a busy flag at `+0x10C`. Overall confidence for "head position from memory" is **inferred, not verified**.
 
 ## 2. Pointer chain
 
@@ -31,7 +32,8 @@ not the animated pose. Overall confidence for "head position from memory" is **i
 | ZHM5BaseCharacter -> morpheme entity | `+0x88` (ZEntityRef) / `+0x90` (interface ptr) | `TEntityRef<IMorphemeEntity>` | **Not found in code.** I searched the whole .text for `[x+0x90]`→`[r+0x58]` / `[r-0x88]` and `[x+0x88]`→`[r+0xD8]`: no hits. Access is probably through vtable calls. | header only, **unverified** |
 | ZMorphemeEntity subobjects | IMorphemeEntity `+0x88`, IBoneAnimator `+0x90` | - | RTTI complete-object locators for `.?AVZMorphemeEntity@@`: vtables `0x1F3EBB8` (offset 0x88) and `0x1F3EB88` (offset 0x90); primary vtable `0x1F3EC80` | **verified in code** (RTTI data) |
 | ZMorphemeEntity -> bone data | `+0xE0` (`m_BoneAnimatorInfo.m_pBoneData`) | `ZAnimationBoneData*` (RTTI vtable `0x1F12268`) | IBoneAnimator slot 4 `0xFE5510`: `movups [rcx+0x50],xmm0`... copies 0x48 bytes into this+0x50 (this = base+0x90 → base+0xE0). Slot 1 `0xFE4FF1`: `mov rax,[rcx+0x50]`, then uses it as bone data. | **verified in code** |
-| ZMorphemeEntity -> network instance | `+0x150` | `ZMorphemeNetworkInstance*` | `0xFE5478 mov rcx,[rcx+0xC0]` (this+0xC0 = base+0x150) | verified in code (semantics inferred from the header) |
+| ZMorphemeEntity -> network instance | `+0x150` | `ZMorphemeNetworkInstance*` (RTTI vtable `0x1F37370`) | IMorphemeEntity slot 6 (`0x1F3EBB8+0x30` → `0xFE46A0`): `mov rax,[rcx+0xC8]; ret` (this = base+0x88 → base+0x150). The animator calls it at `0xFE50A7..0xFE50AF`: `mov rax,[rsi-8]; lea rcx,[rsi-8]; call [rax+0x30]`. Also `0xFE5478 mov rcx,[rcx+0xC0]` from the 0x90 subobject. | **verified in code** |
+| network instance -> live pose (lead) | `[net+0x18]` = X; X`+0x10C` busy flag (spins while ==1); X`+0x110`/`+0x118` = begin/end of a 32-byte QV array; X`+0x120`/`+0x128` = a second array | `0xFE50BE mov rcx,[rax+0x18]`; `0xFE50C2..0xFE50CB` spin; `0xFE50CD/0xFE50D4` begin/end, `sar rax,5`; `0xFE5225..0xFE527B` copies element `[count]`; `0xFE529B/0xFE52AF` `+0x120/+0x128` → `0xFBA1D0` | offsets **verified in code**. That this is the **current animated local pose, per NPC** is **inferred** (each NPC has its own morpheme entity, and this is what the animator copies into the output pose). |
 | ZAnimationBoneData -> pose | `+0xA0` (pose object A), `+0xC0` (pose object B) | `ZAnimationBonePose` (RTTI vtable `0x1F122E8`) | ctor `0xE731C0`: rig object at `+0x68` (vtable `0x1F12108` = `ZAnimationRig`), pose vtables written at rig+0x38 and rig+0x58 | **verified in code** |
 | pose -> transforms | pose `+0x08` = `QV*`, pose `+0x10` = `uint32 count`, pose `+0x19` = byte flag | 32-byte entries | `0xFE5020..0xFE506D`: `mov rdx,[rdx+0xA8]` (src transforms), `mov r8d,[rdi+0xB0]` (count), `shl r8,5`, memcpy, then copies entry `[count]` too | **verified in code** |
 
@@ -40,7 +42,8 @@ pose (`inferred`). Reasons: a `ZAnimationBoneDataInstaller` class exists (resour
 resource id at `+0x1B0`, and the animator at `0xFE4FD0` treats it as a *source*. It copies the bone data's pose into a
 **caller-supplied output pose** (`r8`), or, when the morpheme network is running, copies the network's output
 (`[net+0x18]` → `+0x110/+0x118` begin/end, 32-byte stride) into that output. The live per-NPC pose is that output
-buffer. **I did not find who owns it.** That is the missing link.
+buffer. **I did not find who owns it.** That output buffer is not needed if the network buffer above can be read directly
+(inferred).
 
 ## 3. Bone array layout
 
@@ -60,7 +63,8 @@ buffer. **I did not find who owns it.** That is the missing link.
 (`ZGlobalBoneRegistry`, singleton at **`0x316C5E0`**) by the ctor loop at `0xE70F48`:
 `lea rbx,[0x1CDD600]; mov [r15+0xB8],0; mov edi,0x90; loop: call 0xE71570(reg, name)`. The registry hashes
 lower-cased names with FNV-1a (`0x811C9DC5` / `0x1000193`). Table A order equals `BoneId_Enum` in the SDK exactly
-(0 ground ... 7 head ... 140 head_attacher, 143 pistol_holster_attacher): **verified in data**. "ID == table index"
+(0 ground ... 7 head ... 140 head_attacher, 143 pistol_holster_attacher). All 144 entries were diffed by script; the only
+differences are naming style (e.g. `luparmtwist` = `LEFT_UPPER_ARM_TWIST`, `fa_jaw` = `JAW`). **Verified in data.** "ID == table index"
 is **inferred**: the counter at `+0xB8` starts at 0, and I did not read the line that assigns the ID.
 
 | bone | global ID (table A / `BoneId_Enum`) |
@@ -88,7 +92,9 @@ this map.** So the index for head in the live array is **unknown**. 7 is the ID 
 
 **Runtime name → ID:** `GetBoneID` at `0xE71000`, `int32 (ZGlobalBoneRegistry* reg /*0x316C5E0*/, const ZString* name)`.
 It takes a lock at reg+8, looks up the hash map at reg+0x58 and returns `entry+0x10` or `-1`
-(**verified in code**). `ZActorBoneAttachEntity` calls it exactly this way (`0x50F716..0x50F726`), then passes the ID to
+(**verified in code**). A `char*` overload is at `0xE71070` (same lock, hashes the C string directly). **It takes a
+lock** (`call [0x1B65518]` at reg+8, probably `EnterCriticalSection`: inferred), so it is a game call, not a plain
+read. Resolve IDs once at load, not per frame. `ZActorBoneAttachEntity` calls it exactly this way (`0x50F716..0x50F726`), then passes the ID to
 a vfunc on the actor (`[vtbl+0x3A8]`, detach `+0x3B0`). So an actor can resolve a **global ID** internally, which
 means the remap exists somewhere behind that vfunc (`inferred`).
 
@@ -158,8 +164,24 @@ a +8 shift in 3.280.
 z about +1.55..1.75 m above the feet when standing, about +1.1..1.3 m when seated. Failure: zeros, NaN, values
 over 1e4, or the same value for every bone.
 
+**Self-checking probe for the static chain** (read-only, game thread, each line passes or fails on its own; RVAs
+from this exe):
+```
+iface = *(void**)(actor + 0x90);       check *(uintptr*)iface == base + 0x1F3EBB8   // IMorphemeEntity vtable
+ent   = iface - 0x88;                  check *(uintptr*)ent   == base + 0x1F3EC80   // ZMorphemeEntity primary vtable
+                                       check *(uintptr*)(actor + 0x88) - 8 == ent   // ZEntityRef m_pObj = base+8 (SDK rule)
+net   = *(void**)(ent + 0x150);        check *(uintptr*)net   == base + 0x1F37370   // ZMorphemeNetworkInstance
+bd    = *(void**)(ent + 0xE0);         check *(uintptr*)bd    == base + 0x1F12268   // ZAnimationBoneData
+X     = *(void**)(net + 0x18);         print *(int*)(X+0x10C); n = (*(X+0x118) - *(X+0x110)) / 32
+print n and *(uint32*)(bd+0xB0)        // expect equal-ish bone counts, ~100-200
+```
+If `*(int*)(X+0x10C) == 1`, skip the frame (another thread is writing; the torn-read guard is inferred). Then print
+QV `[i]` for small i on one NPC across a few frames: rotations should be unit quaternions, translations small
+(< 1 m) because they are parent-relative.
+
 **Probe that is safe now** (read-only, from a game-thread SDK callback): call `GetBoneID(base+0x316C5E0, "head")` and
-print the result. Expect `7`, and `-1` for a junk name. That confirms the registry address and the enum mapping.
+print the result. Expect `7`, and `-1` for a junk name. This calls game code and takes the registry lock: do it once,
+not per frame. That confirms the registry address and the enum mapping.
 
 ## 8. What I did not verify
 
@@ -171,5 +193,11 @@ print the result. Expect `7`, and `-1` for a junk name. That confirms the regist
 - That `ZAnimationBoneData` is the rig resource (inferred).
 - The meaning of the extra transform at index `count`, and of name table B.
 - Behaviour for dead, ragdolled, culled or far-away NPCs (Q4): not reached.
+- Note on the vtable dump at `0x1F12108`: `ZAnimationRig`'s vtable has one slot. The entries from `0x1F12128` on are
+  `ZGlobalBoneRegistry` (its dtor frees 0x200C8 bytes, `0xE70F90`).
+- Only 12 of the 51 call sites of `0xE70320` were looked at (all in the hero post-processor `0x312000-0x318000`).
+  The rest may include a generic NPC bone-position user, and a generic one would answer gaps 1 and 2.
+- Q4 (threading, null and stale cases) was only partly answered: `ZActor+0x10B8` can be null (verified). The busy flag
+  exists (verified). Thread ownership of the morpheme update was not traced.
 - Q6 (seated pose): not reached. Morpheme output is the animated local pose, so composing it would show seated
   heads lower (inferred). That depends on gap 1.

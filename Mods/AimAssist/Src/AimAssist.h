@@ -607,7 +607,7 @@ private:
     bool LockTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     bool PickTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     bool StepWaiting(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
-    void RelockTarget(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
+    void RelockTarget(const CameraPose& p_Pose);
     void LoseTarget(
         const char* p_Reason, const char* p_StopReason, bool p_Killed, std::chrono::steady_clock::time_point p_Now
     );

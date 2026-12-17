@@ -3411,7 +3411,7 @@ bool AimAssist::StepWaiting(
         return false;
     }
 
-    RelockTarget(p_Pose, p_Now);
+    RelockTarget(p_Pose);
     return true;
 }
 
@@ -3420,7 +3420,7 @@ bool AimAssist::StepWaiting(
 // turn (from this forward), the camera-jump history (the user's mouse moved the camera while waiting), the turned-away,
 // oscillation and dead-zone state, the progress window and the soft start. Press-wide state stays: the press time, the
 // aim-in watch, the settings, the shot count.
-void AimAssist::RelockTarget(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now) {
+void AimAssist::RelockTarget(const CameraPose& p_Pose) {
     AimbotRun& s_Run = m_Aimbot;
 
     s_Run.m_Status.m_Phase = AimbotPhase::Tracking;

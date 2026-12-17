@@ -127,6 +127,8 @@ Open decisions and next steps:
    Agent 2 reviewed it (`docs/reviews/aimbot.md`): FIX THEN OK, A1 and A2 High, A3 to A5 Medium, A6/A7 Low. Safe to install for the first test steps with conditions (FOV 5 deg or more, no scope/precision aim/sensitivity change between presses in one scene). Fix prompt: `docs/handoff-prompts/agent-1-aimbot-fixes.md`. Idea parked: spinbot (needs research task first, see chat).
    2026-12-17 first in-game test: aimbot installed (backup `Retail\AimAssist.dll.bak-aimtest`). User feedback: lock-on is slow, and the mouse can still pull the view off the head. Fix prompt: `docs/handoff-prompts/agent-1-aimbot-hard-lock.md` (hard lock = replace the user's look value while locked, faster lock, lock speed slider).
 
+10. 2026-12-17: hard lock build installed and tested by the user (backup `Retail\AimAssist.dll.bak-prehardlock`). Feels good, but seated NPCs get missed (head = foot + 1.65 m). User wants bone ESP too, so both need real bone data. Dumpspace has no Glacier games; the Nexus Dual Wield write-up has no usable offsets (3.280 only). User skipped the `CalculateBounds` probe. REA (`github.com/morluto/rea`) installed for Claude Code 2026-12-17 (MCP + skill, config backup `~/.claude.json.rea.backup`); it still needs JDK 25+ and Ghidra 12.2+ (user to set up). Research prompt: `docs/handoff-prompts/agent-1-bone-research.md` (static analysis on a copy of the exe, about 120 tool calls, deliverable `docs/specs/bone-data-research.md`). Agent 2 skipped for the research (read-only); needed for the bone read that follows.
+
 ## Environment (as of 2026-12-16)
 
 - OS: Windows 11. Editor: VS Code. Compiler: Visual Studio 2026 Community (MSVC 14.50, Windows SDK 10.0.26100).

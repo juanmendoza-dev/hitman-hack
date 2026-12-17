@@ -124,6 +124,7 @@ Open decisions and next steps:
    its end, includes a target-filter UI option). Next: Agent 1 builds it on branch `aimbot` (prompt
    `docs/handoff-prompts/agent-1-aimbot.md`), then Agent 2 reviews, then install and test.
    Update: Agent 1 built it (branch `aimbot`, `1d783e49..3585b1ee`, report `docs/reviews/aimbot-impl.md`). Agent 2 prompt: `docs/handoff-prompts/agent-2-aimbot.md`.
+   Agent 2 reviewed it (`docs/reviews/aimbot.md`): FIX THEN OK, A1 and A2 High, A3 to A5 Medium, A6/A7 Low. Safe to install for the first test steps with conditions (FOV 5 deg or more, no scope/precision aim/sensitivity change between presses in one scene). Fix prompt: `docs/handoff-prompts/agent-1-aimbot-fixes.md`. Idea parked: spinbot (needs research task first, see chat).
 
 ## Environment (as of 2026-12-16)
 

@@ -31,8 +31,12 @@ Three Mediums and two Lows can ride along.
 standing NPC) before the fixes? Yes**, with four conditions:
 
 1. Keep the FOV slider at 5 deg or more (A4).
-2. Within one scene, don't switch to a scoped weapon, don't use precision aim (Shift), and don't change mouse
-   sensitivity or invert Y in the options between presses (A1). Loading a new scene clears the cached gain.
+2. Within one scene, don't do any of these between presses (A1):
+   - switch to a scoped weapon;
+   - use the precision-aim key (it's `hold(cb,precisionaim)` in the exe, so it's whatever Options > Controls says);
+   - change mouse sensitivity or invert Y in the options.
+
+   Loading a new scene clears the cached gain.
 3. If the view shakes, let go of right mouse. That ends it at once. End also works.
 4. Firing in step 4 is fine. At worst the press stops and the next press measures the gain again (A2). The dump
    after the shot is useful evidence.
@@ -61,20 +65,32 @@ Why that is safe:
 **What goes wrong.** The 0.5 deg-a-frame cap (review F1) is in units of the gain the loop uses, not the camera's real
 gain. If the real gain is r times the gain used, one frame of output turns the camera up to 0.5·r deg, and the loop
 gain becomes k·r. With the measured latency (L = 2), a P loop whose output hits the clamp goes into a limit cycle once
-k·r·ρ is above about 1. That happens at r ≥ about 3.3 at the default strength 0.3, and at r ≥ about 1.7 at strength
-0.6.
+k·ρ·r is above about 1.
 
-**The model.** My scratch port of `StepTracking` (dead zone, turned-away check, 30-frame window, camera-jump check)
-gave these results:
+ρ = 1 − b/d is the orbit factor: b is the camera's distance behind its pivot near 47 (4.1 m in the probe dump, likely
+less when aiming), and d is the camera-to-head distance. So the risk is mainly at range:
+
+- **10 m NPC:** ρ is about 0.71, and both cases below are damped.
+- **30 to 50 m:** ρ is about 0.88 to 0.92. The shake starts at r ≥ about 3.6 at the default strength 0.3, and at
+  r ≥ about 1.8 at strength 0.6.
+- **A closer aim-in camera** (smaller b) raises ρ, which moves the risk to shorter range.
+
+**The model.** My scratch port of `StepTracking` has the dead zone, turned-away check, 30-frame window and
+camera-jump check. ρ is applied to the error only; the camera turn, which feeds the progress ratio, still sees the
+full r. Results with b = 4.1 m and the NPC 30 or 50 m from 47:
 
 | Real gain / gain used | Strength | Error at the lock | Steady state | Stop that fired |
 |---|---|---|---|---|
-| 4× | 0.3 | 1 deg | 6-frame cycle, error ±2 deg, 2 deg of real turn a frame | none in 600 frames |
+| 4× | 0.3 | 1 deg | cycle of about 6 frames, error up to ±1.8 deg, 2 deg of real turn a frame | none in 600 frames |
 | 4× | 0.3 | 5 deg | same | "gain no longer fits" at frame 30 (ratio 4) |
-| 2× | 0.6 | 1 or 5 deg | error ±1 deg, 1 deg a frame | none: ratio 2 is inside the 0.4 to 2.5 band |
+| 2× | 0.6 | 1 or 5 deg | error up to ±0.9 deg, 1 deg a frame | none: ratio 2 is inside the 0.4 to 2.5 band |
 | 3× | 0.3 | 1 deg | damped, converges | none needed |
 
+At 10 m (ρ 0.71) the 4×/0.3 and 2×/0.6 rows are damped. The 4×/0.3 row with a 5 deg start still stops at frame 30.
 A 6-frame cycle is about 27 Hz at 165 fps and 10 Hz at 60 fps.
+
+In the idealised model the output hits exactly 0 for one frame in each half-cycle (−7.8, −7.8, 0, +7.8, +7.8, 0).
+The oscillation stop below has to allow for that.
 
 **Why each stop misses it:**
 
@@ -100,8 +116,13 @@ by about 17% within 0.1 s, inside a single aim-in.
 
 **Fix:**
 
-- Add an oscillation stop: on either axis, the output changes sign 4 or more times in 12 frames while the error is
-  outside the restart bound. It stops the press and drops the cache.
+- Add an oscillation stop. It fires when either axis changes sign 4 or more times in 12 frames while the error is
+  outside the restart bound, and it stops the press and drops the cache. To count a sign change:
+  - compare with the last non-zero output, or count error sign changes instead;
+  - skip dead-zone frames without resetting the count.
+
+  Agent 1 should show that it fires on the 4×/0.3 and 2×/0.6 rows at 50 m, and stays quiet on the walking-target
+  sweeps from report section 3.
 - On a press that uses the cached gain, close the first progress window after 10 frames.
 - Cap the upper ratio at min(2.5, 0.9 / k).
 - Optionally, drop the cache on a frame gap (pause or options), or key it to the camera FOV.
@@ -191,8 +212,10 @@ reason ("left the cone") also points the user the wrong way.
 n+2. Agent 1 reads that as "taken by the game before n+1" (report section 3).
 
 The likeliest order behind that is that the game reads the look action early in its next tick, before our
-`OnFrameUpdate`. If it read the value late in tick n, the camera would most likely have shown it on n+1. That makes the age at the read about one whole frame. The stamp is the frame's start time, and the
-lifetime is 1.5 × the smoothed frame time. So the margin is half a frame: any frame about 1.5× longer than the
+`OnFrameUpdate`. If it read the value late in tick n, the camera would most likely have shown it on n+1.
+
+That makes the age at the read about one whole frame. The stamp is the frame's start time, and the lifetime is 1.5 ×
+the smoothed frame time. So the margin is half a frame: any frame about 1.5× longer than the
 average drops that frame's delta. At an uncapped 165 fps that will happen now and then.
 
 **What follows:**
@@ -513,8 +536,8 @@ afterwards.
 - **5a. Small FOV (A4).** Load a new scene. Set the FOV to 2 deg and press on an NPC right at the crosshair. Expected
   today: "stopped: target left the cone" during the calibration. Set it back to 15.
 - **5b. Modes (A1).** Only after A1 is fixed, or with your finger ready to let go: get the gain cached with the
-  pistol, then press with precision aim (Shift) or a scoped rifle on an NPC. Then go back to the pistol and press
-  again. Note any shake, the stop reason and the ratio.
+  pistol, then press with the precision-aim key held, or with a scoped rifle, on an NPC 30 m or more away. Then go
+  back to the pistol and press again. Note any shake, the stop reason and the ratio.
 - **5c. Options (A1).** Pause, change mouse sensitivity in the options, resume and press. Note whether it stops with
   "gain no longer fits" and whether the next press measures again. Same for invert Y: expect a stop, then a new
   measurement.

@@ -332,6 +332,7 @@ enum class AimbotPhase : uint32_t {
     Settling,
     Calibrating,
     Tracking,
+    Waiting, // fight tracking: the target was lost, nothing is sent, the next one is picked after the retarget delay
     Stopped,
 };
 
@@ -343,6 +344,19 @@ struct AimbotSettings {
     float m_HeadHeight = 1.65f; // metres above the foot
     bool m_HardLock = true; // while locked, the game gets our look value only, not the user's
     float m_LockSpeed = 720.f; // most the tracking turns the camera, deg/s
+    bool m_AutoSwitch = true; // fight tracking: a lost target doesn't end the press, the next one is picked
+    float m_RetargetDelaySeconds = 0.15f; // from losing a target to looking for the next one
+};
+
+// Fight tracking: at most this many targets locked in one press (the first included), so the total turn of a press stays
+// bounded (each target has its own 2x FOV + 20 deg cap).
+constexpr int c_AimbotMaxLocksPerPress = 10;
+
+// One lost target in a press with auto switch. Seconds from the press, NaN = not yet.
+struct AimbotSwitch {
+    const char* m_Reason = ""; // string literal
+    float m_LostSeconds = std::numeric_limits<float>::quiet_NaN();
+    float m_NextLockSeconds = std::numeric_limits<float>::quiet_NaN();
 };
 
 // The look gain kept between presses (spec: measured on the first press of a scene). Game thread only; a copy goes
@@ -404,6 +418,12 @@ struct AimbotResult {
     float m_CallsPerFrameHorizontal = c_NotMeasured;
     float m_CallsPerFrameVertical = c_NotMeasured;
     float m_Seconds = 0.f; // since the press
+    // Fight tracking: targets locked this press (the first included), the lost ones in order, and the lost ones that
+    // weren't kills (capped, c_AimbotMaxLostWithoutKill).
+    int m_Locks = 0;
+    int m_SwitchCount = 0;
+    std::array<AimbotSwitch, c_AimbotMaxLocksPerPress> m_Switches {};
+    int m_LostWithoutKill = 0;
 };
 
 struct AimbotStatus {
@@ -448,6 +468,7 @@ struct AimbotRun {
     ProgressWindow m_Progress;
     uintptr_t m_TargetId = 0; // compared only, see ActorSample
     SVector3 m_TargetFoot; // last frame's
+    std::chrono::steady_clock::time_point m_LostTime; // fight tracking: when the last target was lost (Waiting)
     SVector3 m_StartForward; // at the lock
     float m_LastYaw = c_NotMeasured; // last frame's camera and errors, for the turned-away check
     float m_LastPitch = c_NotMeasured;
@@ -562,6 +583,12 @@ private:
     void StartAimbot(std::chrono::steady_clock::time_point p_Now);
     void StepAimbot(const FrameInput& p_Frame);
     bool LockTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
+    bool PickTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
+    bool StepWaiting(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
+    void RelockTarget(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now);
+    void LoseTarget(
+        const char* p_Reason, const char* p_StopReason, bool p_Killed, std::chrono::steady_clock::time_point p_Now
+    );
     bool UpdateLockedTarget(
         const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
     );
@@ -638,6 +665,8 @@ private:
     std::atomic<float> m_AimbotHeadHeight = 1.65f;
     std::atomic<bool> m_AimbotHardLock = true; // the user asked for it on; does nothing while the aimbot is off
     std::atomic<float> m_AimbotLockSpeed = 720.f;
+    std::atomic<bool> m_AimbotAutoSwitch = true; // like the other toggles, never saved
+    std::atomic<float> m_AimbotRetargetDelay = 0.15f;
     std::atomic<bool> m_CheckActorType = false;
     std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
     // The vertical render FOV, read on the render thread in OnDraw3D (as the probe reads it) for the game thread.

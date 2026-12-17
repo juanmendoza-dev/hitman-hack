@@ -174,6 +174,11 @@ namespace {
     // A locked target that moves further than this in one frame was replaced or respawned: stop.
     constexpr float c_AimbotMaxTargetStep = 2.f;
     constexpr float c_AimbotLostConeFactor = 2.f;
+    // Fight tracking: losses that weren't kills (vanished, out of range, too close, left the cone) allowed in one press
+    // before it stops, and the retarget delay slider (s).
+    constexpr int c_AimbotMaxLostWithoutKill = 3;
+    constexpr float c_AimbotMinRetargetDelay = 0.f;
+    constexpr float c_AimbotMaxRetargetDelay = 0.5f;
     // Review A4: the calibration pulses turn the camera 3 to 5 deg one way, so while calibrating, and until tracking
     // first brings the head back inside 2x FOV (at most 0.5 s), the cone is at least FOV + 10 deg.
     constexpr float c_CalibrationConeMarginDeg = 10.f;
@@ -458,7 +463,7 @@ namespace {
 
     bool IsAimbotActive(AimbotPhase p_Phase) {
         return p_Phase == AimbotPhase::Settling || p_Phase == AimbotPhase::Calibrating ||
-            p_Phase == AimbotPhase::Tracking;
+            p_Phase == AimbotPhase::Tracking || p_Phase == AimbotPhase::Waiting;
     }
 
     const char* AimbotPhaseName(AimbotPhase p_Phase) {
@@ -466,6 +471,7 @@ namespace {
             case AimbotPhase::Settling: return "settling";
             case AimbotPhase::Calibrating: return "calibrating";
             case AimbotPhase::Tracking: return "tracking";
+            case AimbotPhase::Waiting: return "waiting";
             case AimbotPhase::Stopped: return "stopped";
             default: return "idle";
         }
@@ -3131,7 +3137,7 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
         m_GainCache.m_HorizontalSlot == s_Horizontal && m_GainCache.m_VerticalSlot == s_Vertical;
     s_Result.m_Settings = AimbotSettings {
         m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load(),
-        m_AimbotHardLock.load(), m_AimbotLockSpeed.load()
+        m_AimbotHardLock.load(), m_AimbotLockSpeed.load(), m_AimbotAutoSwitch.load(), m_AimbotRetargetDelay.load()
     };
     m_Aimbot.m_Settle.m_PreviousForward = s_Pose->m_Forward;
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
@@ -3186,6 +3192,9 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
             return;
         }
     }
+    else if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Waiting && !StepWaiting(*s_Pose, s_PlayerFoot, p_Frame.m_Now)) {
+        return;
+    }
 
     if (!UpdateLockedTarget(*s_Pose, s_PlayerFoot, p_Frame.m_Now)) {
         return;
@@ -3217,41 +3226,18 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
     }
 }
 
-// Game thread, once per press. Picks the target from a fresh actor pass, then uses the cached gain if StartAimbot found
-// one for the same two look names (its render FOV is checked when the aim-in is over, StepAimIn), else starts the
-// calibration. False when it stopped the press.
+// Game thread, the press's first lock. Picks the target (PickTarget), then uses the cached gain if StartAimbot found one
+// for the same two look names (its render FOV is checked when the aim-in is over, StepAimIn), else starts the
+// calibration. False when nothing was locked (the press stopped, or waits for a target).
 bool AimAssist::LockTarget(
     const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
 ) {
     AimbotStatus& s_Status = m_Aimbot.m_Status;
     AimbotResult& s_Result = s_Status.m_Result;
 
-    CollectActors(s_Result.m_Settings.m_Range, m_ActorFrame);
-
-    if (!m_ActorFrame.m_Valid) {
-        StopAimbot("no target", m_ActorFrame.m_Problem);
+    if (!PickTarget(p_Pose, p_PlayerFoot, p_Now)) {
         return false;
     }
-
-    // CollectActors read the player again; use the same position for the whole frame.
-    m_ActorFrame.m_PlayerFoot = p_PlayerFoot;
-
-    const TargetChoice s_Choice = ChooseTarget(m_ActorFrame, p_Pose, s_Result.m_Settings);
-    s_Result.m_Candidates = s_Choice.m_Candidates;
-
-    if (!s_Choice.m_Actor) {
-        StopAimbot("no target", "no living NPC inside the FOV cone and range");
-        return false;
-    }
-
-    m_Aimbot.m_TargetId = s_Choice.m_Actor->m_Id;
-    m_Aimbot.m_TargetFoot = s_Choice.m_Actor->m_Foot;
-    m_Aimbot.m_StartForward = p_Pose.m_Forward;
-    s_Result.m_LockFrame = m_Aimbot.m_PressFrames;
-    s_Result.m_LockSeconds = std::chrono::duration<float>(p_Now - m_Aimbot.m_PressTime).count();
-    s_Result.m_LockAngle = s_Choice.m_Angle;
-    s_Result.m_LockDistance = s_Choice.m_Distance;
-    s_Status.m_HasTarget = true;
 
     if (m_Aimbot.m_Cached) {
         s_Result.m_GainYaw = m_GainCache.m_Yaw;
@@ -3274,6 +3260,171 @@ bool AimAssist::LockTarget(
     BeginCalibrationRun(m_Aimbot.m_Calibration, p_Pose, s_Result.m_URef);
     RestartCalibrationStage(m_Aimbot.m_Calibration, CalibrationStage::Quiet, p_Pose);
     return true;
+}
+
+// Game thread, for the press's first lock and every re-lock (fight tracking). A fresh actor pass (CollectActors: one
+// bounded pass, at most 500 entries) and the spec's pick (ChooseTarget). No candidate: with auto switch the press waits
+// for one (Waiting, nothing sent, the user's mouse works), else it stops ("no target"). False when nothing was locked.
+bool AimAssist::PickTarget(
+    const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
+) {
+    AimbotStatus& s_Status = m_Aimbot.m_Status;
+    AimbotResult& s_Result = s_Status.m_Result;
+
+    CollectActors(s_Result.m_Settings.m_Range, m_ActorFrame);
+
+    const char* s_Problem = m_ActorFrame.m_Problem;
+    TargetChoice s_Choice;
+
+    if (m_ActorFrame.m_Valid) {
+        // CollectActors read the player again; use the same position for the whole frame.
+        m_ActorFrame.m_PlayerFoot = p_PlayerFoot;
+        s_Choice = ChooseTarget(m_ActorFrame, p_Pose, s_Result.m_Settings);
+        s_Problem = "no living NPC inside the FOV cone and range";
+    }
+
+    s_Result.m_Candidates = s_Choice.m_Candidates;
+
+    if (!s_Choice.m_Actor) {
+        if (!s_Result.m_Settings.m_AutoSwitch) {
+            StopAimbot("no target", s_Problem);
+            return false;
+        }
+
+        s_Status.m_Phase = AimbotPhase::Waiting;
+        s_Status.m_Message = "no target yet, your mouse is free";
+        s_Status.m_Detail = s_Problem;
+        return false;
+    }
+
+    const float s_SincePress = std::chrono::duration<float>(p_Now - m_Aimbot.m_PressTime).count();
+
+    m_Aimbot.m_TargetId = s_Choice.m_Actor->m_Id;
+    m_Aimbot.m_TargetFoot = s_Choice.m_Actor->m_Foot;
+    m_Aimbot.m_StartForward = p_Pose.m_Forward;
+
+    if (s_Result.m_Locks == 0) {
+        s_Result.m_LockFrame = m_Aimbot.m_PressFrames;
+        s_Result.m_LockSeconds = s_SincePress;
+    }
+    else if (s_Result.m_SwitchCount > 0) {
+        s_Result.m_Switches[s_Result.m_SwitchCount - 1].m_NextLockSeconds = s_SincePress;
+    }
+
+    ++s_Result.m_Locks;
+    s_Result.m_LockAngle = s_Choice.m_Angle;
+    s_Result.m_LockDistance = s_Choice.m_Distance;
+    s_Status.m_HasTarget = true;
+    return true;
+}
+
+// Game thread, every frame of Waiting (fight tracking). Nothing is sent: the output was cleared when the target was lost,
+// so the user's own mouse works. After the retarget delay, one actor pass a frame looks for the next target by the
+// press's rule. True when a target was locked this frame; tracking then goes on in the same frame.
+bool AimAssist::StepWaiting(
+    const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
+) {
+    const AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+
+    // No lock yet this press (auto switch, nothing in the cone at the press): the first lock, with its gain choice.
+    if (s_Result.m_Locks == 0) {
+        return LockTarget(p_Pose, p_PlayerFoot, p_Now);
+    }
+
+    const std::chrono::duration<float> s_Delay(s_Result.m_Settings.m_RetargetDelaySeconds);
+
+    if (p_Now - m_Aimbot.m_LostTime < s_Delay) {
+        m_Aimbot.m_Status.m_Message = "retarget delay";
+        return false;
+    }
+
+    if (!PickTarget(p_Pose, p_PlayerFoot, p_Now)) {
+        return false;
+    }
+
+    RelockTarget(p_Pose, p_Now);
+    return true;
+}
+
+// Game thread, fight tracking: a new target was just picked (PickTarget) in a press that already had one. The gain the
+// press used (cached or measured) is kept. What belonged to the last target starts over as on a fresh lock: the total
+// turn (from this forward), the camera-jump history (the user's mouse moved the camera while waiting), the turned-away,
+// oscillation and dead-zone state, the progress window and the soft start. Press-wide state stays: the press time, the
+// aim-in watch, the settings, the shot count.
+void AimAssist::RelockTarget(const CameraPose& p_Pose, std::chrono::steady_clock::time_point p_Now) {
+    AimbotRun& s_Run = m_Aimbot;
+
+    s_Run.m_Status.m_Phase = AimbotPhase::Tracking;
+    s_Run.m_Status.m_Message = "tracking the head";
+    s_Run.m_Status.m_Detail = "";
+    s_Run.m_WideCone = false;
+    s_Run.m_Verified = false;
+    s_Run.m_VerifyStartYaw = p_Pose.m_Yaw;
+    s_Run.m_VerifyStartPitch = p_Pose.m_Pitch;
+    s_Run.m_VerifyExpectedYaw = 0.f;
+    s_Run.m_VerifyExpectedPitch = 0.f;
+    s_Run.m_HasLastCamera = false;
+    s_Run.m_LastExpectedTurns = {};
+    s_Run.m_LastYaw = c_NotMeasured;
+    s_Run.m_LastPitch = c_NotMeasured;
+    s_Run.m_LastErrorYaw = c_NotMeasured;
+    s_Run.m_LastErrorPitch = c_NotMeasured;
+    s_Run.m_LastConsumedHorizontal = 0.f;
+    s_Run.m_LastConsumedVertical = 0.f;
+    s_Run.m_LastUserHorizontal = 0.f;
+    s_Run.m_LastUserVertical = 0.f;
+    s_Run.m_SentHistory = 0;
+    s_Run.m_AwayFrames = 0;
+    s_Run.m_SignsYaw = SignChanges {};
+    s_Run.m_SignsPitch = SignChanges {};
+    s_Run.m_InDeadZone = false;
+    BeginProgressWindow(s_Run.m_Progress, p_Pose, c_FirstProgressFrames);
+}
+
+// Game thread, from UpdateLockedTarget: the locked target died, vanished, left the range or left the cone. Spec v1, and
+// with auto switch off or before the gain is known (calibrating): stop for this press. Auto switch: the output is
+// cleared at once (the user's mouse is back), and the press waits (Waiting) and picks the next target after the
+// retarget delay. Caps: c_AimbotMaxLocksPerPress targets a press, c_AimbotMaxLostWithoutKill losses that weren't kills.
+void AimAssist::LoseTarget(
+    const char* p_Reason, const char* p_StopReason, bool p_Killed, std::chrono::steady_clock::time_point p_Now
+) {
+    AimbotRun& s_Run = m_Aimbot;
+    AimbotResult& s_Result = s_Run.m_Status.m_Result;
+
+    if (!s_Result.m_Settings.m_AutoSwitch || s_Run.m_Status.m_Phase != AimbotPhase::Tracking) {
+        StopAimbot(p_StopReason);
+        return;
+    }
+
+    if (s_Result.m_Locks >= c_AimbotMaxLocksPerPress) {
+        StopAimbot(p_StopReason, "auto switch: 10 targets in this press, let go and press again");
+        return;
+    }
+
+    if (!p_Killed && s_Result.m_LostWithoutKill >= c_AimbotMaxLostWithoutKill) {
+        StopAimbot(p_StopReason, "auto switch: 3 targets lost without a kill in this press, let go and press again");
+        return;
+    }
+
+    ClearLookOutput();
+
+    if (!p_Killed) {
+        ++s_Result.m_LostWithoutKill;
+    }
+
+    if (s_Result.m_SwitchCount < static_cast<int>(s_Result.m_Switches.size())) {
+        AimbotSwitch& s_Switch = s_Result.m_Switches[s_Result.m_SwitchCount++];
+        s_Switch.m_Reason = p_Reason;
+        s_Switch.m_LostSeconds = std::chrono::duration<float>(p_Now - s_Run.m_PressTime).count();
+    }
+
+    s_Run.m_Status.m_Phase = AimbotPhase::Waiting;
+    s_Run.m_Status.m_Message = "retarget delay";
+    s_Run.m_Status.m_Detail = p_Reason;
+    s_Run.m_Status.m_HasTarget = false;
+    s_Run.m_TargetId = 0;
+    s_Run.m_LostTime = p_Now;
+    s_Run.m_HasLastCamera = false;
 }
 
 // Game thread, every frame of a press. The cutscene backstop: camera far from 47 in every phase; from the first frame
@@ -3401,7 +3552,13 @@ bool AimAssist::StepSoftStart(const CameraPose& p_Pose, const FrameInput& p_Fram
 
             if (s_Ratio >= c_SoftStartMinRatio && s_Ratio <= c_SoftStartMaxRatio) {
                 s_Run.m_Verified = true;
-                s_Result.m_SoftStartSeconds = std::chrono::duration<float>(p_Frame.m_Now - s_Run.m_PressTime).count();
+
+                // The press's first soft start (a re-lock re-arms it, RelockTarget).
+                if (std::isnan(s_Result.m_SoftStartSeconds)) {
+                    s_Result.m_SoftStartSeconds =
+                        std::chrono::duration<float>(p_Frame.m_Now - s_Run.m_PressTime).count();
+                }
+
                 return true;
             }
 
@@ -3421,8 +3578,8 @@ bool AimAssist::StepSoftStart(const CameraPose& p_Pose, const FrameInput& p_Fram
 }
 
 // Game thread, every frame after the lock. Spec: stop for this press if the target dies, vanishes, leaves range or
-// goes outside twice the FOV cone (wider around a calibration, review A4). Fills in the distances, angle and errors.
-// False when it stopped the press.
+// goes outside twice the FOV cone (wider around a calibration, review A4); with auto switch, LoseTarget waits for the
+// next target instead. Fills in the distances, angle and errors. False when the target was lost or the press stopped.
 bool AimAssist::UpdateLockedTarget(
     const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now
 ) {
@@ -3432,19 +3589,19 @@ bool AimAssist::UpdateLockedTarget(
     const TargetRead s_Target = ReadLockedTarget(m_Aimbot.m_TargetId);
 
     if (s_Target.m_State == TargetState::Gone) {
-        StopAimbot("stopped: target gone", "no longer in the actor list");
+        LoseTarget("target gone (no longer in the actor list)", "stopped: target gone", false, p_Now);
         return false;
     }
 
     if (s_Target.m_State == TargetState::Dead) {
-        StopAimbot("stopped: target died");
+        LoseTarget("target died", "stopped: target died", true, p_Now);
         return false;
     }
 
     const SVector3 s_Step = s_Target.m_Foot - m_Aimbot.m_TargetFoot;
 
     if (!(s_Step.Length() <= c_AimbotMaxTargetStep)) {
-        StopAimbot("stopped: target gone", "moved over 2 m in one frame (replaced or respawned)");
+        LoseTarget("target gone (moved over 2 m in one frame)", "stopped: target gone", false, p_Now);
         return false;
     }
 
@@ -3460,13 +3617,16 @@ bool AimAssist::UpdateLockedTarget(
     s_Result.m_Angle = AngleBetweenDeg(p_Pose.m_Forward, s_ToHead);
 
     if (!(s_Result.m_Distance <= s_Settings.m_Range)) {
-        StopAimbot("stopped: target out of range");
+        LoseTarget("target out of range", "stopped: target out of range", false, p_Now);
         return false;
     }
 
     if (!(s_Result.m_Distance >= c_AimbotMinDistance) ||
         !(s_Result.m_CameraDistance >= s_PlayerCameraDistance + c_AimbotMinDistance)) {
-        StopAimbot("stopped: target too close", "under 1.5 m from 47, or between the camera and 47");
+        LoseTarget(
+            "target too close (under 1.5 m from 47, or between the camera and 47)", "stopped: target too close", false,
+            p_Now
+        );
         return false;
     }
 
@@ -3475,9 +3635,9 @@ bool AimAssist::UpdateLockedTarget(
         m_Aimbot.m_WideCone ? std::max(s_Cone, s_Settings.m_FovDeg + c_CalibrationConeMarginDeg) : s_Cone;
 
     if (!(s_Result.m_Angle <= s_ConeLimit)) {
-        StopAimbot(
-            "stopped: target left the cone",
-            "over twice the FOV angle from the crosshair (FOV + 10 deg around the gain measurement)"
+        LoseTarget(
+            "target left the cone (over twice the FOV angle from the crosshair)", "stopped: target left the cone", false,
+            p_Now
         );
         return false;
     }

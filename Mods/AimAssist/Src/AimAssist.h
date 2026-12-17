@@ -140,19 +140,24 @@ struct CameraPose {
     uintptr_t m_CameraId = 0; // the camera entity's address as a number, compared only
 };
 
-// What the detour did since the last game frame, taken once per frame by the game thread.
+// What the detour did since the last game frame, taken once per frame by the game thread. The user's fields count only
+// mouse input that reached the game: under the hard lock the user's value is replaced, so they stay 0 and the checks
+// built on them (review A3) see what was actually applied. The replaced input is only shown (m_IgnoredInput).
 struct LookFrame {
     float m_ConsumedHorizontal = 0.f; // sum of the deltas the detour added (input the game actually received)
     float m_ConsumedVertical = 0.f;
-    float m_UserInput = 0.f; // largest raw |value| on the two names while the output is live: the user's own mouse
-    float m_UserHorizontal = 0.f; // sum of the user's own raw values per name while the output is live (review A3)
+    float m_UserInput = 0.f; // largest raw |value| of the user's own mouse that went to the game while the output is live
+    float m_UserHorizontal = 0.f; // sum of those values per name (review A3)
     float m_UserVertical = 0.f;
+    float m_IgnoredInput = 0.f; // largest raw |value| of the user's mouse the hard lock replaced
 };
 
-// The delta the detour adds for one call, and which axis it belongs to.
+// The delta the detour adds for one call, which axis it belongs to, and whether it replaces the user's value (hard
+// lock) instead of adding to it.
 struct LookDelta {
     float m_Value = 0.f;
     bool m_IsVertical = false;
+    bool m_Replace = false;
 };
 
 // One axis of a gain calibration. Angles in degrees, input in the game's look units. NaN = not measured.
@@ -331,6 +336,7 @@ struct AimbotSettings {
     float m_Range = 50.f; // metres from 47
     float m_Strength = 0.3f; // k
     float m_HeadHeight = 1.65f; // metres above the foot
+    bool m_HardLock = true; // while locked, the game gets our look value only, not the user's
 };
 
 // The look gain kept between presses (spec: measured on the first press of a scene). Game thread only; a copy goes
@@ -364,8 +370,9 @@ struct AimbotResult {
     const char* m_GainSource = "-";
     AxisCalibration m_CalibrationYaw; // only when the gain was measured this press
     AxisCalibration m_CalibrationPitch;
-    float m_CalibrationMouseInput = 0.f; // largest raw |value| of the user's own mouse, 0 = hands off
+    float m_CalibrationMouseInput = 0.f; // largest raw |value| of the user's own mouse that reached the game, 0 = none
     float m_TrackingMouseInput = 0.f;
+    float m_IgnoredMouseInput = 0.f; // largest raw |value| of the user's mouse the hard lock replaced, this press
     int m_Shots = 0; // presses of the game's shoot action seen during this press (review A2)
     int m_TrackingFrames = 0;
     int m_DeadZoneFrames = 0;
@@ -498,7 +505,8 @@ private:
     LookFrame TakeLookFrame();
     bool IsLookOwnerEnabled(LookOwner p_Owner) const;
     void PublishLookOutput(
-        LookOwner p_Owner, float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now
+        LookOwner p_Owner, float p_Horizontal, float p_Vertical, bool p_Replace,
+        std::chrono::steady_clock::time_point p_Now
     );
     void ClearLookOutput();
     void UpdateNudge(const FrameInput& p_Frame);
@@ -592,6 +600,7 @@ private:
     std::atomic<float> m_AimbotRange = 50.f;
     std::atomic<float> m_AimbotStrength = 0.3f;
     std::atomic<float> m_AimbotHeadHeight = 1.65f;
+    std::atomic<bool> m_AimbotHardLock = true; // the user asked for it on; does nothing while the aimbot is off
     std::atomic<bool> m_CheckActorType = false;
     std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
     // The vertical render FOV, read on the render thread in OnDraw3D (as the probe reads it) for the game thread.
@@ -609,12 +618,16 @@ private:
     std::atomic<uint32_t> m_LookTakenVertical = 0;
     std::atomic<int> m_LookHorizontalSlot = -1;
     std::atomic<int> m_LookVerticalSlot = -1;
-    // Written by the detour while it adds: publishes taken per name and the user's own raw input.
+    // Hard lock: while the output is live, the two names return our delta only (0 once taken), never the user's value.
+    // Set with each publish, cleared first by ClearLookOutput.
+    std::atomic<bool> m_LookReplace = false;
+    // Written by the detour while it adds: publishes taken per name and the user's own raw input, applied or replaced.
     std::atomic<uint32_t> m_LookHitsHorizontal = 0;
     std::atomic<uint32_t> m_LookHitsVertical = 0;
     std::atomic<float> m_LookUserInput = 0.f;
     std::atomic<float> m_LookUserHorizontal = 0.f;
     std::atomic<float> m_LookUserVertical = 0.f;
+    std::atomic<float> m_LookIgnoredInput = 0.f;
     // Sum of the deltas the detour actually returned to the game, per axis.
     std::atomic<float> m_LookConsumedHorizontal = 0.f;
     std::atomic<float> m_LookConsumedVertical = 0.f;

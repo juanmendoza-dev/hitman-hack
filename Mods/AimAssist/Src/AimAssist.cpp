@@ -1807,8 +1807,9 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
 
 // Runs on whatever thread calls ZInputAction::Analog (unknown). Reads only atomics, our own slot table and the
 // action's name; calls no other game function and no ImGui. With "Find look inputs" off and no look output it
-// returns at once and the game's call goes on untouched. The value only changes for the two look names, by each
-// publish's delta at most once per axis (review A5); every other call gets the original value back.
+// returns at once and the game's call goes on untouched. The value only changes for the two look names while the
+// output is live (FindLookDelta): by each publish's delta at most once per axis (review A5), or, under the hard lock,
+// replaced by that delta (0 once taken). Every other call gets the original value back.
 DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId) {
     const bool s_Record = m_FindLookInputs.load(std::memory_order_acquire);
     const int64_t s_OutputTicks = m_LookOutputTicks.load(std::memory_order_acquire);
@@ -1845,6 +1846,22 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
         return HookResult<float>(HookAction::Return(), s_Value);
     }
 
+    // Hard lock: the game gets our value only, on every call to the two names while the output is live: the delta the
+    // first time, 0 after it was taken (later calls, dead-zone and calibration zero frames). The user's value goes
+    // nowhere, so it isn't counted as user input either; it is only recorded as ignored.
+    if (s_Delta->m_Replace) {
+        StoreMax(m_LookIgnoredInput, std::fabs(s_Value));
+
+        const float s_Ours = std::isfinite(s_Delta->m_Value) ? s_Delta->m_Value : 0.f;
+
+        if (s_Ours != 0.f) {
+            (s_Delta->m_IsVertical ? m_LookConsumedVertical : m_LookConsumedHorizontal)
+                .fetch_add(s_Ours, std::memory_order_relaxed);
+        }
+
+        return HookResult<float>(HookAction::Return(), s_Ours);
+    }
+
     // Review A3: the user's own input on the two names on every call while the output is live, whether or not this
     // call adds a delta, so a hand on the mouse is accounted for instead of switching the checks off.
     StoreMax(m_LookUserInput, std::fabs(s_Value));
@@ -1868,6 +1885,8 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
 // Any thread. The delta for this call, or nothing when the name isn't one of the two look names, the output is over
 // 50 ms old (no game-thread update means pause, menu or loading), the owning feature is off, right mouse isn't held
 // (as read at the start of the last game frame) or the SDK UI has focus. The delta is 0 once this publish was added.
+// The replace flag is read after the delta: PublishLookOutput stores it before the deltas, ClearLookOutput clears it
+// before anything else.
 std::optional<LookDelta> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
     if (!IsLookOwnerEnabled(m_LookOwner.load()) || m_AimKeyState.load() != AimKeyState::Held ||
         m_UiHasFocus.load()) {
@@ -1883,13 +1902,15 @@ std::optional<LookDelta> AimAssist::FindLookDelta(const ActionName& p_Name, int6
     const ActionName* s_Horizontal = FindReadyName(m_LookHorizontalSlot.load());
 
     if (s_Horizontal && IsSameName(*s_Horizontal, p_Name)) {
-        return LookDelta { TakeLookOutput(m_LookOutputHorizontal, m_LookTakenHorizontal, m_LookHitsHorizontal), false };
+        const float s_Delta = TakeLookOutput(m_LookOutputHorizontal, m_LookTakenHorizontal, m_LookHitsHorizontal);
+        return LookDelta { s_Delta, false, m_LookReplace.load() };
     }
 
     const ActionName* s_Vertical = FindReadyName(m_LookVerticalSlot.load());
 
     if (s_Vertical && IsSameName(*s_Vertical, p_Name)) {
-        return LookDelta { TakeLookOutput(m_LookOutputVertical, m_LookTakenVertical, m_LookHitsVertical), true };
+        const float s_Delta = TakeLookOutput(m_LookOutputVertical, m_LookTakenVertical, m_LookHitsVertical);
+        return LookDelta { s_Delta, true, m_LookReplace.load() };
     }
 
     return std::nullopt;
@@ -1899,7 +1920,7 @@ std::optional<LookDelta> AimAssist::FindLookDelta(const ActionName& p_Name, int6
 LookFrame AimAssist::TakeLookFrame() {
     return LookFrame {
         m_LookConsumedHorizontal.exchange(0.f), m_LookConsumedVertical.exchange(0.f), m_LookUserInput.exchange(0.f),
-        m_LookUserHorizontal.exchange(0.f), m_LookUserVertical.exchange(0.f)
+        m_LookUserHorizontal.exchange(0.f), m_LookUserVertical.exchange(0.f), m_LookIgnoredInput.exchange(0.f)
     };
 }
 
@@ -2723,13 +2744,15 @@ void AimAssist::StepClosedLoop(const CameraPose& p_Pose, const FrameInput& p_Fra
     );
 }
 
-// Game thread. Owner and deltas (each with this publish's sequence number) first, then the time stamp the detour
-// checks.
+// Game thread. Replace flag, owner and deltas (each with this publish's sequence number) first, then the time stamp the
+// detour checks. The flag only changes between presses (read once per press), and every press ends in a clear.
 void AimAssist::PublishLookOutput(
-    LookOwner p_Owner, float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now
+    LookOwner p_Owner, float p_Horizontal, float p_Vertical, bool p_Replace,
+    std::chrono::steady_clock::time_point p_Now
 ) {
     m_LookSequence = m_LookSequence == UINT32_MAX ? 1 : m_LookSequence + 1;
 
+    m_LookReplace.store(p_Replace);
     m_LookOwner.store(p_Owner);
     m_LookOutputHorizontal.store(PackLookOutput(m_LookSequence, p_Horizontal));
     m_LookOutputVertical.store(PackLookOutput(m_LookSequence, p_Vertical));
@@ -2738,16 +2761,19 @@ void AimAssist::PublishLookOutput(
 
 // Game thread.
 void AimAssist::PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now) {
-    PublishLookOutput(LookOwner::Nudge, p_Horizontal, p_Vertical, p_Now);
+    PublishLookOutput(LookOwner::Nudge, p_Horizontal, p_Vertical, false, p_Now);
 
     m_Nudge.m_OutputHorizontal = p_Horizontal;
     m_Nudge.m_OutputVertical = p_Vertical;
     ++m_Nudge.m_OutputFrames;
 }
 
-// Any thread. Deltas first (sequence 0, delta 0), then the stamp: a detour call that starts after this returns adds
-// exactly 0. A call already past its stamp check can still add the last delta, if it wasn't added yet.
+// Any thread. Replace flag first, so a detour call that reads it after this starts returns the user's own value; then
+// the deltas (sequence 0, delta 0), then the stamp: a detour call that starts after this returns adds exactly 0 and
+// returns the user's value untouched. A call already past its stamp check can still add the last delta, if it wasn't
+// added yet, or replace the user's value once if it read the flag before this started.
 void AimAssist::ClearLookOutput() {
+    m_LookReplace.store(false);
     m_LookOutputHorizontal.store(0);
     m_LookOutputVertical.store(0);
     m_LookOutputTicks.store(0);
@@ -2899,6 +2925,8 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
             s_Result.m_TrackingMouseInput = std::max(s_Result.m_TrackingMouseInput, p_Frame.m_Look.m_UserInput);
         }
 
+        s_Result.m_IgnoredMouseInput = std::max(s_Result.m_IgnoredMouseInput, p_Frame.m_Look.m_IgnoredInput);
+
         if (const char* s_Reason = FindStopReason(
                 "stopped: Aimbot unticked", s_Enabled, p_Frame.m_SceneCleared, p_Frame.m_FrameGap, s_Held,
                 p_Frame.m_HasFocus
@@ -2970,7 +2998,8 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     s_Result.m_VerticalSlot = s_Vertical;
     s_Result.m_URef = s_URef;
     s_Result.m_Settings = AimbotSettings {
-        m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load()
+        m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load(),
+        m_AimbotHardLock.load()
     };
     m_Aimbot.m_Settle.m_PreviousForward = s_Pose->m_Forward;
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
@@ -3446,7 +3475,9 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
 
 // Game thread.
 void AimAssist::PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now) {
-    PublishLookOutput(LookOwner::Aimbot, p_Horizontal, p_Vertical, p_Now);
+    PublishLookOutput(
+        LookOwner::Aimbot, p_Horizontal, p_Vertical, m_Aimbot.m_Status.m_Result.m_Settings.m_HardLock, p_Now
+    );
 
     m_Aimbot.m_OutputHorizontal = p_Horizontal;
     m_Aimbot.m_OutputVertical = p_Vertical;
@@ -3596,6 +3627,18 @@ void AimAssist::DrawAimbotControls() {
     DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
     DrawClampedSlider("Head height (m)", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f");
 
+    bool s_HardLock = m_AimbotHardLock.load();
+
+    if (ImGui::Checkbox("Hard lock (ignore my mouse while locked)", &s_HardLock)) {
+        m_AimbotHardLock.store(s_HardLock);
+    }
+
+    ImGui::TextUnformatted(
+        s_HardLock ? "While locked the game gets the aimbot's look value only. Let go of right mouse or press End to get"
+                     " your mouse back."
+                   : "Unticked: your mouse adds to the aimbot's turn (the old behaviour)."
+    );
+
     // Spec "Target filter": no confirmed read for hostile or civilian, so Everyone only.
     if (ImGui::BeginCombo("Aim at", "Everyone")) {
         ImGui::Selectable("Everyone", true);
@@ -3669,8 +3712,8 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "").c_str(), s_Result.m_MostSignChanges
     );
     ImGui::Text(
-        "Your mouse input while it ran: calibration %.4g, tracking %.4g. Shots seen: %d", s_Result.m_CalibrationMouseInput,
-        s_Result.m_TrackingMouseInput, s_Result.m_Shots
+        "Your mouse input while it ran: calibration %.4g, tracking %.4g, ignored by the hard lock %.4g. Shots seen: %d",
+        s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_IgnoredMouseInput, s_Result.m_Shots
     );
     ImGui::Text(
         "Camera: %s from 47's head point, render FOV %s, camera entity changed %d times after the lock",
@@ -3701,8 +3744,9 @@ void AimAssist::LogAimbot() {
         *s_Status.m_Detail ? ": " : "", s_Status.m_Detail
     );
     Logger::Info(
-        "[AimAssist] settings: FOV {:.1f} deg, range {:.0f} m, strength {:.2f}, head height {:.2f} m",
-        s_Settings.m_FovDeg, s_Settings.m_Range, s_Settings.m_Strength, s_Settings.m_HeadHeight
+        "[AimAssist] settings: FOV {:.1f} deg, range {:.0f} m, strength {:.2f}, head height {:.2f} m, hard lock {}",
+        s_Settings.m_FovDeg, s_Settings.m_Range, s_Settings.m_Strength, s_Settings.m_HeadHeight,
+        s_Settings.m_HardLock ? "on" : "off"
     );
     Logger::Info(
         "[AimAssist] names {} / {}, u_ref {}, {:.3f} s since the press",
@@ -3742,9 +3786,9 @@ void AimAssist::LogAimbot() {
     );
     Logger::Info(
         "[AimAssist] calls per frame (output frames the game took, 1 = all) horizontal {} vertical {}, user mouse input "
-        "calibration {:.4g} tracking {:.4g}, shots seen {}",
+        "that reached the game: calibration {:.4g} tracking {:.4g}, ignored by the hard lock {:.4g}, shots seen {}",
         FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
-        s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_Shots
+        s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_IgnoredMouseInput, s_Result.m_Shots
     );
     Logger::Info(
         "[AimAssist] camera: {} from 47's head point last frame, render FOV {} (stale while F11 hides the SDK UI), "

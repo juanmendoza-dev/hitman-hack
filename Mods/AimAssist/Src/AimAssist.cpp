@@ -174,6 +174,11 @@ namespace {
     // first brings the head back inside 2x FOV (at most 0.5 s), the cone is at least FOV + 10 deg.
     constexpr float c_CalibrationConeMarginDeg = 10.f;
     constexpr auto c_WideConeMaxTime = std::chrono::milliseconds(500);
+    // Total turn cap from the lock. Hard lock fix: 2x FOV + 20 deg (was FOV + 20). The camera orbits 47, so near
+    // targets need more turn than their angle: scratch model, a lock at the cone's edge on a target 6 m from 47 needs
+    // 29, 54 and 103 deg at FOV 15, 30 and 60 (FOV + 20 allows 35, 50, 80), and with FOV + 20 a target walking across
+    // at 6 m was dropped after 0.5 s (now 1.7 s).
+    constexpr float c_AimbotTurnFovFactor = 2.f;
     constexpr float c_AimbotTurnMarginDeg = 20.f;
     // Dead zone: stop sending when the miss at the target is under 3 cm and the error has stopped moving (under
     // 0.02 deg since the last frame), start again above 6 cm. Never wider than the spec's 0.2 and 0.4 deg.
@@ -3090,8 +3095,8 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
 
     s_Result.m_TotalTurn = AngleBetweenDeg(m_Aimbot.m_StartForward, s_Pose->m_Forward);
 
-    if (!(s_Result.m_TotalTurn <= s_Result.m_Settings.m_FovDeg + c_AimbotTurnMarginDeg)) {
-        StopAimbot("stopped: total turn over FOV + 20 deg");
+    if (!(s_Result.m_TotalTurn <= c_AimbotTurnFovFactor * s_Result.m_Settings.m_FovDeg + c_AimbotTurnMarginDeg)) {
+        StopAimbot("stopped: total turn over 2x FOV + 20 deg");
         return;
     }
 

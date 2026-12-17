@@ -956,6 +956,9 @@ start") and drops the cache. Within 1 s of a shot the check starts over (recoil)
 - Same gain to 5 digits, with or without drift. With input in flight at the lock the old run gave "not consumed" and
   the new one the right gain.
 - The twitch is about 3.9 / 5.2 / 6.5 deg (both axes together) at L = 1 / 2 / 3, the same size as before.
+- Why not smaller: the size is set mostly by the lag, not the pulse. The 2 deg stop is seen 1 to 3 frames late, so
+  each axis turns about 3 to 4.5 deg. A smaller pulse would shrink that, but the drift correction would then be a
+  bigger share of the turn the whole scene's cached gain rests on. The prompt keeps F1's caps, so I left them.
 - The lock itself still comes after the A6 settle: 0.33 s (165 fps) / 0.38 s (60 fps) after the press.
 
 ### 13.3 Model numbers (`hl_model.py`, scratch)
@@ -1038,15 +1041,18 @@ two.
 A walking target is about as good as before. The predictor doesn't lead a moving target; v1 still has no target
 prediction.
 
-**E. False stops, right gain, hands off.** 2304 runs per Strength: L 1 to 3, 60/165 fps, 6/10/30/50 m, still and
-walking, lock 1/5/14 deg, orbit 2 and 4.1 m, aim-in gain 0.85 and 1.0, cached and first press, jump history 2 and 3
-frames.
+**E. False stops, right gain, hands off, as built** (3-frame jump history, 2x FOV + 20). 1152 runs per Strength: L 1
+to 3, 60/165 fps, 6/10/30/50 m, still and walking, lock 1/5/14 deg, orbit 2 and 4.1 m, aim-in gain 0.85 and 1.0,
+cached and first press.
 
 | Strength | Stops |
 |---|---|
-| 0.3 | 96 total-turn stops, all walking targets (by design) |
-| 0.4 (default) | 96 total-turn stops, all walking targets |
-| 0.5 (max) | 94 total-turn stops; 22 "camera jumped", all with the 2-frame history (0 with the 3 frames built); 8 "gain no longer fits" at L = 3, 165 fps, ratio 1.85 to 2.06 against the 1.8 bound |
+| 0.3 | 48 total-turn stops, all walking targets (by design) |
+| 0.4 (default) | 48 total-turn stops, all walking targets |
+| 0.5 (max) | 48 total-turn stops (walking); 4 "gain no longer fits", first press, L = 3, 165 fps, ratio 1.85 to 2.06 against the 1.8 bound |
+
+With the old 2-frame jump history (this frame and 1 before), Strength 0.5 also gave 22 "camera jumped" in 1152 runs,
+all at L = 3, 60 fps, lock 14 deg; 0.3 and 0.4 gave none either way.
 
 The walking stops come late: in this sweep only at 6 m, after 1.7 to 2.2 s (none at 10 m or farther within 2.5 s).
 A 5 deg lock at 60 fps follows for 3.3 s at 6 m and 6 s at 10 m. With FOV + 20 kept, a target walking at 6 m was
@@ -1072,7 +1078,7 @@ dropped after as little as 0.5 s.
 | Hard swing ±300 counts every 6 frames, hard lock | none | 4.5 / 11.9 cm |
 | Hand resting, hard lock off | none | 7.6 / 13.7 cm |
 | Hand moving (90%, up to 10 counts), hard lock off | 5 "shaking" | 34.5 / 65.3 cm |
-| Hard swing, hard lock off | 72 total-turn | - |
+| Hard swing, hard lock off | 72 "left the cone" (the swing pulls the view off) | - |
 | First press, hand moving, hard lock | none | 4.3 / 11.7 cm |
 
 Recoil: 512 runs (L 2/3, 10/50 m, still/walking, kicks 0.5 to 6 deg, recovery none to 1 s, 3 spaced or 4 fast
@@ -1085,7 +1091,7 @@ shots): no stop. One run tripped "wrong way at the start" before the soft start'
 | Right mouse released, Aimbot unticked, End, panel focus, pause/menu/loading (frame gap, 50 ms output age), scene clear | Unchanged. They also end the replace at once (13.5) |
 | Target dead, gone, out of range, too close, left the cone (A4 wide cone) | Unchanged |
 | Camera far from 47, camera moved over 1 m | Unchanged |
-| Camera jumped (forward) | Limit now 3x the largest expected turn of this frame and the 2 before (was this and 1 before). At 3 frames of lag a fast lock's turn lands 2 frames after it was reported; with 1 frame back the model stopped falsely |
+| Camera jumped (forward) | Limit now 3x the largest expected turn of this frame and the 2 before (was this and 1 before). At 3 frames of lag a fast lock's turn lands 2 frames after it was reported; with 1 frame back the model stopped falsely at Strength 0.5 (22 of 1152 runs, E) |
 | Total turn | 2x FOV + 20 deg (was FOV + 20). The camera orbits 47, so a near target needs more turn than its angle: at the cone edge, 6 m from 47, 4.1 m orbit, the model needs 29 / 54 / 103 deg at FOV 15 / 30 / 60, over FOV + 20 (35 / 50 / 80) at FOV 30 and 60. 2x FOV + 20 gives 50 / 80 / 140. A walking target still ends on it, later (E) |
 | Turned away 6 frames, shaking (A1), progress check (F2, A1 first window), recoil grace (A2) | Unchanged, fed with applied input only (A3). Progress windows give no verdict during a cached press's aim-in |
 | Calibration "not consumed" | Unchanged threshold, now per axis on the both-axes run |
@@ -1158,7 +1164,16 @@ Every other call returns the game's own value (`Continue`, or `Return` with the 
 - The real aim-in on a cached press (how long the camera dollies, whether it turns the forward). It decides the
   dead-zone time at 10 m and whether the soft start or the first progress window reads it as a gain problem.
 - 1440 deg/s at 165 fps against the camera-jump limit in the real game (the model shows no stop).
-- Strength 0.5 at 3 frames of lag (model: 8 false "gain no longer fits" in 2304 runs).
+- Strength 0.5 at 3 frames of lag (model: 4 false "gain no longer fits" in 1152 runs).
+- **Whether the look gain stays linear at large values.** The gain is measured with pulses of about 15 units and the
+  soft start caps at 1 deg a frame (also about 15 units). After that, tracking sends up to about 68 units per frame at
+  165 fps and 175 at 60 fps (table C). The model's camera is linear at every size. If the game clamps, smooths or
+  accelerates large values, the first 10-frame window after a big turn will read under 0.4: "gain no longer fits"
+  and a dropped cache on big locks only. Lower Lock speed would make it go away (H7 checks this).
+- **A cached press picks its target from the hip camera,** before the aim-in moves it, and the total turn and cone
+  are measured from that forward. With several NPCs near the crosshair the pick can differ from what the aimed view
+  would choose, and the aim-in's own camera move counts toward the total turn. Section 11's FOV 2 step, repeated as a
+  cached press, shows it.
 - Everything in section 10 and section 12's "left open".
 
 ### 13.9 Least sure
@@ -1220,6 +1235,9 @@ head, in seconds and frames; frame 0 is the press frame).
   - Expect at 1440: about as fast as 720 at 60 fps, a little faster at high fps.
   - No stop at either. Note "largest look value sent" for both (model at 165 fps: about 6 units at 60 deg/s, 135
     at 1440).
+  - Then lock on an NPC about 15 deg off at 90 and at 1440, a few presses each, and compare the dump's "last turn
+    ratio". It should be about the same (0.6 to 1.5). If 1440 gives a lower ratio or "gain no longer fits" and 90
+    doesn't, the game doesn't scale large look values linearly (13.8).
   - Put it back to 720.
 - **H8. Walking NPC.** Lock on an NPC walking across at about 10 m.
   - Expect: the "x" stays on the head, a little behind (model: about 4 cm at 165 fps, 12 cm at 60 fps).
@@ -1246,6 +1264,7 @@ What to report:
 | "gain no longer fits" or "view shaking" at the defaults | Report the dump: ratio, sign changes, trace |
 | "camera jumped" at Lock speed 1440 | The jump limit is too tight for the real lag. Report |
 | H7: a stop at Lock speed 60 | Report: the slow turn shouldn't trip anything |
+| "gain no longer fits" only on big locks, gone at Lock speed 90 | Large look values aren't linear (saturation, 13.8). Use a lower Lock speed and report the two dumps |
 
 **Pass:** steps 0, 1 and 2b of section 11 as before. H1 and H2 faster than the first test. H3: the view doesn't
 follow the mouse. H4 and H5: the mouse is back at once. H6 behaves like the old build. H7 to H12 as described.

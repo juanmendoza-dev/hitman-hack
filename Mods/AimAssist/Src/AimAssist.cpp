@@ -120,6 +120,12 @@ namespace {
     constexpr uint32_t c_OscillationMask = (1u << c_OscillationFrames) - 1;
     constexpr int c_OscillationChanges = 4;
     constexpr float c_OscillationFloorDeg = 0.25f;
+    // Review A2: a shot kicks the camera (recoil), which the tracking checks would read as a wrong gain. For 0.3 s after
+    // the last frame the game's shoot action read held, the turned-away and oscillation counts and the camera-jump
+    // forward check are off; progress windows that touch the first 1 s give no verdict (scratch model: a recovery up to
+    // 1 s long), and a calibration that does doesn't go into the cache.
+    constexpr auto c_RecoilGrace = std::chrono::milliseconds(300);
+    constexpr auto c_RecoilProgressGrace = std::chrono::milliseconds(1000);
     constexpr float c_LoopGain = 0.3f;
     constexpr float c_ConvergedDeg = 0.3f;
     constexpr auto c_NudgeMaxTime = std::chrono::seconds(2);
@@ -649,6 +655,7 @@ namespace {
         p_Window.m_ExpectedYaw = 0.f;
         p_Window.m_ExpectedPitch = 0.f;
         p_Window.m_UserMoved = false;
+        p_Window.m_Disturbed = false;
     }
 
     // Game thread, every frame of output, from the frame BeginProgressWindow was called. Input reported on frame m
@@ -656,9 +663,12 @@ namespace {
     // so this frame's input is added after the check and counts toward the window that sees it.
     ProgressVerdict StepProgressWindow(
         ProgressWindow& p_Window, const CameraPose& p_Pose, const LookFrame& p_Look, float p_GainYaw, float p_GainPitch,
-        float p_MaxRatio
+        float p_MaxRatio, bool p_Disturbed
     ) {
         ProgressVerdict s_Verdict = ProgressVerdict::None;
+
+        // Before the verdict: a shot read this frame may already show in this pose.
+        p_Window.m_Disturbed = p_Window.m_Disturbed || p_Disturbed;
 
         if (p_Window.m_Frames >= p_Window.m_Length) {
             const float s_ActualYaw = WrapDegrees(p_Pose.m_Yaw - p_Window.m_StartYaw);
@@ -667,7 +677,8 @@ namespace {
                 p_Window.m_ExpectedYaw * p_Window.m_ExpectedYaw + p_Window.m_ExpectedPitch * p_Window.m_ExpectedPitch;
             const float s_MinNet = c_ProgressMinNetShare * p_Window.m_OurPath;
 
-            if (!p_Window.m_UserMoved && s_ExpectedSquared >= c_ProgressMinExpectedDeg * c_ProgressMinExpectedDeg &&
+            if (!p_Window.m_UserMoved && !p_Window.m_Disturbed &&
+                s_ExpectedSquared >= c_ProgressMinExpectedDeg * c_ProgressMinExpectedDeg &&
                 s_ExpectedSquared >= s_MinNet * s_MinNet) {
                 const float s_Ratio =
                     (s_ActualYaw * p_Window.m_ExpectedYaw + s_ActualPitch * p_Window.m_ExpectedPitch) /
@@ -960,15 +971,15 @@ namespace {
     // Render thread, on a dump button.
     void LogTrace(const std::vector<TraceRow>& p_Trace) {
         Logger::Info(
-            "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v):",
+            "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v | shot):",
             p_Trace.size()
         );
 
         for (const TraceRow& s_Row : p_Trace) {
             Logger::Info(
-                "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g}", s_Row.m_Seconds, s_Row.m_Phase,
+                "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g} | {}", s_Row.m_Seconds, s_Row.m_Phase,
                 s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""), FormatMeasured(s_Row.m_ErrorPitch, ""),
-                s_Row.m_OutputHorizontal, s_Row.m_OutputVertical
+                s_Row.m_OutputHorizontal, s_Row.m_OutputVertical, s_Row.m_Shot ? "shot" : "-"
             );
         }
     }
@@ -1478,6 +1489,7 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     HarvestLookInputs(s_Now, s_Frame.m_AimKey.m_Held);
     UpdateNudge(s_Frame);
     HandlePanicKey();
+    ReadShootKey(s_Now);
     ReadGameAimKey();
     UpdateAimbot(s_Frame);
     UpdateActorTypeCheck();
@@ -2055,6 +2067,36 @@ void AimAssist::ReadGameAimKey() {
     m_GameAimState.store(s_Held ? AimKeyState::Held : AimKeyState::Released);
 }
 
+// Game thread, every frame while the aimbot is ticked. Review A2: the game's own shoot action, read-only through Digital
+// as eIAKBMAim is (F7). Firing kicks the camera, so the tracking checks give recoil a grace window (c_RecoilGrace).
+// Works whether the game binds it as hold or tap: every frame it reads held restarts the window.
+void AimAssist::ReadShootKey(std::chrono::steady_clock::time_point p_Now) {
+    if (!m_AimbotEnabled.load()) {
+        m_ShootHeld = false;
+        m_ShootState.store(AimKeyState::NotRead);
+        return;
+    }
+
+    const bool s_Held = Functions::ZInputAction_Digital->Call(&m_ShootAction, -1);
+
+    if (s_Held) {
+        m_LastShotTime = p_Now;
+
+        if (!m_ShootHeld) {
+            ++m_ShootPressCount;
+            m_ShootPresses.store(m_ShootPressCount);
+        }
+    }
+
+    m_ShootHeld = s_Held;
+    m_ShootState.store(s_Held ? AimKeyState::Held : AimKeyState::Released);
+}
+
+// Game thread. The shoot action read held within p_Window before p_Now.
+bool AimAssist::ShotWithin(std::chrono::steady_clock::time_point p_Now, std::chrono::milliseconds p_Window) const {
+    return m_LastShotTime != std::chrono::steady_clock::time_point {} && p_Now - m_LastShotTime <= p_Window;
+}
+
 // Game thread, once per frame. Review F3: while the SDK panel has focus the game's input is off and the key reads
 // "released", so the last-held state isn't updated then. Closing the panel while still holding is not a new press: a
 // real release has to come first.
@@ -2560,7 +2602,7 @@ void AimAssist::StepClosedLoop(const CameraPose& p_Pose, const FrameInput& p_Fra
     ++s_Result.m_LoopFrames;
 
     const ProgressVerdict s_Progress =
-        StepProgressWindow(m_Nudge.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch, c_MaxGainRatio);
+        StepProgressWindow(m_Nudge.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch, c_MaxGainRatio, false);
     s_Result.m_ProgressRatio = m_Nudge.m_Progress.m_LastRatio;
 
     if (s_Progress == ProgressVerdict::NotConsumed) {
@@ -2761,8 +2803,10 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     const bool s_WasActive = IsAimbotActive(m_Aimbot.m_Status.m_Phase);
 
     if (s_WasActive) {
+        AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+        s_Result.m_Shots = static_cast<int>(m_ShootPressCount - m_Aimbot.m_ShootPressesAtStart);
+
         if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Tracking) {
-            AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
             s_Result.m_TrackingMouseInput = std::max(s_Result.m_TrackingMouseInput, p_Frame.m_Look.m_UserInput);
         }
 
@@ -2797,6 +2841,7 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
 
     m_Aimbot = AimbotRun {};
     m_Aimbot.m_PressTime = p_Now;
+    m_Aimbot.m_ShootPressesAtStart = m_ShootPressCount;
 
     {
         std::scoped_lock s_Lock(m_AimbotMutex);
@@ -2872,7 +2917,7 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
     m_Aimbot.m_Pitch = s_Pose->m_Pitch;
 
-    if (!CheckCamera(*s_Pose, s_PlayerFoot, p_Frame.m_Look)) {
+    if (!CheckCamera(*s_Pose, s_PlayerFoot, p_Frame.m_Look, ShotWithin(p_Frame.m_Now, c_RecoilGrace))) {
         return;
     }
 
@@ -2960,8 +3005,11 @@ bool AimAssist::LockTarget(
 
 // Game thread, every frame of a press. The cutscene backstop: camera far from 47 in every phase; from the first frame
 // after the lock, a camera jump in position, or in forward beyond what the input explains (once the gain is known).
-// A change of camera entity is only counted. False when it stopped the press.
-bool AimAssist::CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look) {
+// A change of camera entity is only counted. Review A2: the forward check is off within the recoil grace (p_Recoil).
+// False when it stopped the press.
+bool AimAssist::CheckCamera(
+    const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look, bool p_Recoil
+) {
     AimbotRun& s_Run = m_Aimbot;
     AimbotResult& s_Result = s_Run.m_Status.m_Result;
 
@@ -3006,7 +3054,7 @@ bool AimAssist::CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFo
             c_MinCameraJumpDeg, c_CameraJumpFactor * std::max(s_Run.m_LastExpectedTurn, s_ExpectedTurn)
         );
 
-        if (s_GainKnown && AngleBetweenDeg(s_Run.m_LastForward, p_Pose.m_Forward) > s_Limit) {
+        if (s_GainKnown && !p_Recoil && AngleBetweenDeg(s_Run.m_LastForward, p_Pose.m_Forward) > s_Limit) {
             StopAimbot("stopped: camera jumped", "turned more in one frame than the input explains: cut?");
             return false;
         }
@@ -3095,6 +3143,8 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
     s_Result.m_CalibrationYaw = s_Run.m_Yaw;
     s_Result.m_CalibrationPitch = s_Run.m_Pitch;
     s_Result.m_CalibrationMouseInput = s_Run.m_UserInput;
+    m_Aimbot.m_ShotDuringCalibration =
+        m_Aimbot.m_ShotDuringCalibration || ShotWithin(p_Frame.m_Now, c_RecoilProgressGrace);
 
     if (s_Step.m_Outcome == CalibrationOutcome::NotConsumed) {
         StopAimbot(
@@ -3116,14 +3166,17 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
     s_Result.m_GainPitch = s_Run.m_Pitch.m_Gain;
     s_Result.m_GainSource = "measured this press";
 
-    if (s_Run.m_UserInput == 0.f) {
+    if (s_Run.m_UserInput != 0.f) {
+        DropCachedGain("not kept: your mouse moved during the pulses");
+    }
+    else if (m_Aimbot.m_ShotDuringCalibration) {
+        DropCachedGain("not kept: a shot's recoil may have moved the camera during the pulses");
+    }
+    else {
         m_GainCache = GainCache {
             s_Result.m_GainYaw, s_Result.m_GainPitch, s_Result.m_HorizontalSlot, s_Result.m_VerticalSlot,
             "measured this scene"
         };
-    }
-    else {
-        DropCachedGain("not kept: your mouse moved during the pulses");
     }
 
     s_Status.m_Phase = AimbotPhase::Tracking;
@@ -3149,9 +3202,12 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
 
     ++s_Result.m_TrackingFrames;
 
+    const bool s_Recoil = ShotWithin(p_Frame.m_Now, c_RecoilGrace);
     const float s_MaxRatio = std::min(c_MaxGainRatio, c_StableLoopGain / s_Result.m_Settings.m_Strength);
-    const ProgressVerdict s_Progress =
-        StepProgressWindow(m_Aimbot.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch, s_MaxRatio);
+    const ProgressVerdict s_Progress = StepProgressWindow(
+        m_Aimbot.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch, s_MaxRatio,
+        ShotWithin(p_Frame.m_Now, c_RecoilProgressGrace)
+    );
     s_Result.m_ProgressRatio = m_Aimbot.m_Progress.m_LastRatio;
 
     if (s_Progress == ProgressVerdict::NotConsumed) {
@@ -3177,7 +3233,7 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     const float s_LastErrorSize = std::hypot(m_Aimbot.m_LastErrorYaw, m_Aimbot.m_LastErrorPitch);
     const bool s_UserMoved = p_Frame.m_Look.m_UserInput > 0.f || m_Aimbot.m_LastUserInput > 0.f;
 
-    if (s_LastErrorSize > s_RestartDeg && m_Aimbot.m_SentHistory != 0 && !s_UserMoved) {
+    if (s_LastErrorSize > s_RestartDeg && m_Aimbot.m_SentHistory != 0 && !s_UserMoved && !s_Recoil) {
         const float s_TurnYaw = WrapDegrees(p_Pose.m_Yaw - m_Aimbot.m_LastYaw);
         const float s_TurnPitch = p_Pose.m_Pitch - m_Aimbot.m_LastPitch;
         const float s_Along =
@@ -3198,7 +3254,7 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     // Review A1: a gain too small for this camera gives a steady shake around the head that the checks above miss
     // (its turn sums to about 0 over a window, and it never turns away 6 frames in a row).
     const float s_SignFloor = std::max(s_RestartDeg, c_OscillationFloorDeg);
-    const bool s_CountSigns = m_Aimbot.m_SentHistory != 0 && !s_UserMoved;
+    const bool s_CountSigns = m_Aimbot.m_SentHistory != 0 && !s_UserMoved && !s_Recoil;
     const int s_YawChanges = StepSignChanges(m_Aimbot.m_SignsYaw, s_ErrorYaw, s_SignFloor, s_CountSigns);
     const int s_PitchChanges = StepSignChanges(m_Aimbot.m_SignsPitch, s_ErrorPitch, s_SignFloor, s_CountSigns);
     s_Result.m_MostSignChanges = std::max({ s_Result.m_MostSignChanges, s_YawChanges, s_PitchChanges });
@@ -3313,7 +3369,7 @@ void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_cloc
             {
                 s_Result.m_Seconds, s_OnTarget ? "on head" : AimbotPhaseName(m_Aimbot.m_Status.m_Phase), m_Aimbot.m_Yaw,
                 m_Aimbot.m_Pitch, s_Result.m_ErrorYaw, s_Result.m_ErrorPitch, m_Aimbot.m_OutputHorizontal,
-                m_Aimbot.m_OutputVertical
+                m_Aimbot.m_OutputVertical, m_ShootHeld
             }
         );
     }
@@ -3373,6 +3429,13 @@ void AimAssist::DrawAimbotControls() {
         default:
             ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only): not read (no game update)");
             break;
+    }
+
+    if (const AimKeyState s_Shoot = m_ShootState.load(); s_Shoot != AimKeyState::NotRead) {
+        ImGui::Text(
+            "Game's shoot (eIAKBMShoot, read-only, for recoil) held: %s, presses seen %u",
+            s_Shoot == AimKeyState::Held ? "yes" : "no", m_ShootPresses.load()
+        );
     }
 
     const int s_Horizontal = m_HorizontalChoice.load();
@@ -3480,8 +3543,8 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "").c_str(), s_Result.m_MostSignChanges
     );
     ImGui::Text(
-        "Your mouse input while it ran: calibration %.4g, tracking %.4g", s_Result.m_CalibrationMouseInput,
-        s_Result.m_TrackingMouseInput
+        "Your mouse input while it ran: calibration %.4g, tracking %.4g. Shots seen: %d", s_Result.m_CalibrationMouseInput,
+        s_Result.m_TrackingMouseInput, s_Result.m_Shots
     );
     ImGui::Text(
         "Camera: %s from 47's head point, camera entity changed %d times after the lock",
@@ -3551,9 +3614,10 @@ void AimAssist::LogAimbot() {
         FormatMeasured(s_Result.m_ProgressRatio, ""), s_Result.m_MostSignChanges
     );
     Logger::Info(
-        "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} tracking {:.4g}",
+        "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} tracking {:.4g}, "
+        "shots seen {}",
         FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
-        s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput
+        s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_Shots
     );
     Logger::Info(
         "[AimAssist] camera: {} from 47's head point last frame, camera entity changed {} times after the lock",

@@ -194,6 +194,7 @@ struct ProgressWindow {
     float m_ExpectedYaw = 0.f;
     float m_ExpectedPitch = 0.f;
     bool m_UserMoved = false;
+    bool m_Disturbed = false; // a shot's recoil may have turned the camera in this window: no verdict (review A2)
     float m_LastRatio = c_NotMeasured; // actual / expected of the last window that gave a verdict
 };
 
@@ -265,6 +266,7 @@ struct TraceRow {
     float m_ErrorPitch = c_NotMeasured;
     float m_OutputHorizontal = 0.f;
     float m_OutputVertical = 0.f;
+    bool m_Shot = false; // the game's shoot action read held this frame (review A2)
 };
 
 constexpr size_t c_TraceCapacity = 512;
@@ -357,6 +359,7 @@ struct AimbotResult {
     AxisCalibration m_CalibrationPitch;
     float m_CalibrationMouseInput = 0.f; // largest raw |value| of the user's own mouse, 0 = hands off
     float m_TrackingMouseInput = 0.f;
+    int m_Shots = 0; // presses of the game's shoot action seen during this press (review A2)
     int m_TrackingFrames = 0;
     int m_DeadZoneFrames = 0;
     int m_DeadZoneChanges = 0; // entries plus exits
@@ -409,6 +412,8 @@ struct AimbotRun {
     SVector3 m_LastForward;
     float m_LastExpectedTurn = 0.f; // deg the input reported last frame should turn the camera
     uintptr_t m_CameraId = 0;
+    uint32_t m_ShootPressesAtStart = 0;
+    bool m_ShotDuringCalibration = false;
     uint32_t m_SentHistory = 0; // bit n: output sent n frames ago
     int m_AwayFrames = 0;
     SignChanges m_SignsYaw;
@@ -464,6 +469,8 @@ private:
     AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);
     void DrawAimKeyState();
     void HandlePanicKey();
+    void ReadShootKey(std::chrono::steady_clock::time_point p_Now);
+    bool ShotWithin(std::chrono::steady_clock::time_point p_Now, std::chrono::milliseconds p_Window) const;
     void UpdateActorTypeCheck();
     void ReadGameAimKey();
     void DrawNudgeWindow();
@@ -500,7 +507,7 @@ private:
     void StepAimbot(const FrameInput& p_Frame);
     bool LockTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     bool UpdateLockedTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot);
-    bool CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look);
+    bool CheckCamera(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, const LookFrame& p_Look, bool p_Recoil);
     void StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame);
     void PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
@@ -552,9 +559,12 @@ private:
     ZInputAction m_AimKeyAction { "AimAssistAimKey" };
     ZInputAction m_PanicKeyAction { "AimAssistPanicKey" }; // added by the same AddBindings call
     ZInputAction m_GameAimAction { "eIAKBMAim" }; // the game's own, read-only cross-check (review F7)
+    ZInputAction m_ShootAction { "eIAKBMShoot" }; // the game's own, read-only: shots kick the camera (review A2)
     std::atomic<bool> m_AimKeyBound = false; // both of our actions
     std::atomic<AimKeyState> m_AimKeyState = AimKeyState::NotRead;
     std::atomic<AimKeyState> m_GameAimState = AimKeyState::NotRead;
+    std::atomic<AimKeyState> m_ShootState = AimKeyState::NotRead;
+    std::atomic<uint32_t> m_ShootPresses = 0; // since the game started, for the window
     // From OnDrawUI. OnDrawUI doesn't run while F11 hides the SDK UI, so this can be stale; stale "true" only blocks.
     std::atomic<bool> m_UiHasFocus = false;
 
@@ -598,6 +608,9 @@ private:
     AimbotRun m_Aimbot;
     GainCache m_GainCache;
     bool m_AimbotWasEnabled = false;
+    bool m_ShootHeld = false;
+    uint32_t m_ShootPressCount = 0;
+    std::chrono::steady_clock::time_point m_LastShotTime; // last frame the shoot action read held
 
     // Game thread to render thread.
     std::mutex m_NudgeMutex;

@@ -341,6 +341,7 @@ struct GainCache {
     int m_HorizontalSlot = -1;
     int m_VerticalSlot = -1;
     const char* m_Note = "not measured yet";
+    float m_FovDeg = c_NotMeasured; // render FOV it was measured at (review A1)
 };
 
 // The last (or current) press, for the window and the dump. Angles in degrees, distances in metres, NaN = not

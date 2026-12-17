@@ -123,6 +123,9 @@ namespace {
     constexpr uint32_t c_OscillationMask = (1u << c_OscillationFrames) - 1;
     constexpr int c_OscillationChanges = 4;
     constexpr float c_OscillationFloorDeg = 0.25f;
+    // Review A1: the cached gain is only used at a render FOV within 10% of the one it was measured at (scope, precision
+    // aim and the aim-in zoom change the FOV, and with it, probably, the look gain).
+    constexpr float c_GainCacheFovTolerance = 0.1f;
     // Review A2: a shot kicks the camera (recoil), which the tracking checks would read as a wrong gain. For 0.3 s after
     // the last frame the game's shoot action read held, the turned-away and oscillation counts and the camera-jump
     // forward check are off; progress windows that touch the first 1 s give no verdict (scratch model: a recovery up to
@@ -3032,9 +3035,16 @@ bool AimAssist::LockTarget(
     s_Result.m_LockDistance = s_Choice.m_Distance;
     s_Status.m_HasTarget = true;
 
-    const bool s_HasCachedGain = std::isfinite(m_GainCache.m_Yaw) && std::isfinite(m_GainCache.m_Pitch) &&
+    bool s_HasCachedGain = std::isfinite(m_GainCache.m_Yaw) && std::isfinite(m_GainCache.m_Pitch) &&
         m_GainCache.m_HorizontalSlot == s_Result.m_HorizontalSlot &&
         m_GainCache.m_VerticalSlot == s_Result.m_VerticalSlot;
+
+    // Review A1. Either FOV unknown (NaN): the cache is used as before.
+    if (s_HasCachedGain && std::isfinite(m_GainCache.m_FovDeg) && std::isfinite(s_Result.m_RenderFovDeg) &&
+        std::fabs(s_Result.m_RenderFovDeg - m_GainCache.m_FovDeg) > c_GainCacheFovTolerance * m_GainCache.m_FovDeg) {
+        DropCachedGain("dropped: render FOV changed since it was measured (scope or precision aim?)");
+        s_HasCachedGain = false;
+    }
 
     if (s_HasCachedGain) {
         s_Result.m_GainYaw = m_GainCache.m_Yaw;
@@ -3240,7 +3250,7 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
     else {
         m_GainCache = GainCache {
             s_Result.m_GainYaw, s_Result.m_GainPitch, s_Result.m_HorizontalSlot, s_Result.m_VerticalSlot,
-            "measured this scene"
+            "measured this scene", s_Result.m_RenderFovDeg
         };
     }
 
@@ -3588,8 +3598,8 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         p_Status.m_Message, *p_Status.m_Detail ? ": " : "", p_Status.m_Detail
     );
     ImGui::Text(
-        "Cached gain: yaw %s, pitch %s deg per unit (%s)", FormatMeasured(s_Cache.m_Yaw, "").c_str(),
-        FormatMeasured(s_Cache.m_Pitch, "").c_str(), s_Cache.m_Note
+        "Cached gain: yaw %s, pitch %s deg per unit at render FOV %s (%s)", FormatMeasured(s_Cache.m_Yaw, "").c_str(),
+        FormatMeasured(s_Cache.m_Pitch, "").c_str(), FormatMeasured(s_Cache.m_FovDeg, " deg").c_str(), s_Cache.m_Note
     );
 
     if (p_Status.m_Phase == AimbotPhase::Idle) {
@@ -3671,10 +3681,10 @@ void AimAssist::LogAimbot() {
         FormatMeasured(s_Result.m_ErrorPitch, " deg")
     );
     Logger::Info(
-        "[AimAssist] gain used: yaw {} pitch {} deg per unit ({}); cache now: yaw {} pitch {} ({})",
+        "[AimAssist] gain used: yaw {} pitch {} deg per unit ({}); cache now: yaw {} pitch {} at render FOV {} ({})",
         FormatMeasured(s_Result.m_GainYaw, ""), FormatMeasured(s_Result.m_GainPitch, ""), s_Result.m_GainSource,
         FormatMeasured(s_Status.m_Cache.m_Yaw, ""), FormatMeasured(s_Status.m_Cache.m_Pitch, ""),
-        s_Status.m_Cache.m_Note
+        FormatMeasured(s_Status.m_Cache.m_FovDeg, " deg"), s_Status.m_Cache.m_Note
     );
     Logger::Info(
         "[AimAssist] horizontal pulse: {}", DescribeCalibration(s_Result.m_CalibrationYaw, "yaw", "pitch")

@@ -1,190 +1,288 @@
 # Bone probe v2 (read-only in-game check of head index, parent table and world position)
 
-Status: **built, not run in-game, not reviewed yet.**
+Status: **v3 fixes built, not run in-game, not reviewed yet.** v2 (`370b11b1`) lagged badly in game with the window open; this
+version fixes the lag and the review findings V1 to V11 (`docs/reviews/bone-probe-v2.md`).
 
-- Mod: `Mods/BoneProbe/` in the SDK clone, branch `bonememprobe2` (local only, off `bonememprobe` `292cfced`).
-  Commits:
-  - `c07162ce` GetBoneID fault message (review B1, B2)
-  - `4cdba360` keep the whole actor matrix with the selection
-  - `f43545cd` v2 lines, Dump v2, skeleton overlay
-  - `370b11b1` 10b grades conj against plain, line 9 compares model and world head
-- The clone is left on `bonememprobe2`, so the next `build-aim.bat` builds this branch.
+- Mod: `Mods/BoneProbe/` in the SDK clone, branch **`bonememprobe3`** (local only, off `bonememprobe2` `370b11b1`). Commits:
+  - `6246767b` page check with `QueryWorkingSetEx` instead of `VirtualQuery` (the lag)
+  - `81fb2ff6` v2 computed on demand only, overlay from local copies, timing readout, review fixes V1 to V8, V10, V11
+- The clone is left on `bonememprobe3`, so the next `build-aim.bat` builds this branch.
 - DLL: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\_build\x64-Release\Mods\BoneProbe\BoneProbe.dll` (not installed).
 - Build (Git Bash): `PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=nightly cmd //c "C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\build-aim.bat"`.
   Result: `[8/9] Linking CXX shared library Mods\BoneProbe\BoneProbe.dll`, `BUILD OK`, no warnings from BoneProbe.
-- Game: HITMAN3.exe **3.300.1.0** only. If the exe PE timestamp is not `0x6B128685`, v2 does not run and the first
-  v2 line says WRONG BUILD in red.
+- Game: HITMAN3.exe **3.300.1.0** only (PE timestamp `0x6B128685`). On another build v2 and the overlay do not run.
+- Line numbers below are `BoneProbe.cpp` at `81fb2ff6`.
 
-v2 tests the static findings of `bone-head-index-research.md` (pass 2). Pass 1 steps 1 to 8 are unchanged, and v2
-runs only on frames where all eight PASS and the frame is not busy or torn.
+## The lag: cause, fix, numbers
 
-## What it checks
+### What dominated
 
-A new "Probe v2" section in the Bone probe window, under the pass 1 steps. It shows one line per check (PASS green,
-WARN yellow, FAIL red, FAULT magenta, not run grey), recomputed every good frame for the selected NPC.
-**Dump v2** writes the same lines to the log with the prefix `[BoneProbe2]`.
+**`VirtualQuery` in the read check.** Every checked read called `VirtualQuery` on the target page. Its cost is not
+constant: the kernel walks the page tables from that page to the end of the run of identically mapped pages, so it grows
+with how much resident memory follows the address. Bench on this machine (`vq.cpp`, a committed and touched region,
+query at its first page):
+
+| region | untouched | touched (resident) | query at the last page |
+|---|---|---|---|
+| 1 MB | 2 us | 4 us | 0.4 us |
+| 64 MB | 5 us | **856 us** | 0.4 us |
+| 512 MB | 0.6 us | **5.5 ms** | 0.4 us |
+| 2 GB | 6 us | **36 ms** | 0.4 us |
+
+Game heaps are large resident arenas, and the bone data, map, nodes and network buffers live in them.
+
+**Reads per frame before (static count, `370b11b1`):**
+- pass 1: 19 checked reads
+- v2: about 60 to 75 checked reads, every frame while the window was open. The 15 map lookups are 3 to 5 reads each,
+  and line 4 checks two whole arrays.
+- Total about 80 to 95 `VirtualQuery` calls per frame. Even a few landing early in a large arena cost milliseconds each.
+
+v1 had about 19 calls per frame and no reported lag; v2 put about five times as many on every frame.
+
+**The other suspects are small** (bench):
+- The 20 KB view copy: 0.12 us.
+- 15 `std::format` lines: 10 us.
+- The skeleton math: 11 us per convention for 231 bones (max depth 12).
+- The overlay was off by default, so `DrawLine3D` under the lock (V10) was not in play for the reported lag.
+
+**This is a hypothesis backed by a desk bench, not an in-game measurement.** The "Time read checks" button (below)
+measures it in game: it times `VirtualQuery` against the new check on 8 live addresses and prints the region size behind
+each.
+
+### Fix
+
+1. **Read check** (`IsReadable`, `:199-230`): one `K32QueryWorkingSetEx` call per checked read, for exactly the pages of
+   the span (at most 17, stack array). It looks only at those pages, so its cost is flat: 0.34 to 0.4 us on any region
+   size.
+   - It requires each page to be valid (resident) and readable, with no guard or no-cache.
+   - Guard, no-access, reserved and never-touched pages read as not valid (bench), so a read can never clear a guard
+     page.
+   - A paged-out page fails the check (BAD READ, the safe side).
+   - SEH stays around every read as before.
+   - `K32QueryWorkingSetEx` is a kernel32 export: no new library.
+2. **v2 lines on demand** (`ProcessV2Request`, `:2089`).
+   - Lines 1 to 10b are computed once per **Dump v2** press, and once automatically when the selection changes (not
+     logged).
+   - The text is formatted once, on the game thread, and published with a generation counter. The window copies it only
+     when the generation changes (`CopyView`, `:2337`), so no `std::format` runs per frame for v2.
+   - A busy or torn frame retries for up to 30 frames, then prints why it gave up.
+3. **Overlay** (`UpdateOverlay`, `:2209`).
+   - Reuses this frame's pose copy from pass 1 and bulk-copies the parent table (2 pointer reads plus 1 copy,
+     `CopyParents`, `:1067`).
+   - Marks each entry sane once (`MarkSane`), then does the composition on the local copies only (`SkeletonLines`,
+     `:1083`).
+   - The endpoints go to fixed arrays (`OverlayFrame`, 400 lines per convention), published under the lock.
+   - The render thread copies them out under the lock, then draws unlocked (V10, `OnDraw3D`, `:2630`).
+4. **Idle** (`OnFrameUpdate`, `:1984`): an early return and nothing else while all of these hold:
+   - the window is closed, collapsed, or hidden with the SDK UI;
+   - the overlay is off;
+   - no button is pending.
+
+   `OnDrawUI` is not called while the SDK UI is hidden (`ImGuiRenderer.cpp:840`), so the window counts as shown only
+   while its heartbeat is less than 250 ms old.
+5. **No heap allocation in game-thread or render-thread per-frame code.**
+   - The one exception is `m_Candidates`, v1 code: `clear()` keeps its capacity, so it allocates only when the actor
+     count grows.
+   - The UI thread still formats the pass 1 step text every frame. That is v1 code, left alone, and the timing readout
+     measures it.
+
+### Numbers
+
+| per frame | before (`370b11b1`, static count) | after (static count + desk bench) |
+|---|---|---|
+| checked reads, window open, overlay off | about 80 to 95, each a `VirtualQuery` | 19 (pass 1 only), 0 `VirtualQuery` |
+| checked reads, overlay on | same + overlay | 22 (19 pass 1 + 3 parent table) |
+| checked reads on a Dump v2 frame | same | about 90, once |
+| `VirtualQuery` calls | about 80 to 95 | 0 (8 on a "Time read checks" frame) |
+| cost of the checks | 0.4 us to 36 ms **each**, by region | about 0.35 us each, about 8 us with the overlay on |
+| overlay math | 231 walks + `IsSaneEntry` per ancestor step | about 11 us conj, about 22 us with plain too |
+| v2 text | about 40 `std::format` every UI frame | none per frame |
+| window closed / collapsed, overlay off | full pass 1 + v2 every frame while shown | early return only |
+
+Estimate, game thread with everything on: about 8 + 22 + `CollectActors` (SDK `QueryInterface` per actor, not
+benched). The window build is about 10 to 30 us for the pass 1 text. That should be under the 100 us target, but
+**only the in-game readout counts**.
+
+**Deviation:** the brief asked for at most about 10 checked reads per frame for the overlay. It is 22, because pass 1
+(19 reads, the vtable checks on actor, entity, network and bone data, plus the torn re-check) runs before the overlay
+uses the pose. Each read now costs about 0.35 us, so the 22 cost about 8 us. Merging pass 1 into block reads would mean
+rewriting v1 code that has been tested in game, for about 4 us.
+
+### Timing readout (top of the window, and in both dumps)
+
+`cost, avg / max over the last second: game thread A / B us per frame (pass 1 chain, overlay positions), window build,
+overlay draw; per game frame: checked reads, page queries, VirtualQuery`.
+
+- The text is reformatted once a second, not every frame.
+- The max matters more than the average: a hitch shows there.
+- **Time read checks (one hitch)** runs one v2 computation, then times `VirtualQuery` and the new check on: actor,
+  morpheme entity, bone data, network X, pose array, parent table, map buckets and map nodes.
+- It prints each address, both times and the region size behind the address, in the window and as `[BoneProbe2] read
+  check ...` log lines.
+- This frame may hitch once: that is the old check being timed.
+
+## Review findings (V1 to V11)
+
+| ID | what changed | where |
+|---|---|---|
+| V1 | Line 9 text now says **"tilt, scale and z origin only"**; yaw and position are left to 9b and the overlay. **New line 9b** (details below). | `:785-806`, 9b `:986-1043` |
+| V2 | Posture comes from the model-space pelvis z: standing 0.80..1.10 (0.94 seen), seated 0.35..0.75 (a **guess**), anything else UNKNOWN (WARN). Lines 8 and 9 accept only that posture's band, and the raw pelvis z is printed. Line 8 also needs head z > neck z (FAIL) and pelvis-to-head 3D length 0.45..0.85 m in any posture (FAIL), and warns when head-neck is outside 0.03..0.30 m. | `:751-783`, constants `:92-110` |
+| V3 | If line 5 or 6 is not PASS, lines 8, 9, 10 and 10b are capped at WARN and say "head index untrusted". 9b is not capped: it compares frames, not bones. | `:961-968` |
+| V4 | Line 6 copies `rig2global` (n ints, one read) and round-trips every found ID. It prints matches / found, and how many IDs have `map[id] != id`, each with its chain. FAIL on any mismatch; WARN when no found ID has `map[id] != id` (an identity table would pass) or on inline storage. `[bd+0x100]` is printed as the inferred end. | `:658-696` |
+| V5 | 10b is graded only on a **still standing** NPC: speed below 0.2 m/s over 0.3 to 1 s, from a 50 ms position ring (data only). On a **seated** NPC it grades the foot height above the model floor (z = 0), conj against plain: PASS if conj ≤ 0.25 m and plain is worse by ≥ 0.10; FAIL if conj is worse by ≥ 0.10. Anything else WARNs "not graded". Model foot z is printed for both conventions. A "plain convention too (blue)" checkbox draws the plain skeleton. | `:876-959`, `TrackSpeed` |
+| V6 | Sticky `m_BoneIdFaulted`: after a fault, Resolve head ID refuses without calling. | `:1932`, `:1960` |
+| V7 | Line 3 WARNs unless `parent[i] < i` for every i; the text says so. Later lines accept line 3 at WARN. | `:606-609` |
+| V8 | Prints the actor's `m_bWorldTransformDirty` (read through the SDK bitfield in `CollectActors`, no update called) on line 9, and the linked entity's bit (`+0x6C` & `0x80000`) on 9b. | |
+| V10 | The overlay copies the endpoints out under the lock, then draws. | `:2638-2648` |
+| V11 | Line 5 "other IDs missing" can no longer wrap. | line 5 text |
+| colour | The overlay is green only when the last v2 computation for this actor had lines 5, 6 and 9 PASS; otherwise orange (also before any computation). | `ProcessV2Request`, `OnDraw3D` |
+
+### Line 9b (V1), how it works
+
+- **Lead:** SDK header `ZHM5BaseCharacter+0xC8 TEntityRef<ZLinkedEntity> m_pGeomLinkedEntityInterface`. So
+  `m_entityRef` is at `actor+0xC8` and `m_pInterfaceRef` at `actor+0xD0`.
+- **Candidates** (interface pointers may point into the object):
+  - `[actor+0xD0]` as given
+  - `[actor+0xD0] - 0xD0` (`ZLinkedEntity` has a second vtable subobject at +0xD0)
+  - `[actor+0xC8] - 8` (`ZEntityRef::m_pObj` points 8 into the entity, pass 1 step 3)
+- **Match** needs both:
+  - vtable == base + `0x1F5DB58`, the `ZLinkedEntity` RTTI vtable (`rtti.py` on the hash-checked exe copy, same RVA as
+    the research row whose slot `0x358` returns `[rcx+0x238]`);
+  - `[obj+0x238] == bd`.
+
+  The line names which candidate matched.
+- **Proxy:** a `ZLinkedProxyEntity` vtable (`0x1F61F08`) is reported, not followed. Its getter `0x1234DA0` goes through
+  `[this+0x328]` first (checked with `asmat.py`).
+- **On a match:**
+  - Reads its `m_mTransform` (`+0x20`, 48 bytes) and dirty bit.
+  - Prints both matrices, the translation distance, the yaw difference (angle between the horizontal X axes) and the
+    largest axis angle.
+  - PASS: ≤ 0.05 m and ≤ 2°. FAIL: > 0.25 m or > 10°. WARN in between.
+- **No match:** WARN "NOT REACHABLE" with what each candidate held. The overlay is then the only check of yaw and
+  position.
+- **Cost:** about 45 lines of logic, no game call, every read checked.
+
+## Lines (v3)
 
 | # | line | PASS | WARN | FAIL |
 |---|---|---|---|---|
-| 1 | `bd`, `n = [bd+0xB0]`, network n; `[bd+0x10]` raw (information only) | `n == network n`, 20..400 | | otherwise. Lines 2 to 10b do not run |
-| 2 | parent table `[bd+0x78]`, `[bd+0x80]`, length, and whether it is `== n` / `n+1` | readable, aligned, length `>= n`, first n ints copied | | null, misaligned, `< n`, copy failed |
-| 3 | `parent[0]`; for i > 0: count `< i`, count `<= 0`, count outside `[-1, n)`, cycles (walk capped at n); raw `parent[1..12]` | `parent[0]` is -1 or 0, nothing out of range, no cycles, not all equal | | otherwise |
-| 4 | map header at `bd+0x128`: count, bucket count, buckets, nodes | count 1..4096, buckets 1..65536, bucket array and `count` nodes readable | | otherwise |
-| 5 | rig index for head 7, pelvis 1, neck 5, l/r foot 13/21, l/r hand 33/58, l/r upperarm 25/50, l/r forearm 29/54, l/r thigh 8/16, l/r calf 12/20 | head found in `1..n-1`, no duplicates | some other ID missing | head missing or out of range, duplicates |
-| 6 | `rig2global[headIdx]` (inline bit 62 of `[bd+0x108]`, data `[bd+0xF8]`) | `== 7` and pointer storage | `== 7` but inline storage (implausible) | anything else: then trust neither the map nor this array |
-| 7 | head parent chain up to the root (first 32 indices printed) | reaches the pelvis index | | broken (parent `>= n`, walk `> n`) or never reaches the pelvis |
-| 8 | model head with the conjugate recipe; pelvis; plain `rotate(q, v)` as information | head z in 0.9..1.8 and above the pelvis | z outside 0.9..1.8, or no pelvis to compare | invalid math, or head at or below the pelvis |
-| 9 | world head with the actor `m_mTransform`; `head.z - foot.z`; horizontal distance to the foot; the same two numbers in model space; axis lengths | dz in 1.55..1.75 (standing) or 1.1..1.3 (seated), horizontal `< 0.6`, world and model numbers within 0.05 | dz outside both bands; horizontal `>= 0.6`; FRAME MISMATCH (world and model numbers differ by more than 0.05) | dz `< 0.3` or `> 2.2`, matrix not finite |
-| 10 | world pelvis, both hands, feet, shoulders (upperarm), knees (calf), each printed minus the foot | every bone placed, inside a 2.5 m box around the foot, feet within 0.15 m of foot z, hands between the lowest foot and the head | a foot or hand outside its height range | a bone has no index, bad math, is outside the box, or all bones are within 1 cm of each other |
-| 10b | mirror error for shoulders, knees and feet in model space, conj and plain; per pair `plain - conj`; sums over shoulders and knees | each conj error `<= 0.10` **and** plain sum - conj sum `>= 0.03` (conj clearly better) | otherwise; the line then says "does not decide the convention, use the overlay" | a conj error `> 0.25`, conj invalid, or conj sum - plain sum `>= 0.03` (plain clearly better). Feet are information |
+| 1 | `bd`, `n = [bd+0xB0]`, network n; `[bd+0x10]` raw | `n == network n`, 20..400 | | otherwise. Lines 2 to 10b do not run |
+| 2 | parent table `[bd+0x78]`/`[bd+0x80]` | readable, aligned, length `>= n`, copied | | null, misaligned, `< n` |
+| 3 | parent sanity | as v2, and `parent[i] < i` for all i | not topological | range, cycles, all equal |
+| 4 | map header | unchanged | | |
+| 5 | 15 rig indices | head found, no duplicates | another ID missing | head missing, duplicates |
+| 6 | rig2global round trip, all found IDs | all match, at least one `map[id] != id`, pointer storage | identity-like or inline | any mismatch, array unreadable |
+| 7 | head chain reaches the pelvis | unchanged | | |
+| 8 | model head, posture, neck, torso | head z in the posture's band, above pelvis and neck, torso 0.45..0.85, head-neck 0.03..0.30 | posture unknown, out of band, neck or pelvis missing, head-neck out of range, index untrusted | head invalid, not above pelvis or neck, torso out of range |
+| 9 | world head (tilt, scale, z origin only), dirty bit | dz in the posture's band, horizontal < 0.6, frame match | posture unknown, out of band, horizontal, frame mismatch, index untrusted | dz < 0.3 or > 2.2, not finite |
+| 9b | `ZLinkedEntity` matrix vs actor matrix | ≤ 0.05 m and ≤ 2° | not reachable, or between | > 0.25 m or > 10°, not finite |
+| 10 | world bones relative to the foot | unchanged | + index untrusted | unchanged |
+| 10b | convention | standing + still: conj clearly better on shoulders and knees; seated: feet on the floor with conj, plain clearly worse | not graded (walking, unknown posture), no decision, index untrusted | plain clearly better, conj invalid |
 
-Mirror error (10b) = `|L.z - R.z| + | |L.xy - P.xy| - |R.xy - P.xy| |`, P = pelvis, all in model space with one
-convention for the whole walk. Conj and plain differ by only 9 to 13 degrees at the pelvis, which moves this error by a
-few centimetres. A small conj error alone could therefore pass with the wrong convention too, so 10b grades the
-**difference** between the two. It needs no lateral axis (unknown in model space): a mirrored pair has equal height and
-equal horizontal distance from the pelvis. Shoulders use the upperarm bone and knees the calf bone (pass 1 table:
-"l_upperarm / r_upperarm (shoulders)", "l_calf / r_calf (knees)").
+Math, offsets and the 10b mirror error are unchanged from v2 (`bone-head-index-research.md` section 4). Every
+composition now reads only local copies (`PoseRef`, `:452-498`), with entry sanity checked once per copy.
 
-Lines that cannot run say which earlier line they need. If v2 does not run at all, the section says why: no actor
-selected, no good frame yet, wrong build, or pass 1 not all PASS.
+**When the copies are refreshed:**
+- Pose: every frame while the window is shown or the overlay is on (pass 1).
+- Parent table for the overlay: every frame while the overlay is on.
+- Parent table, map lookups and rig2global for the lines: once per Dump v2 press or selection change.
+- `bd`, `X`, begin and end: re-read and re-checked each time; nothing is kept across frames.
 
-**Skeleton overlay** (checkbox, default off): a green line from each bone to its parent, in world space, using the
-conjugate recipe and the actor matrix. Only for the selected NPC. Bones whose math failed, and lines to the root (bone
-0), are not drawn. Nothing is drawn if the last good result is older than 250 ms (NPC gone, chain failing) or the window
-is closed. It uses the SDK's `DrawLine3D` like the box ESP, and it shows only while the SDK UI is visible.
+## In-game test script (offline, single-player)
 
-## Math (as coded, `BoneProbe.cpp:322-415`)
+Installing is your call: copy `BoneProbe.dll` into the game's mods folder only when you decide to. Start a
+**single-player, offline** Hitman 1 mission (Paris), open the SDK menu, click **BONE PROBE**.
 
-```
-Rot(q, v) = v + q.w*c + cross(c, q.xyz), c = 2*cross(v, q.xyz)      // = rotate(conj(q), v), as the game does it
-p = pose[i].pos; for each parent a (stop at parent <= 0): p = Rot(pose[a].rot, p) + pose[a].pos
-world = p.x*W.XAxis + p.y*W.YAxis + p.z*W.ZAxis + W.Trans           // row vectors
-```
-
-- W is the SDK's `ZSpatialEntity::m_mTransform`, an `SMatrix43` at `+0x20` (`ZSpatialEntity.h:59`, static_assert
-  at `:91`), with fields `XAxis +0x0`, `YAxis +0xC`, `ZAxis +0x18`, `Trans +0x24` (`ZMath.h:194-197`).
-- It is read from `QueryInterface<ZSpatialEntity>()` on the actor's entity ref: the same read that already gave the
-  foot position, now copied whole instead of only `Trans`.
-- This matches the research layout (`X +0x20, Y +0x2C, Z +0x38, Trans +0x44`), so there is no contradiction.
-- Compile-time checks:
-  - `Fnv1a32` matches the five constants the game inlines (7, 4, 5, 13, 21).
-  - Plain rotation of x by 90 degrees about z gives +y and the conjugate gives -y. This catches a swapped cross
-    product.
-- Every bone used is checked first: finite, |q| within 1 ± 0.05, parent in range, walk at most n steps, result finite
-  and `< 10 m` in model space.
-
-## In-game test script
-
-1. Installing is the user's call. Copy `BoneProbe.dll` into the game's mods folder only when you decide to, and enable it
-   in the SDK mod menu.
-2. Start a **single-player, offline** Hitman 1 mission (e.g. Paris). Open the SDK menu, click **BONE PROBE**.
-3. **Standing NPC:** stand a few metres from an idle NPC. "Nearest alive" picks the nearest one. Check the line 1 to
-   10b colours, press **Dump v2**, and paste the `[BoneProbe2]` lines.
-4. **Seated NPC:** walk to a seated NPC (bar, chairs), select it (Nearest alive or Next actor), and press **Dump v2**.
-5. **Walking NPC:** select a walking NPC and press **Dump v2** while it walks.
-6. Tick **Skeleton overlay** for each of the three and say what you see.
-   - **Correct:** a green stick figure on the NPC's body. Spine up the middle, head at the head, arms into the hands,
-     legs down to the feet, moving with the animation.
-   - **Wrong convention:** limbs bent the wrong way, arms or legs through the body or pointing off to the side,
-     a mirror-image pose.
-   - **Wrong root frame:** a correct-looking figure that is rotated (lying flat, facing sideways), or offset from the
-     NPC.
+1. **Lag first.**
+   - Play for a minute with the Bone probe window open, then a minute with it collapsed.
+   - The game should feel normal.
+   - Read the top line of the window: "game thread A / B us". A under 100 and B under a few hundred is the target. Paste
+     the line.
+2. **Time read checks (one hitch):** press it once near an NPC and paste the `[BoneProbe2] read check` lines. A large
+   "region from this page" with a slow VirtualQuery confirms the old lag cause.
+3. **Standing NPC:** stand a few metres from an idle NPC that is not walking. Nearest alive picks it. Press **Dump v2**
+   and paste the `[BoneProbe2]` lines.
+4. **Seated NPC** (a chair or bench, not a bar stool): select it (Next actor), press **Dump v2**, paste.
+5. **Walking NPC:** select it and press **Dump v2** while it walks. Paste. 10b should say NOT GRADED.
+6. **Overlay:** tick **Skeleton overlay** for each of the three, then also tick **plain convention too (blue)**. Say
+   what you see.
+   - **Colour:** green means lines 5, 6 and 9 passed for this NPC. Orange means untrusted, or not computed yet: press
+     Dump v2.
+   - **Correct:** the stick figure sits on the body and moves with it:
+     - spine up the middle, head at the head;
+     - arms into the hands, legs to the feet;
+     - facing the way the NPC faces.
+   - **Wrong convention:** limbs bent the wrong way, or shins through the chair on the seated NPC. Compare green or
+     orange against blue: the one that matches the body is the right convention.
+   - **Wrong frame:** a correct-looking figure that is rotated (facing sideways or backwards) or offset from the NPC.
+     Line 9b should then FAIL, or say NOT REACHABLE.
    - **Wrong indices or parents:** a tangle of lines, or nothing.
-7. Optional: a dead NPC (Next actor reaches it). Just paste what it prints.
-8. If the window ever says **"FAULT in GetBoneID ... QUIT THE GAME NOW"** (pass 1 Resolve head ID button), quit the
-   game. If the game crashes, say what you pressed last and send the newest `ZHMModLoader.log`.
+7. Optional: a dead NPC (Next actor). Paste what it prints.
+8. If the window says "FAULT in GetBoneID", quit the game. If the game crashes, say what you pressed last and send the
+   newest `ZHMModLoader.log`.
 
-## How to read the results
-
-- **All PASS on the three NPCs, overlay on the body:** the offsets, the head lookup, the conjugate recipe and the actor
-  matrix are right. The head feature can be built from this.
-- **Line 6 FAIL:** the map and `rig2global` disagree. Trust neither.
-- **Line 9: compare the world numbers with the model numbers on the same line.**
-  - If they match (no FRAME MISMATCH), the actor matrix is upright and unscaled. A large horizontal distance is then
-    the pose, e.g. a seated NPC leaning forward, not a wrong frame.
-  - If they differ, the matrix tilts or scales the model. Also look at the axis lengths: they should all be 1.000.
-  - A matching but wrong frame is still possible: e.g. the NPC faces one way and the skeleton another. Only the
-    overlay shows that. If the overlay sits off the body, the actor `m_mTransform` is not the bone root frame, and
-    the `ZLinkedEntity` path from the research's section 7 is needed.
-- **The convention is decided by 10b's comparison and by the overlay on the seated NPC.** With the knees bent about
-  90 degrees, the wrong convention bends the shins the wrong way.
-  - 10b "conj clearly better" supports the research.
-  - "PLAIN CLEARLY BETTER" means the conjugate reading is wrong.
-  - "does not decide" means: trust the overlay.
-  - Report both rows either way.
-- **Line 9 WARN between bands:** probably a crouch or a lean. Note the pose.
-- **Line 2 says `== n` or `n+1`:** information for the research. Either passes.
-
-## Offsets used (constants block at the top of `BoneProbe.cpp:52-122`)
-
-| constant | value | row in `bone-head-index-research.md` section 2 |
-|---|---|---|
-| `[bd+0x10]` (print only) | `0x10` | section 5, "Also print `[bd+0x10]`" |
-| parent begin / end | `bd+0x78` / `bd+0x80` | "parent table begin / end" |
-| parent walk stop | `parent <= 0` | "parent walk stop" |
-| map | `bd+0x128` | "global→rig map" |
-| map count / bucket count / buckets / nodes | `+0x00` / `+0x08` / `+0x10` / `+0x18` | "map: element count", "map: bucket count", "map: buckets", "map: nodes" |
-| node layout | 12 bytes `{next, key +4, value +8}`, empty `0xFFFFFFFF` | "map: nodes", "map: buckets" |
-| hash | FNV-1a 32, `% bucketCount` | "map hash" |
-| rig2global data / flags | `bd+0xF8` / `bd+0x108` bit 62 | "rig→global array" |
-| bone count | `bd+0xB0` (pass 1 constant, reused) | "bone count" |
-| world frame | actor `ZSpatialEntity::m_mTransform` | "world frame for bones" (inferred equal to the `ZLinkedEntity` one) |
-| expected PE timestamp | `0x6B128685` | task brief |
+**Reading 9b:** PASS means the actor matrix is the bone frame (same as the `ZLinkedEntity`), so head-aim can use it.
+FAIL means it is not: the `ZLinkedEntity` matrix must be used. NOT REACHABLE means only the overlay tells.
 
 ## Self-check
 
 | item | answer | where |
 |---|---|---|
-| null check on every pointer | yes. Every game read goes through `ReadValue`/`CopyBytes`/`IsReadable`, which refuse 0 and unmapped memory. The parent begin is also checked `!= 0`. The v2 code is inside `__try` | `BoneProbe.cpp:140`, `:166`, `:177`, `:482-485`, `:800-817` |
-| every loop bounded | yes. Parent copy n ≤ 400 (`:488`), sanity loop and cycle walk ≤ n each (`:497`, `:508`), hash chain ≤ 64 steps and node index ≤ 65536 (`:431`), bone walk ≤ n (`:404`), head chain ≤ n (`:602`), 15 lookups (`:549`), skeleton ≤ n (`:789`), overlay ≤ n (`:1822`) | as listed |
-| no pointers kept across frames | yes. `m_Work = {}` every frame (`:1550`), and bd, the table and the map are re-read every frame. The view holds addresses only as numbers to print. The actor matrix is copied by value (`BoneProbe.h:183`, `:244`) | |
-| no allocation in per-frame code | **game thread: yes.** v2 uses fixed arrays inside `ChainResult` (`BoneProbe.h:82` etc.) and the existing `m_Work` member. **Render thread: no.** The window and Dump v2 build `std::string`/`std::vector` text every drawn frame, as pass 1 already does | |
-| every file touched within `Mods/BoneProbe/` | yes. `BoneProbe.cpp`, `BoneProbe.h` only | `git diff --stat bonememprobe..bonememprobe2` |
-| no writes to game memory | yes, none. `CopyBytes` writes only into the probe's own arrays | |
-| no game call beyond the existing ones | yes. No new game function calls. Added only: the `OnDraw3D` plugin callback and `IRenderer::DrawLine3D` (SDK renderer, not game code), and a 48-byte copy of the actor `m_mTransform` from the existing `QueryInterface<ZSpatialEntity>` result instead of 12 bytes | `:1321`, `:1807-1828` |
-| `0x10FD0B0` never called | yes. It appears only in a comment. The lookup is re-implemented with checked reads | `:417-459` |
-| division by `bucketCount` guarded against zero | yes. Line 4 requires `bucketCount >= 1` before line 5 runs, and `LookUpRigIndex` checks `== 0` again before `%` | `:420`, `:426` |
+| null check on every pointer | yes. Every game read goes through `ReadValue`/`CopyBytes` → `IsReadable`, which refuses 0 and any page that is not resident and readable. The 9b candidates are skipped at 0. All v2, overlay and 9b reads run under SEH | `:202`, `:1005`, `:1047-1063`, `:1067-1079` |
+| every loop bounded | yes. Page check ≤ 17 pages (`:210`), map chain ≤ 64 (`:514`), cycle walk ≤ n (`:596`), head chain ≤ n (`:714`), bone walk ≤ n (`:487`), 15 IDs (`:639`, `:679`), 3 candidates (`:1002`), skeleton ≤ n−1 twice (`SkeletonLines`), overlay copy and draw ≤ 400 (`:2643-2644`), speed ring 16 (`:2143`) | as listed |
+| no pointers kept across frames | yes. `m_Work = {}` every frame (`:2028`), and `bd`, the parent table and the map are re-read for each computation. The overlay, the speed ring and the v2 text hold positions and numbers only | |
+| no allocation in per-frame code | game and render thread: yes, fixed `std::array` buffers (`OverlayFrame`, `PoseRef` arrays). The exception is `m_Candidates` growth (v1). The UI thread formats the v1 pass 1 text each frame (unchanged), and the v2 and timing text only on change | |
+| every file touched within `Mods/BoneProbe/` | yes. `git diff --stat bonememprobe2..bonememprobe3`: `BoneProbe.cpp`, `BoneProbe.h` | |
+| no writes to game memory | yes. `CopyBytes` writes only into the probe's own arrays | |
+| no game call beyond the existing ones | yes. New calls are Windows APIs on our own process (`K32QueryWorkingSetEx`, `QueryPerformanceCounter`; `VirtualQuery` only on the button), plus SDK `IRenderer::DrawLine3D` as before | `:216`, `:2291` |
+| `0x10FD0B0` never called | yes. It appears only in a comment | `:500` |
+| division by `bucketCount` guarded | yes. Line 4 requires `>= 1`, and `LookUpRigIndex` checks `== 0` again | `:618`, `:503` |
+
+## Edge cases (each ends in a visible message, no crash path found)
+
+| case | what you see |
+|---|---|
+| no NPC selected | "no actor selected"; v2 "v2 not run: no actor selected"; overlay note "no actor selected", nothing drawn |
+| NPC despawns between frames | the selection falls back to the nearest alive NPC, and the new selection triggers a v2 computation. The overlay drops lines from another actor or older than 250 ms |
+| `bd`, map or parent table null | line 1, 2 or 4 FAIL (BAD READ); overlay note "parent table unreadable" |
+| parent table shorter than n | line 2 FAIL; overlay nothing drawn |
+| head ID missing from the map | line 5 FAIL, lines 6 to 9 not run ("needs ..."); overlay orange |
+| dead or ragdolled NPC | Next actor reaches it. Posture prints UNKNOWN when the pelvis is outside both bands, and the lines say what they read |
+| loading screen or menu | the frame callback is play-mode only; with no actor manager the window says so |
+| window closed or collapsed | early return; with the overlay on, only selection, pass 1 and the overlay run |
+| busy or torn frames | v2 retries up to 30 frames, then prints why; the overlay keeps its last lines for 250 ms |
 
 ## Deviations and choices
 
-- **Bands:** WARN is used for "in neither band but not absurd" on lines 8 and 9. The probe cannot tell standing from
-  seated, so it passes either band.
-- **Line 9 horizontal `>= 0.6` is WARN, not FAIL.** The spec lists it only under PASS, and a seated or leaning NPC can
-  have it legitimately. The model-versus-world comparison on the same line tells pose from frame.
-- **10b compares the two conventions** instead of grading the conj error alone (see above).
-- **Line 6 inline storage** is WARN even if the value is 7: n ints stored inside `bd` is not plausible.
-- **Line 10 "left/right mirror about the body"** is covered by 10b. Line 10 itself does not know the body's lateral
-  axis in world space.
-- **10b grades shoulders and knees only.** Feet are printed: a walking NPC lifts one.
-- **The skeleton is drawn with the conjugate recipe only.** The plain recipe appears only in lines 8 and 10b.
-- **One large commit** (`f43545cd`) holds all of v2, Dump v2 and the overlay. They are interleaved in one file, and
-  splitting without interactive staging was not worth it.
-- The diff is larger than "small": about 910 added lines in the cpp. Most of it is per-line text formatting.
-  The checks themselves are about 450 lines (`:322-817`).
-- Review fixes: B1 (fault message plus `Logger::Error`) and B2 (no second call after a fault). B4 is covered for v2 by
-  the timestamp gate, but the GetBoneID button itself is unchanged. B3, B5, B6 and B7 are not touched.
-
-## What this does not prove
-
-- Anything for NPCs on other rigs than the three tested, or for ragdolls (the research's Q5 was not reached).
-- That the network pose buffer is a consistent snapshot. The torn check is a lower bound (review B6).
-- That the actor matrix is always up to date. The game checks a dirty bit (`m_bWorldTransformDirty`) before using the
-  `ZLinkedEntity` matrix, and the probe does not. A one-frame lag while walking would show as a small horizontal
-  offset on line 9.
-- The bone orientation (only positions are composed).
-
-## Biggest risks
-
-- **The root frame.** If the actor `m_mTransform` is not the frame the bones hang from, every world line is off.
-  Line 9 and the overlay show it at once.
-- **The quaternion convention.** It comes from emulating the game's code, never from a run. Line 10b and the overlay
-  are the in-game check.
-- **The map layout.** It was read from one function. A wrong node stride gives BAD CHAIN or a wrong index, which line 6
-  catches.
+- **Checked reads for the overlay: 22, not about 10** (see Numbers).
+- **Time read checks** is a button rather than a legacy-mode toggle: one frame of real before/after numbers without
+  keeping the slow path in the probe.
+- **Pass 1 still runs every frame while the window is shown** (the steps are live, as in v1). Its text is still
+  formatted per UI frame (v1 code, measured by the readout).
+- **The seated posture band and the seated 10b thresholds are guesses.** The raw pelvis z and foot z are printed so the
+  first seated dump can set them.
+- **Posture assumes the model origin is on the floor** (the actor foot). That holds standing (0.94 m pelvis); it is
+  unverified seated.
+- **The 9b thresholds** (0.05 m, 2°) assume the two matrices are the same frame updated in the same frame. A dirty bit
+  set on either can add one frame of motion on a walking NPC: grade 9b on a still NPC.
+- **Commits:** two, not small ones. The restructure and the review fixes share the same functions, and splitting them
+  without interactive staging was not worth it.
 
 ## Untested
 
-- Everything above: nothing has run in-game. The build compiles, and the static_asserts on the hash and the two
-  rotations pass at compile time. No unit test ran on the composition against the logged poses.
-- The overlay drawing: it has never been seen on screen.
-- Behaviour on a wrong-build exe (the timestamp gate is untested).
+- Everything in game: nothing of v3 has run. The build compiles; the static_asserts on the hash and the two rotations
+  pass at compile time.
+- The lag cause in game (the desk bench and the static read count only). The readout and Time read checks will show it.
+- 9b: whether `[actor+0xD0]` is the `ZLinkedEntity`, which candidate matches, and whether the matrices agree.
+- The seated posture band and the seated 10b grading.
+- The speed estimate (no actor has moved under it yet).
+- The overlay drawing, the green/orange colour and the blue plain skeleton: never seen on screen.
+- Whether `QueryWorkingSetEx` reports any page the probe needs as not valid in game (that would show as BAD READ or a
+  pass 1 FAIL that v2 did not have).
+- Behaviour on a wrong-build exe.
+
+## What this does not prove
+
+- Anything for rigs other than the three tested NPCs, or for ragdolls.
+- That the network pose buffer is a consistent snapshot (the torn check is a lower bound).
+- The bone orientation (only positions are composed).

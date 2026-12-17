@@ -3078,7 +3078,7 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     PublishAimbotStatus(s_WasActive || IsAimbotActive(m_Aimbot.m_Status.m_Phase), p_Frame.m_Now);
 }
 
-// Game thread. The checks the nudge test makes at a press, then the settle wait.
+// Game thread. The checks the nudge test makes at a press, then the settle wait (skipped with a cached gain).
 void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     const int s_Horizontal = m_HorizontalChoice.load();
     const int s_Vertical = m_VerticalChoice.load();
@@ -3137,7 +3137,7 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
     m_Aimbot.m_Pitch = s_Pose->m_Pitch;
 
-    // Set before the first output is published, which happens frames later.
+    // Set before the first output is published: later this frame with a cached gain, else frames later.
     m_LookHorizontalSlot.store(s_Horizontal);
     m_LookVerticalSlot.store(s_Vertical);
     m_LookHitsHorizontal.store(0);

@@ -446,7 +446,9 @@ struct AimbotRun {
     bool m_HasLastCamera = false; // the camera fields below are set (from the first frame after the lock)
     SVector3 m_LastCameraPosition;
     SVector3 m_LastForward;
-    float m_LastExpectedTurn = 0.f; // deg the input reported last frame should turn the camera
+    // Deg the input reported 1 and 2 frames ago should turn the camera. Hard lock fix: two frames, as a turn reported 2
+    // frames ago can still be landing at 3 frames of lag, and fast locks make it large.
+    std::array<float, 2> m_LastExpectedTurns {};
     uintptr_t m_CameraId = 0;
     uint32_t m_ShootPressesAtStart = 0;
     bool m_ShotDuringCalibration = false;

@@ -187,6 +187,8 @@ namespace {
     constexpr uint32_t c_SentHistoryMask = 0b111;
     // Cutscene / other-camera backstop (no confirmed "player has control" read): stop when the camera is over 10 m
     // from 47, moves over 1 m in one frame, or its forward jumps by more than max(5 deg, 3x the turn the input explains).
+    // Hard lock fix: "the input" is the largest turn reported this frame or the 2 before (scratch model: with 1 frame
+    // back, fast locks at 3 frames of lag stopped here falsely).
     constexpr float c_MaxCameraToPlayer = 10.f;
     constexpr float c_MaxCameraStep = 1.f;
     constexpr float c_MinCameraJumpDeg = 5.f;
@@ -3209,7 +3211,8 @@ bool AimAssist::CheckCamera(
         }
 
         const float s_Limit = std::max(
-            c_MinCameraJumpDeg, c_CameraJumpFactor * std::max(s_Run.m_LastExpectedTurn, s_ExpectedTurn)
+            c_MinCameraJumpDeg,
+            c_CameraJumpFactor * std::max({ s_ExpectedTurn, s_Run.m_LastExpectedTurns[0], s_Run.m_LastExpectedTurns[1] })
         );
 
         if (s_GainKnown && !p_Recoil && AngleBetweenDeg(s_Run.m_LastForward, p_Pose.m_Forward) > s_Limit) {
@@ -3221,7 +3224,7 @@ bool AimAssist::CheckCamera(
     s_Run.m_HasLastCamera = true;
     s_Run.m_LastCameraPosition = p_Pose.m_Position;
     s_Run.m_LastForward = p_Pose.m_Forward;
-    s_Run.m_LastExpectedTurn = s_ExpectedTurn;
+    s_Run.m_LastExpectedTurns = { s_ExpectedTurn, s_Run.m_LastExpectedTurns[0] };
     s_Run.m_CameraId = p_Pose.m_CameraId;
     return true;
 }

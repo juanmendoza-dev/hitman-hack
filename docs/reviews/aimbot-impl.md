@@ -4,6 +4,11 @@ Date: 2026-12-16. Spec: `docs/specs/aimbot.md` (approved, with the user's answer
 `docs/handoff-prompts/agent-1-aimbot.md`. SDK clone branch: `aimbot`, made from `aimtest` at `1d783e49` (local only,
 never pushed, no upstream set). Game targeted: 3.300.1.0. Nothing was run in the game.
 
+**Update 2026-12-17:** sections 1 to 10 describe `3585b1ee`, the build Agent 2 reviewed (`aimbot.md`). Section 12
+lists the fixes for Agent 2's findings A1 to A7 (`3585b1ee..476488f1`). The two claims Agent 2 found wrong (sections
+3 and 4) are corrected in place. The test script (section 11) and the rows of sections 8 and 10 about the F5 lifetime
+are updated to the fixed build.
+
 ## 1. Built / not built
 
 **Built.** Branch `aimbot` at `3585b1ee`, preset `x64-Release`, incremental build.
@@ -224,8 +229,11 @@ The model setup:
 
 **Bad gain:**
 
-- A cached gain 3× too small or too large triggers "gain no longer fits" after 0.18 s (ratios 3.0 / 0.33). The cache
-  is dropped and the next press measures again.
+- *Corrected after the Agent 2 review (it was only partly true):* a cached gain 3× too small or too large triggered
+  "gain no longer fits" after 0.18 s (ratios 3.0 / 0.33) **only with a large error at the lock** (5 deg here). With
+  the head near the crosshair the first 30 frames expect under 0.5 deg of turn, so no verdict is given: 3× too small
+  is damped and never checked, and 4× too small (or 2× at strength 0.6) shakes ±0.9 to 1.8 deg at 30 to 50 m with no
+  stop. Fixed in A1 (section 12).
 - A wrong sign trips the turned-away stop after 0.04 s.
 
 **Calibration** (`calib_port.py`):
@@ -242,16 +250,16 @@ The model setup:
 
 | Check | Result |
 |---|---|
-| Null checks | Detour: `th`, `th->m_szName`. Game thread: `GetCurrentCamera`, `GetLocalPlayer` and its spatial entity, `Globals::ActorManager`, each actor entry's interface pointer before `QueryInterface`/`IsAlive`, the outfit pointer (type check only, plus the plausibility test). `Digital` only after `AddBindings` returned true. |
+| Null checks | Detour: `th`, `th->m_szName`. Game thread: `GetCurrentCamera`, `GetLocalPlayer` and its spatial entity, `Globals::ActorManager`, each actor entry's interface pointer before `QueryInterface`/`IsAlive`, the outfit pointer (type check only, plus the plausibility test). *Corrected after the Agent 2 review:* `Digital` on our own aim and panic actions runs only after `AddBindings` returned true, but the read-only `eIAKBMAim` read (F7 line) has no such guard, and neither has the `eIAKBMShoot` read added in A2. Both read the game's own actions, which need no binding of ours. Since A7 the type check also asks `VirtualQuery` before each read. |
 | Non-finite values | The camera and every actor position are checked finite. Every range, angle, distance and ratio test is written so NaN fails or stops (`!(x <= limit)`). Calibrated g must be finite and non-zero, and cached gains are always finite. Slider values: only finite values inside the range are stored (`DrawClampedSlider`, `AlwaysClamp`). A non-finite delta is never added. |
 | Loop bounds | Actor loops: `size() ≤ capacity()` checked, then `< size()` (500 max). `ChooseTarget` also bounds by the frame's array. Name copy: 48 bytes read at most. Slots 64, u_ref ring 128, traces 512 rows each. Calibration at most 3 + 6 + 3 frames per axis. |
 | No pointers across frames | None kept. The locked target and the camera entity are stored as `uintptr_t` and only compared with live values. The pointer used is always the live array's or `GetCurrentCamera`'s, in the same frame. `m_ActorFrame` holds values only. |
 | No per-frame heap allocation (game thread, detour) | Fixed arrays (`ActorFrame` about 12 KB, two traces about 16 KB each). Strings are formatted only on the render thread and in the dumps. |
 | Locking | Detour: atomics only. `m_AimbotMutex`: one short scope per game frame (status, cache copy, one trace row) plus one for the type check. Render thread: one for the window, one for the marker, one for the type line. No game call and no ImGui call while holding it. |
-| Game-memory writes | Same as the nudge test: the return value of `Analog` for the two chosen names, and `AddBindings` at engine start. The binding string now also carries `AimAssistPanicKey=tap(kb,end)` (one call, as before). `Digital` writes only our own three `ZInputAction` members' `m_pkMap`/`m_iSeq` (aim key, panic key, `eIAKBMAim`). |
+| Game-memory writes | Same as the nudge test: the return value of `Analog` for the two chosen names, and `AddBindings` at engine start. The binding string now also carries `AimAssistPanicKey=tap(kb,end)` (one call, as before). `Digital` writes only our own `ZInputAction` members' `m_pkMap`/`m_iSeq` (aim key, panic key, `eIAKBMAim`, and since A2 `eIAKBMShoot`). |
 | OS input | None. Grep for `SendInput`, `mouse_event`, `keybd_event`, `SetWindowsHook`, `RegisterRawInput`, `GetAsyncKeyState`, `GetKeyState`, `SetCursorPos` finds nothing, and there is no `user32` import. Keys are read only through the game's own input system. |
 | Online | Nothing touches the network or online features. `Mods/Hitmen` not touched or built. |
-| Off by default | `m_AimbotEnabled`, `m_NudgeEnabled`, `m_FindLookInputs`, `m_CheckActorType`, `m_EspEnabled` all start false and nothing is saved. With all off, the detour's first branch returns `Continue` after two atomic loads (stamp is 0). The panic key isn't read unless the aimbot is ticked, and `eIAKBMAim` isn't read unless the AIMBOT window is open. |
+| Off by default | `m_AimbotEnabled`, `m_NudgeEnabled`, `m_FindLookInputs`, `m_CheckActorType`, `m_EspEnabled` all start false and nothing is saved. With all off, the detour's first branch returns `Continue` after two atomic loads (stamp is 0). The panic key isn't read unless the aimbot is ticked, and `eIAKBMAim` isn't read unless the AIMBOT window is open. Since A2, `eIAKBMShoot` isn't read unless the aimbot is ticked. |
 | Hook scope | Only the two chosen names change, only while the owner's toggle is on, right mouse is held, the UI isn't focused and a fresh delta was published. The aimbot publishes only after the lock (calibrating or tracking). |
 | Behaviour kept | Probe window and markers untouched. Box ESP: same defaults, drawing, range test and order (it now skips 47's own entity, if it is ever in the array). NaN-safe comparisons, loop bounds from real array sizes. Nudge test: as listed in section 2. |
 
@@ -421,7 +429,7 @@ Estimates from the code, not measured.
 | Standing NPC head ≈ foot + 1.65 m | The probe dump and spec | "x" on the head (step 4), slider (step 10) |
 | Camera orbit radius about 4.1 m (aim-in camera closer) | Probe dump | The "1.5 m beyond 47" rule rejecting a reachable NPC right next to 47 |
 | Latency: published on n, seen on n+2 | Nudge trace | Progress check firing "gain no longer fits" with a fresh gain |
-| The detour reads a published delta within 1.5 measured frames (F5) | L = 2 fits two orderings. If `Analog` runs after our update in the same frame, the read age is about 0. If it runs early in the next frame, the age is about 1 frame, which leaves only half a frame of margin, and the smoothed frame time won't widen it for one slow frame. Then a frame over 1.5× the average drops that frame's delta. This applies to the nudge test too, which worked in-game with the old 50 ms window. | "Calls per frame" in either dump clearly under 1.0. Hits are counted only after the age check, so this shows expired deltas directly. Turning gets slower; the gain and the progress check stay right because both use the input actually consumed. |
+| *Since A5:* the game reads each look name once per frame, and the first read after a publish is the camera's | Each publish is now added at most once per axis (no 1.5-frame lifetime any more; 50 ms age cap for pauses). The nudge log of 2026-12-16 measured 1 call per frame on both names. If the game read a name twice per frame, only the first read would get the delta, and the user's input would be counted twice in the A3 sums. | "Calls per frame" in either dump is the share of our output frames the game took: about 1.0 expected. Clearly under 1.0 means two of our updates came between two of its reads, so a delta was overwritten. |
 | Camera turns only from look input while aiming (no game smoothing or assist) | Nudge result (no overshoot) | "gain no longer fits" or "camera jumped" with hands off |
 | The aim-in camera stays within 10 m of 47 | Probe distances | "camera far from 47" in normal play |
 | The outfit actor-type read | Section 6a | Step 12 (opt-in only) |
@@ -450,7 +458,8 @@ This DLL contains the probe, the box ESP, the nudge test and the aimbot. Everyth
   map after an unload.
 - Scoped weapons, cover, ladders, crowds of 50+ NPCs in the cone.
 - The first-press calibration jerk with a real target: 3 to 5 deg per axis, then the turn back.
-- The F5 lifetime (section 8). It changes the proven nudge path too. Steps 2b and 4 check "calls per frame".
+- The once-per-publish delta (A5, section 8). It changes the proven nudge path too. Steps 2b, 4 and 4c check "calls
+  per frame".
 
 **Least sure about:** the 30-frame progress check while tracking (D4).
 
@@ -462,8 +471,7 @@ This DLL contains the probe, the box ESP, the nudge test and the aimbot. Everyth
   again (a jerk).
 - If that shows up in the test, the dump shows the ratio. The fix would be to widen the band or make gain-off only
   drop the cache without stopping.
-- Close second: the F5 lifetime (section 8). At worst it slows turning rather than breaking it, and "calls per
-  frame" shows it at once.
+- Close second (as of `3585b1ee`): the F5 lifetime. Replaced in A5. For the fixed build, see section 12.
 
 ## 11. In-game test script
 
@@ -490,9 +498,15 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
      close the panel, hold right mouse with your hand off the mouse. Expect "stopped, done: both errors under 0.3
      deg", now with a short pause before each pulse (drift frames) and smaller pulses. Press **Dump nudge result to
      log** and check "calls per frame" is about 1.0. If the nudge fails here, the shared code is at fault, not the
-     aimbot. Untick **Nudge test**.
+     aimbot. Untick **Nudge test**. (The fixes for A1, A3 and A5 change code the nudge shares: the progress check and
+     the detour.)
 3. Tick **Aimbot** (the Nudge test gets unticked if it was on) and close the panel. Point at a wall with no NPC
    inside the cone. Hold right mouse: nothing turns, and the status says "stopped, no target: ...". Let go.
+   - 3a. **Shooting untouched (A2).** Aimbot still ticked, panel closed, right mouse not held: click 5 times, slowly.
+     Every click must fire as usual. Press Insert: the line "Game's shoot (eIAKBMShoot, read-only, for recoil)" shows
+     "presses seen" 5 higher than before. If a click doesn't fire, untick Aimbot and report: the shoot read gets in
+     the game's way. If the count doesn't move, the shoot read doesn't work on this install (recoil then gets no
+     grace, so 4a will likely stop).
 4. Stand 10 to 20 m from a standing NPC and put them near the crosshair (inside about 15 deg). Hold right mouse,
    hand off the mouse.
    - First press of the scene: after 47 aims in, the view twitches by a few degrees (the gain measurement), then
@@ -501,7 +515,40 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
    - Let go: the "x" disappears.
    - Press Insert, then **Dump aimbot result to log**. "Cached gain" should now say "measured this scene", and
      "calls per frame" should be about 1.0.
+   - Since A6 the lock comes at least 0.3 s after the press (the settle waits for the camera's distance and the
+     render FOV too), so the start is a little slower than before.
+
+   For 4a to 5c (Agent 2's additions): let go of right mouse at once if the view shakes, and press **Dump aimbot
+   result to log** afterwards.
+
+   - 4a. **Fire while tracking (A2).** With the gain cached, hold on a standing NPC until it says "on the head". Fire
+     3 shots, about 1 s apart, still holding. Note the status after each shot and whether the view kicks visibly. Dump
+     right after. Expected now: no stop; the dump says "Shots seen: 3" and the trace marks those frames "shot". A stop
+     after a shot ("camera turned away...", "gain no longer fits", "view shaking", "camera jumped") means the recoil
+     outlasts the grace windows (0.3 s for the per-frame checks, 1 s for the progress check). Report the dump with
+     the trace.
+   - 4b. **Hand on the mouse (A3).** Repeat step 4 with your hand resting on the mouse as in normal play. Expected
+     now: it tracks as before, with no stop. "Your mouse input while it ran: tracking" may be above 0; that is
+     accounted for now. A stop with only a resting hand: report the dump.
+   - 4c. **Frame limiter (A5).** Do step 4 once uncapped and once with the frame rate capped at 60. Both dumps should
+     show "calls per frame" about 1.0. Clearly under 1.0 in either: report both dumps (section 8).
+   - 4d. **Gain drift (A6).** In the first dump of a scene, note "last turn ratio" (the first window is 10 frames,
+     then 30). The nudge trace suggests about 0.8 to 0.9 if the gain is still drifting at the lock; the longer settle
+     should bring it closer to 1.0. The trace now has "camera to 47" and "render FOV" columns: note whether either
+     still moves after the lock.
 5. Press again on another NPC: no twitch this time ("Gain used ... (cached)").
+   - 5a. **Small FOV (A4).** Load a new scene. Set the FOV to 2 deg and press on an NPC right at the crosshair.
+     Expected now: the twitch, then tracking, with no "stopped: target left the cone". Set it back to 15.
+   - 5b. **Modes (A1).** Finger ready to let go. Get the gain cached with the pistol, then press with the
+     precision-aim key held, or with a scoped rifle, on an NPC 30 m or more away. Expected: if the render FOV changed
+     by over 10%, the cache is dropped ("dropped: render FOV changed ...") and it measures again (twitch). If the FOV
+     didn't change but the gain did, it stops within about 0.1 to 0.3 s ("view shaking around the head" or "gain no
+     longer fits"), and the next press measures again. No shake that goes on. Then go back to the pistol and press
+     again. Note the stop reason, the ratio, "most error sign changes" and the render FOV in each dump.
+   - 5c. **Options (A1).** Pause, change mouse sensitivity in the options, resume and press. From the model, at
+     Strength 0.3: a change to under about half or over about 2.5× stops with "gain no longer fits" (or "view
+     shaking") and the next press measures again; a smaller change only turns slower or faster, with no shake. Note
+     the ratio. Same for invert Y: expect "camera turned away from the target", then a new measurement.
 6. Two NPCs in the cone: the one nearer the crosshair is picked. Let go and press again: it picks again (aim
    differently to see it switch).
 7. Hold on a walking NPC: the view stays on them.
@@ -515,11 +562,16 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
 9. Hold right mouse and press Insert mid-turn: it stops ("SDK UI has focus"). Close the panel while still holding:
    nothing starts until you let go and press again (F3). Then Alt-Tab mid-turn and come back: nothing turns until a
    new press.
+   - 9a. **Panel release (F3 note).** Hold right mouse, press Insert, let go while the panel is open, close it, press
+     right mouse once. Expected (unchanged): nothing starts until a second press.
 10. Move the **Head height** slider, close the panel and press again: the "x" moves up or down with it.
 11. Seated and crouching NPCs: note where the "x" sits (above or beside the head is expected). Point at a corpse or a
     knocked-out NPC: note whether either is picked. Corpses shouldn't be. Knocked-out NPCs probably are.
 12. Optional: tick **Check actor type read (unconfirmed, read-only)**. Put a guard, a civilian and the mission target
     near the crosshair in turn, and note what the "Would pick" line says for each. Untick it.
+    - 12a. **Only after a save (A7).** The read now checks its bytes with `VirtualQuery` first and says "not
+      readable, nothing read" if they aren't, but the offsets are still unconfirmed, and a page freed between the
+      check and the read could still crash the game.
 13. Press **Dump look inputs to log** and **Dump aimbot result to log**. Quit to the main menu and load another
     mission: no crash, and nothing turns by itself. The first press there twitches again (cache dropped: "new
     scene"). Paste the `[AimAssist]` lines to Agent 0. The log is `HITMAN 3\ZHMModLoader.log` (game root, not
@@ -532,7 +584,10 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
 |---|---|
 | Log says "key bindings (hold right mouse, tap End for panic): failed", or the window says the binding failed | `AddBindings` rejected the block. The string changed from the one tested in-game (End was added), and both the nudge test and the aimbot need it. Report. |
 | 47 doesn't aim with right mouse, even with everything off | Our binding block (now with End) takes the button. Restore the DLL and report. |
-| "Calls per frame" clearly under 1.0 in a dump | Deltas expire before the game reads them: the F5 lifetime is too tight (section 8). Report the dump. |
+| "Calls per frame" clearly under 1.0 in a dump | Since A5, the game skipped some of our output frames (two of our updates between two of its reads), so some deltas were overwritten (section 8). Report the dump. |
+| "stopped: view shaking around the head" | The error changed sign 4 times in 16 frames (A1): the gain is too small for this camera (scope, precision aim, sensitivity), or Strength is too high for the frame lag. The cache is dropped and the next press measures again. If it repeats right after a fresh measurement, try Strength 0.2 and report the dump. |
+| A click doesn't fire with Aimbot ticked | The `eIAKBMShoot` read (A2) gets in the game's way. Untick Aimbot and report. |
+| "Shots seen" stays 0 while you fire | The shoot read doesn't work on this install. Recoil then gets no grace, and firing while tracking will likely stop the press. Report. |
 | "Game's own aim" stays "no" while 47 aims | The F7 cross-check doesn't read on this install. Harmless (display only). Report. |
 | End does nothing with Aimbot ticked | `tap(kb,end)` didn't bind. Report. Untick by hand instead. |
 | "no target" with an NPC plainly near the crosshair | Check the FOV and range sliders. The NPC may be under 1.5 m from 47 or between the camera and 47. The dump shows the candidate count. |
@@ -540,14 +595,235 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
 | "stopped: gain no longer fits" or "look input not consumed" while hands off | See section 10, least sure. Report the dump (ratio and trace). |
 | "camera turned away from the target 6 frames in a row" | Wrong gain sign or size. Report the dump. |
 | "camera jumped" or "camera far from 47" in normal play | The backstop thresholds are too tight for this camera. Report the dump. |
-| Wobble around the head | Strength too high for the frame rate. Try 0.2 and report. |
+| Wobble around the head | Strength too high for the frame rate. Try 0.2 and report. Since A1, a wobble over about 0.25 deg each way stops the press within about 0.1 to 0.3 s ("view shaking"). |
 | Stays a little behind a walking NPC | Expected at low fps (about 11 cm at 60 fps, no prediction). Strength 0.45 roughly halves it. |
 | Keeps turning in a menu or after a pause | The delta didn't expire. Bug, report. |
 
 **Pass:**
 
-- Step 0 is normal.
+- Step 0 is normal, and in step 3a every click fires.
 - Steps 2a and 2b behave as before.
-- Steps 3 to 7 behave as described.
+- Steps 3 to 7 behave as described, including 4a (no stop after shots) and 5a (no cone stop at FOV 2).
 - Steps 8 and 9 show no stray turning.
 - Step 13 shows no crash.
+
+## 12. After the Agent 2 review
+
+Date: 2026-12-17. Review: `docs/reviews/aimbot.md` (verdict: fix A1 and A2, then OK). SDK branch `aimbot`, commits
+`3585b1ee..476488f1`, one or more per finding, local only: not pushed, not installed. Every commit built with
+`BUILD OK` and zero `warning C`. Diff: `AimAssist.cpp` and `AimAssist.h`, +439 / −140. Nothing ran in the game.
+
+| Commit | Finding | Change |
+|---|---|---|
+| `252891e8` | A1 | Shake stop (sign changes), first progress window 10 frames, upper ratio cap 0.9/Strength, no verdict on a back-and-forth window |
+| `c256ad56` | A2 | Read the game's `eIAKBMShoot`; grace for recoil in the tracking checks; no cache from a calibration near a shot |
+| `4c5f9002` | A5 | Each publish added at most once per axis instead of the 1.5-frame lifetime |
+| `a02730b4` | A3 | The user's own signed input counted in the progress and turned-away checks instead of switching them off |
+| `a12c1767` | A4 | Wider cone during the calibration and until tracking brings the head back |
+| `01b5c5c6` | A6 | Aimbot settle also waits for camera distance and render FOV, and at least 0.3 s |
+| `5aa2a2e1` | A1 (optional part) | Cached gain keyed on the render FOV (10% tolerance) |
+| `c652e627` | A7 | `VirtualQuery` before every byte the opt-in type line reads |
+| `476488f1` | A1 | Shake stop text also names Strength too high for the lag |
+
+Order of work: A1, A2, A5, A3, A4, A6, then A1's optional part, then A7. A5 came before A3 because A3's user-input sums
+rely on A5's "add each publish once" detour.
+
+### Per finding
+
+**A1 (High): a cached gain too small shakes with no stop. Fixed.**
+
+- **Shake stop:** per axis, the error's sign changes are counted over the last 16 frames, only while |error| is
+  above the larger of the dead-zone restart and 0.25 deg. A frame isn't counted when:
+  - nothing was sent in the last 3 frames;
+  - the user's input led (A3);
+  - it is within 0.3 s of a shot (A2).
+- Four sign changes stop the press with "stopped: view shaking around the head" and drop the cache.
+- **Faster check:** the first progress window after the lock is 10 frames (then 30 as before), so a stale cached gain
+  gets its verdict at 0.061 s at 165 fps instead of 0.18 s.
+- **Upper ratio:** the upper limit is min(2.5, 0.9 / Strength): 2.5 at the default 0.3, 1.5 at the top (0.6). A gain
+  small enough to make the loop ring is "off" even under 2.5. A correct gain (ratio about 1) passes at any slider
+  value.
+- **Back-and-forth window:** a window whose net expected turn is under 30% of its path (ours plus the user's) gives
+  no verdict, since the ratio means nothing there.
+- **Optional part (`5aa2a2e1`):** the cache stores the render FOV it was measured at. A press at a FOV more than 10%
+  away doesn't use it ("dropped: render FOV changed since it was measured (scope or precision aim?)") and measures
+  again. If either FOV is unknown, the cache works as before.
+- **Window and dump:** "last turn ratio" and "most error sign changes in 16 frames N (stop at 4)".
+- **Tuning, model only:**
+  - 4 changes in 12 frames missed the cycles at 3 frames of lag.
+  - 16 frames with a 0.15 deg floor gave false stops at Strength 0.6 with 2 frames of lag.
+  - 16 frames, 4 changes and a 0.25 deg floor was the first setting with neither.
+
+**A2 (High, a guess): firing trips the stops. Handled as Agent 2 suggested. Unverified.**
+
+- **The read:** `eIAKBMShoot` (`Enums.h:8823`, value 197, next to `eIAKBMAim` = 196) is read-only through
+  `Digital` on our own `ZInputAction`, every frame while the aimbot is ticked. This is the pattern the F7 line uses
+  for `eIAKBMAim`. No offset is involved.
+- **0.3 s after the last frame it read held:**
+  - the turned-away count is off;
+  - the sign-change count is off;
+  - the camera-jump forward check is off (the other camera checks stay).
+- **1 s after a shot:** a progress window that touches it gives no verdict.
+- **Calibration:** a calibration with a shot within 1 s of any of its frames isn't cached ("not kept: a shot's recoil
+  may have moved the camera during the pulses").
+- **Shown in:**
+  - the window: "Game's shoot ... held: yes/no, presses seen N";
+  - the status and the dump: "Shots seen";
+  - the trace: a "shot" column.
+- **Grace lengths:** both come from the model. With a recoil that recovers over up to 1 s, a shorter progress grace
+  still stopped some runs.
+- **Not verified:**
+  - whether `Digital` reads `eIAKBMShoot` true on a click (step 3a counts the presses);
+  - whether the extra `Digital` call changes the game's own shooting (step 3a);
+  - the real recoil size and timing (step 4a).
+
+**A5 (Medium): the delta lifetime drops or doubles deltas. Fixed as suggested (widened, then once per publish).**
+
+- **Once per publish:**
+  - Per axis, one 64-bit atomic holds the publish's sequence number (high half) and the delta's float bits (low
+    half), so the detour always sees a matching pair.
+  - The detour exchanges a "taken" sequence, so each publish is added at most once per axis, by the first call that
+    reads it.
+  - Clearing sets sequence 0.
+- **Age cap:** a fixed 50 ms cap stays, for pause, menu and loading.
+- **Removed:** the smoothed frame time and the 1.5-frame lifetime with its 3 to 50 ms bounds.
+- **"Calls per frame":** now the share of our output frames the game took, at most 1.0.
+- **Scope:** the nudge test shares the detour, so this applies to it too (step 2b).
+
+**A3 (Medium): a hand on the mouse switches the checks off. Fixed.**
+
+- **The detour:** sums the user's signed raw value per look name on every call while the output is live, including
+  calls that add nothing since A5.
+- **Progress window:**
+  - the expected turn includes the user's input;
+  - no verdict when the user's path is larger than ours;
+  - the 30% back-and-forth guard counts both paths.
+- **Turned away:** the user's turn (last frame's input × gain) is taken out of the camera's turn. The check, and the
+  A1 sign-change count, skip a frame only when the user's part was larger than ours.
+- **Scope:** the nudge test's progress check is the same function, so it now counts the hand as well, instead of
+  skipping the window.
+
+**A4 (Medium): small FOVs fail the first press. Fixed.**
+
+- **Wide cone:** max(2 × FOV, FOV + 10 deg). It applies from the start of the calibration until tracking first brings
+  the head inside 2 × FOV, and at most 0.5 s into tracking.
+- **Total-turn cap:** unchanged.
+
+**A6 (Low): the lock comes before the gain settles. Fixed, aimbot only.**
+
+- **Settle:** five frames in a row with:
+  - the forward under 0.05 deg a frame;
+  - the camera-to-47 distance moving under 1 cm a frame;
+  - the render FOV moving under 0.05 deg a frame.
+- **Timing:** never before 0.3 s from the press, and 0.5 s still ends it.
+- **Render FOV:** read on the render thread in `OnDraw3D` from `cameraViewToClip.m22`, as the probe reads it (40.0
+  deg in the probe dump), then handed to the game thread. It goes stale while F11 hides the SDK UI.
+- **Trace and dump:** the trace has "camera to 47" and "render FOV" columns; the status and the dump show the render
+  FOV.
+- **Nudge settle:** unchanged.
+
+**A7 (Low): the actor-type read. Made bounds-safe as far as the source allows. The read stays.**
+
+- **Gate:** it still runs only while the AIMBOT window is open and the box is ticked. `m_CheckActorType` starts false
+  and isn't saved.
+- **ZActor bytes:** before any read, `VirtualQuery` must show the range from `m_rOutfit` (0xFF8) to
+  `m_nActorRuntimeId` (0x119C, `static_assert`ed in `ZActor.h`) as one committed, readable region with no guard or
+  no-access page. That range covers the outfit pointer and the contract-target bit (0x117A).
+- **Outfit:** after the pointer passes the old plausibility test, the outfit's `m_eActorType` (0x108, 4 bytes) must
+  pass the same check.
+- **Failure:** the line says "not readable, nothing read".
+- **Not covered:**
+  - a page freed by another thread between the check and the read can still fault;
+  - the offsets themselves are still unconfirmed in-game, and the label stays.
+
+### The two report claims Agent 2 found wrong
+
+- **Section 4, "`Digital` only after `AddBindings` returned true":** corrected. It holds for our aim and panic
+  actions, not for the `eIAKBMAim` read (and now `eIAKBMShoot`).
+- **Section 3, "3× too small or too large gives 'gain no longer fits' after 0.18 s":** corrected. It needed a large
+  error at the lock.
+
+### Scratch model, final parameters
+
+The scratch model is `fix_model.py`: the fixed press, ported onto the 3D orbit camera of `aimbot_model.py`, with
+`calib_port.py` for the first press. It isn't in the repo. "As built" runs the `3585b1ee` logic in the same model.
+
+**Shake, A1:**
+
+| Case | As built (`3585b1ee`) | Fixed |
+|---|---|---|
+| Cached gain too small, 30 and 50 m: 4× at Strength 0.3 and 2× at 0.6, 2 and 3 frames of lag, lock error 1 or 5 deg, 165 and 60 fps (32 cases) | 20 shake with no stop, ±0.9 to 1.9 deg; 12 stop "off" at 0.18 s (165 fps) or 0.50 s (60 fps) | All 32 stop: 0.061 to 0.121 s at 165 fps, 0.167 to 0.333 s at 60 fps ("off" from the 10-frame window, or "view shaking") |
+| 3× and 4× at Strength 0.3, 3 frames of lag, 10, 30 and 50 m, lock error 1 deg | 4 of 6 shake ±1.8 to 2.7 deg with no stop | All 6 stop "view shaking" at 0.109 to 0.115 s |
+| 10 m, lock error 1 deg, Strength 0.3, 2 frames of lag, real/used gain from 0.3 to 4 | 0.3: "off" at 0.18 s. 0.5 to 4: no stop, swing ≤ 0.10 deg | 0.3: "off" at 0.061 s. 0.5 to 3: no stop, same swing. 4: "view shaking" at 0.079 s (it rang down and settled as built; the gain is 4× off, so the next press measures again) |
+
+**Still target, right gain, A1:**
+
+- Strength 0.3 at 1, 2 and 3 frames of lag, 5 to 50 m, 165 and 60 fps: no stop in either build. The mean miss is
+  identical, 0.0 to 2.7 cm.
+- Strength 0.05 to 0.6 at 2 and 3 frames of lag, 10 and 50 m: no stop.
+
+**Walking target, 1.5 m/s across, right gain:**
+
+- Same grid: identical in both builds.
+- Mean miss: 3.3 to 5.1 cm at 165 fps, 9.0 to 14.1 cm at 60 fps.
+- The only stops are the by-design total-turn stop at 5 m (1.9 s) and 10 m (3.7 s).
+
+**Fire-recoil kick, A2:**
+
+- The grid, 256 runs at Strength 0.3 with 2 frames of lag:
+  - kicks of 0.5, 1.5, 3 and 6 deg up, with up to 0.3× sideways, spread over 3 frames;
+  - recovery none, 0.15, 0.6 or 1 s;
+  - 3 spaced shots or 4 fast ones;
+  - 10 and 50 m, still and walking, 165 and 60 fps.
+- Results:
+  - as built: 187 stopped (114 "not consumed", 68 "off", 5 "turned away");
+  - the fixed build with the grace switched off: 170;
+  - fixed: 0.
+- The recoil shape is a guess.
+
+**Hand on the mouse, A3:**
+
+- Right gain, Strength 0.3, 2 and 3 frames of lag, 10 and 30 m, still and walking, 3 hand levels × 5 seeds: no stop
+  in either build, apart from the walking 10 m total-turn stop (10 of 40 in both).
+- Strength 0.6 at 3 frames of lag with a hand on the mouse:
+  - At 30 m, all 10 runs stop with "view shaking". As built they don't stop, but swing 0.5 to 1.2 deg and miss by 12
+    to 26 cm (8 to 17 cm at Strength 0.3). The loop is past its margin there: 0.6 × 0.86 = 0.52, against about 0.45
+    for 3 frames of lag. `476488f1` makes the stop text say so.
+  - At 10 m: none.
+- With a hand on the mouse, walking at 10 m:
+  - a wrong gain sign stops with "turned away" at 0.042 s (as built: "left the cone" at 0.32 s);
+  - a cached gain 3× too small or too large stops with "off" at 0.061 s (as built: no stop).
+
+**Small FOV, A4:**
+
+- FOV 2 deg, first press, 1 to 3 frames of lag, 10 and 50 m, 5 lock errors within 2 deg (30 runs).
+- As built, 15 stop with "left the cone". Fixed: 0.
+
+### Left open
+
+- **Holding the trigger:** while the shoot action reads held every frame (an automatic held down), the turned-away,
+  sign-change, progress and camera-jump checks stay off.
+  - Still active: the cone, total turn, camera far from 47, panic, release, focus and pause stops.
+  - A wrong gain then shakes until you let go of either button.
+- **A2 depends on an unverified read:** if `eIAKBMShoot` doesn't read, firing behaves as built (the model stops most
+  such runs, see above).
+- **The grace lengths** (0.3 s and 1 s) are model guesses.
+- **The FOV key assumes** the look gain changes with the render FOV.
+  - If it doesn't, scoping costs one unneeded measurement (a twitch).
+  - A gain change without a FOV change (sensitivity) is only caught by the A1 stops.
+  - The render FOV is stale while F11 hides the SDK UI.
+- **A6 cost:** every lock is now at least 0.3 s after the press.
+- **Strength 0.6 at 3 frames of lag** stops "view shaking" with a hand on the mouse at 30 m. That is right by the
+  model, but it would show up as stops at the top of the slider if the real lag is 3 frames.
+- **A7:** the check-then-read gap remains, and the offsets are unconfirmed.
+- **The rest:** everything in section 8, and Agent 2's section 6 list (what can't be checked without the game). Every
+  number above is from the scratch model.
+
+### Least sure (fixed build)
+
+**A2's read:**
+
+- **The worry:** whether `Digital` on `eIAKBMShoot` reads true on a click at all, and for how long. If it doesn't,
+  A2 does nothing.
+- **When it shows:** step 3a, in the first minutes of the test.
+- **Close second:** whether Hitman's real recoil, and its recovery, fit inside the 0.3 s and 1 s graces (step 4a).

@@ -6,16 +6,18 @@ version fixes the lag and the review findings V1 to V11 (`docs/reviews/bone-prob
 - Mod: `Mods/BoneProbe/` in the SDK clone, branch **`bonememprobe3`** (local only, off `bonememprobe2` `370b11b1`). Commits:
   - `6246767b` page check with `QueryWorkingSetEx` instead of `VirtualQuery` (the lag)
   - `81fb2ff6` v2 computed on demand only, overlay from local copies, timing readout, review fixes V1 to V8, V10, V11
+  - `73769189` pages outside the working set fall back to `VirtualQuery` (a trimmed page is not unreadable)
+  - `ebfcb510` the overlay and the WARN cap say why the index is untrusted (identity rig: dump another outfit)
 - The clone is left on `bonememprobe3`, so the next `build-aim.bat` builds this branch.
 - DLL: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\_build\x64-Release\Mods\BoneProbe\BoneProbe.dll` (not installed).
 - Build (Git Bash): `PATH="$HOME/.cargo/bin:$PATH" RUSTUP_TOOLCHAIN=nightly cmd //c "C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\build-aim.bat"`.
   Result: `[8/9] Linking CXX shared library Mods\BoneProbe\BoneProbe.dll`, `BUILD OK`, no warnings from BoneProbe.
 - Game: HITMAN3.exe **3.300.1.0** only (PE timestamp `0x6B128685`). On another build v2 and the overlay do not run.
-- Line numbers below are `BoneProbe.cpp` at `81fb2ff6`.
+- Line numbers below are `BoneProbe.cpp` at `ebfcb510`.
 
 ## The lag: cause, fix, numbers
 
-### What dominated
+### What dominated (likely; confirmed only by "Time read checks" in game)
 
 **`VirtualQuery` in the read check.** Every checked read called `VirtualQuery` on the target page. Its cost is not
 constant: the kernel walks the page tables from that page to the end of the run of identically mapped pages, so it grows
@@ -51,29 +53,32 @@ each.
 
 ### Fix
 
-1. **Read check** (`IsReadable`, `:199-230`): one `K32QueryWorkingSetEx` call per checked read, for exactly the pages of
+1. **Read check** (`IsReadable`, `:201-245`): one `K32QueryWorkingSetEx` call per checked read, for exactly the pages of
    the span (at most 17, stack array). It looks only at those pages, so its cost is flat: 0.34 to 0.4 us on any region
    size.
-   - It requires each page to be valid (resident) and readable, with no guard or no-cache.
-   - Guard, no-access, reserved and never-touched pages read as not valid (bench), so a read can never clear a guard
-     page.
-   - A paged-out page fails the check (BAD READ, the safe side).
+   - A page it reports as valid (in our working set) must have readable protection, with no guard or no-cache.
+   - A page it reports as not valid is out of the working set. That covers guard, no-access, reserved, never-touched and
+     OS-trimmed pages (bench: all four of the first kinds read as not valid).
+   - Only for those pages, one `VirtualQuery` on that page decides, with v2's rule: committed, readable, no guard or
+     no-cache. So the check accepts exactly what v2 accepted and never clears a guard page.
+   - The fallback is counted in the readout's `VirtualQuery` column. Pages the game touches every frame are in the
+     working set, so expect 0 per frame. A few on a Dump v2 frame (cold map nodes, rig2global, the PE header) are fine.
    - SEH stays around every read as before.
    - `K32QueryWorkingSetEx` is a kernel32 export: no new library.
-2. **v2 lines on demand** (`ProcessV2Request`, `:2089`).
+2. **v2 lines on demand** (`ProcessV2Request`, `:2125`).
    - Lines 1 to 10b are computed once per **Dump v2** press, and once automatically when the selection changes (not
      logged).
    - The text is formatted once, on the game thread, and published with a generation counter. The window copies it only
-     when the generation changes (`CopyView`, `:2337`), so no `std::format` runs per frame for v2.
+     when the generation changes (`CopyView`, `:2380`), so no `std::format` runs per frame for v2.
    - A busy or torn frame retries for up to 30 frames, then prints why it gave up.
-3. **Overlay** (`UpdateOverlay`, `:2209`).
+3. **Overlay** (`UpdateOverlay`, `:2248`).
    - Reuses this frame's pose copy from pass 1 and bulk-copies the parent table (2 pointer reads plus 1 copy,
-     `CopyParents`, `:1067`).
+     `CopyParents`, `:1081`).
    - Marks each entry sane once (`MarkSane`), then does the composition on the local copies only (`SkeletonLines`,
-     `:1083`).
+     `:1097`).
    - The endpoints go to fixed arrays (`OverlayFrame`, 400 lines per convention), published under the lock.
-   - The render thread copies them out under the lock, then draws unlocked (V10, `OnDraw3D`, `:2630`).
-4. **Idle** (`OnFrameUpdate`, `:1984`): an early return and nothing else while all of these hold:
+   - The render thread copies them out under the lock, then draws unlocked (V10, `OnDraw3D`, `:2676`).
+4. **Idle** (`OnFrameUpdate`, `:2020`): an early return and nothing else while all of these hold:
    - the window is closed, collapsed, or hidden with the SDK UI;
    - the overlay is off;
    - no button is pending.
@@ -93,7 +98,7 @@ each.
 | checked reads, window open, overlay off | about 80 to 95, each a `VirtualQuery` | 19 (pass 1 only), 0 `VirtualQuery` |
 | checked reads, overlay on | same + overlay | 22 (19 pass 1 + 3 parent table) |
 | checked reads on a Dump v2 frame | same | about 90, once |
-| `VirtualQuery` calls | about 80 to 95 | 0 (8 on a "Time read checks" frame) |
+| `VirtualQuery` calls | about 80 to 95 | 0, unless a page is out of the working set (counted); 8 more on a "Time read checks" frame |
 | cost of the checks | 0.4 us to 36 ms **each**, by region | about 0.35 us each, about 8 us with the overlay on |
 | overlay math | 231 walks + `IsSaneEntry` per ancestor step | about 11 us conj, about 22 us with plain too |
 | v2 text | about 40 `std::format` every UI frame | none per frame |
@@ -118,24 +123,25 @@ overlay draw; per game frame: checked reads, page queries, VirtualQuery`.
 - **Time read checks (one hitch)** runs one v2 computation, then times `VirtualQuery` and the new check on: actor,
   morpheme entity, bone data, network X, pose array, parent table, map buckets and map nodes.
 - It prints each address, both times and the region size behind the address, in the window and as `[BoneProbe2] read
-  check ...` log lines.
+  check ...` log lines. A row whose page was out of the working set says "VirtualQuery fallback", which explains a slow
+  new check there.
 - This frame may hitch once: that is the old check being timed.
 
 ## Review findings (V1 to V11)
 
 | ID | what changed | where |
 |---|---|---|
-| V1 | Line 9 text now says **"tilt, scale and z origin only"**; yaw and position are left to 9b and the overlay. **New line 9b** (details below). | `:785-806`, 9b `:986-1043` |
-| V2 | Posture comes from the model-space pelvis z: standing 0.80..1.10 (0.94 seen), seated 0.35..0.75 (a **guess**), anything else UNKNOWN (WARN). Lines 8 and 9 accept only that posture's band, and the raw pelvis z is printed. Line 8 also needs head z > neck z (FAIL) and pelvis-to-head 3D length 0.45..0.85 m in any posture (FAIL), and warns when head-neck is outside 0.03..0.30 m. | `:751-783`, constants `:92-110` |
-| V3 | If line 5 or 6 is not PASS, lines 8, 9, 10 and 10b are capped at WARN and say "head index untrusted". 9b is not capped: it compares frames, not bones. | `:961-968` |
-| V4 | Line 6 copies `rig2global` (n ints, one read) and round-trips every found ID. It prints matches / found, and how many IDs have `map[id] != id`, each with its chain. FAIL on any mismatch; WARN when no found ID has `map[id] != id` (an identity table would pass) or on inline storage. `[bd+0x100]` is printed as the inferred end. | `:658-696` |
-| V5 | 10b is graded only on a **still standing** NPC: speed below 0.2 m/s over 0.3 to 1 s, from a 50 ms position ring (data only). On a **seated** NPC it grades the foot height above the model floor (z = 0), conj against plain: PASS if conj ≤ 0.25 m and plain is worse by ≥ 0.10; FAIL if conj is worse by ≥ 0.10. Anything else WARNs "not graded". Model foot z is printed for both conventions. A "plain convention too (blue)" checkbox draws the plain skeleton. | `:876-959`, `TrackSpeed` |
-| V6 | Sticky `m_BoneIdFaulted`: after a fault, Resolve head ID refuses without calling. | `:1932`, `:1960` |
-| V7 | Line 3 WARNs unless `parent[i] < i` for every i; the text says so. Later lines accept line 3 at WARN. | `:606-609` |
+| V1 | Line 9 text now says **"tilt, scale and z origin only"**; yaw and position are left to 9b and the overlay. **New line 9b** (details below). | `:799-820`, 9b `:1000-1057` |
+| V2 | Posture comes from the model-space pelvis z: standing 0.80..1.10 (0.94 seen), seated 0.35..0.75 (a **guess**), anything else UNKNOWN (WARN). Lines 8 and 9 accept only that posture's band, and the raw pelvis z is printed. Line 8 also needs head z > neck z (FAIL) and pelvis-to-head 3D length 0.45..0.85 m in any posture (FAIL), and warns when head-neck is outside 0.03..0.30 m. | `:766-797`, constants `:92-111` |
+| V3 | If line 5 or 6 is not PASS, lines 8, 9, 10 and 10b are capped at WARN and say "head index untrusted". 9b is not capped: it compares frames, not bones. | `:975-982` |
+| V4 | Line 6 copies `rig2global` (n ints, one read) and round-trips every found ID. It prints matches / found, and how many IDs have `map[id] != id`, each with its chain. FAIL on any mismatch; WARN when no found ID has `map[id] != id` (an identity table would pass) or on inline storage. `[bd+0x100]` is printed as the inferred end. | `:672-710` |
+| V5 | 10b is graded only on a **still standing** NPC: speed below 0.2 m/s over 0.3 to 1 s, from a 50 ms position ring (data only). On a **seated** NPC it grades the foot height above the model floor (z = 0), conj against plain: PASS if conj ≤ 0.25 m and plain is worse by ≥ 0.10; FAIL if conj is worse by ≥ 0.10. Anything else WARNs "not graded". Model foot z is printed for both conventions. A "plain convention too (blue)" checkbox draws the plain skeleton. | `:890-973`, `TrackSpeed` |
+| V6 | Sticky `m_BoneIdFaulted`: after a fault, Resolve head ID refuses without calling. | `:1968`, `:1996` |
+| V7 | Line 3 WARNs unless `parent[i] < i` for every i; the text says so. Later lines accept line 3 at WARN. | `:620-623` |
 | V8 | Prints the actor's `m_bWorldTransformDirty` (read through the SDK bitfield in `CollectActors`, no update called) on line 9, and the linked entity's bit (`+0x6C` & `0x80000`) on 9b. | |
-| V10 | The overlay copies the endpoints out under the lock, then draws. | `:2638-2648` |
+| V10 | The overlay copies the endpoints out under the lock, then draws. | `:2684-2694` |
 | V11 | Line 5 "other IDs missing" can no longer wrap. | line 5 text |
-| colour | The overlay is green only when the last v2 computation for this actor had lines 5, 6 and 9 PASS; otherwise orange (also before any computation). | `ProcessV2Request`, `OnDraw3D` |
+| colour | The overlay is green only when the last v2 computation for this actor had lines 5, 6 and 9 PASS; otherwise orange (also before any computation). The window says why it is orange, and so does the WARN cap on lines 8 to 10b: line 5 not PASS, line 6 identity-like rig, line 6 not PASS, or line 9 not PASS. | `UntrustReason`, `ProcessV2Request`, `OnDraw3D` |
 
 ### Line 9b (V1), how it works
 
@@ -180,7 +186,7 @@ overlay draw; per game frame: checked reads, page queries, VirtualQuery`.
 | 10b | convention | standing + still: conj clearly better on shoulders and knees; seated: feet on the floor with conj, plain clearly worse | not graded (walking, unknown posture), no decision, index untrusted | plain clearly better, conj invalid |
 
 Math, offsets and the 10b mirror error are unchanged from v2 (`bone-head-index-research.md` section 4). Every
-composition now reads only local copies (`PoseRef`, `:452-498`), with entry sanity checked once per copy.
+composition now reads only local copies (`PoseRef`, `:466-512`), with entry sanity checked once per copy.
 
 **When the copies are refreshed:**
 - Pose: every frame while the window is shown or the overlay is on (pass 1).
@@ -194,20 +200,28 @@ Installing is your call: copy `BoneProbe.dll` into the game's mods folder only w
 **single-player, offline** Hitman 1 mission (Paris), open the SDK menu, click **BONE PROBE**.
 
 1. **Lag first.**
-   - Play for a minute with the Bone probe window open, then a minute with it collapsed.
-   - The game should feel normal.
-   - Read the top line of the window: "game thread A / B us". A under 100 and B under a few hundred is the target. Paste
-     the line.
-2. **Time read checks (one hitch):** press it once near an NPC and paste the `[BoneProbe2] read check` lines. A large
-   "region from this page" with a slow VirtualQuery confirms the old lag cause.
+   - Play for a minute with the Bone probe window open, then a minute with it collapsed. The game should feel normal.
+   - Then tick **Skeleton overlay** and **plain convention too (blue)** (everything on), wait 2 s, and paste the top
+     line of the window ("cost, avg / max ...").
+   - Target: game thread average under 100 us, max under a few hundred. The `VirtualQuery` column should read 0.
+2. **Time read checks (one hitch):** press it once near an NPC and paste the `[BoneProbe2] read check` lines.
+   - Prediction: v1 ran without lag, so the actor, entity, bone data, network X and pose rows should be fast.
+   - If the lag cause is right, at least one of the parent table, map buckets or map nodes rows shows a VirtualQuery in
+     milliseconds, with a large "region from this page".
+   - If all eight rows are fast, the cause is something else. Then paste the timing line from step 1 (its max column)
+     and say whether the game still lags.
 3. **Standing NPC:** stand a few metres from an idle NPC that is not walking. Nearest alive picks it. Press **Dump v2**
    and paste the `[BoneProbe2]` lines.
 4. **Seated NPC** (a chair or bench, not a bar stool): select it (Next actor), press **Dump v2**, paste.
 5. **Walking NPC:** select it and press **Dump v2** while it walks. Paste. 10b should say NOT GRADED.
 6. **Overlay:** tick **Skeleton overlay** for each of the three, then also tick **plain convention too (blue)**. Say
    what you see.
-   - **Colour:** green means lines 5, 6 and 9 passed for this NPC. Orange means untrusted, or not computed yet: press
-     Dump v2.
+   - **Colour:** green means lines 5, 6 and 9 passed for this NPC. Orange: the overlay line under the checkboxes says
+     why.
+     - "not computed for this actor yet": press Dump v2.
+     - "identity-like rig": this NPC's rig cannot confirm its index (expected for some rigs; the research guesses NPC 1's
+       is one). Dump NPCs in other outfits until line 6 lists an ID with `map[id] != id`; only those can turn green. The
+       shape of the orange figure still counts.
    - **Correct:** the stick figure sits on the body and moves with it:
      - spine up the middle, head at the head;
      - arms into the hands, legs to the feet;
@@ -228,15 +242,15 @@ FAIL means it is not: the `ZLinkedEntity` matrix must be used. NOT REACHABLE mea
 
 | item | answer | where |
 |---|---|---|
-| null check on every pointer | yes. Every game read goes through `ReadValue`/`CopyBytes` → `IsReadable`, which refuses 0 and any page that is not resident and readable. The 9b candidates are skipped at 0. All v2, overlay and 9b reads run under SEH | `:202`, `:1005`, `:1047-1063`, `:1067-1079` |
-| every loop bounded | yes. Page check ≤ 17 pages (`:210`), map chain ≤ 64 (`:514`), cycle walk ≤ n (`:596`), head chain ≤ n (`:714`), bone walk ≤ n (`:487`), 15 IDs (`:639`, `:679`), 3 candidates (`:1002`), skeleton ≤ n−1 twice (`SkeletonLines`), overlay copy and draw ≤ 400 (`:2643-2644`), speed ring 16 (`:2143`) | as listed |
-| no pointers kept across frames | yes. `m_Work = {}` every frame (`:2028`), and `bd`, the parent table and the map are re-read for each computation. The overlay, the speed ring and the v2 text hold positions and numbers only | |
+| null check on every pointer | yes. Every game read goes through `ReadValue`/`CopyBytes` → `IsReadable`, which refuses 0 and any page that is not resident and readable. The 9b candidates are skipped at 0. All v2, overlay and 9b reads run under SEH | `:204`, `:1019`, `:1061-1077`, `:1081-1093` |
+| every loop bounded | yes. Page check ≤ 17 pages (`:212`, `:224`), map chain ≤ 64 (`:528`), cycle walk ≤ n (`:610`), head chain ≤ n (`:728`), bone walk ≤ n (`:501`), 15 IDs (`:653`, `:693`), 3 candidates (`:1016`), skeleton ≤ n−1 twice (`SkeletonLines`), overlay copy and draw ≤ 400 (`:2689-2690`), speed ring 16 (`:2181`) | as listed |
+| no pointers kept across frames | yes. `m_Work = {}` every frame (`:2064`), and `bd`, the parent table and the map are re-read for each computation. The overlay, the speed ring and the v2 text hold positions and numbers only | |
 | no allocation in per-frame code | game and render thread: yes, fixed `std::array` buffers (`OverlayFrame`, `PoseRef` arrays). The exception is `m_Candidates` growth (v1). The UI thread formats the v1 pass 1 text each frame (unchanged), and the v2 and timing text only on change | |
 | every file touched within `Mods/BoneProbe/` | yes. `git diff --stat bonememprobe2..bonememprobe3`: `BoneProbe.cpp`, `BoneProbe.h` | |
 | no writes to game memory | yes. `CopyBytes` writes only into the probe's own arrays | |
-| no game call beyond the existing ones | yes. New calls are Windows APIs on our own process (`K32QueryWorkingSetEx`, `QueryPerformanceCounter`; `VirtualQuery` only on the button), plus SDK `IRenderer::DrawLine3D` as before | `:216`, `:2291` |
-| `0x10FD0B0` never called | yes. It appears only in a comment | `:500` |
-| division by `bucketCount` guarded | yes. Line 4 requires `>= 1`, and `LookUpRigIndex` checks `== 0` again | `:618`, `:503` |
+| no game call beyond the existing ones | yes. New calls are Windows APIs on our own process (`K32QueryWorkingSetEx`, `QueryPerformanceCounter`; `VirtualQuery` only on the button), plus SDK `IRenderer::DrawLine3D` as before | `:218`, `:238`, `:2330` |
+| `0x10FD0B0` never called | yes. It appears only in a comment | `:514` |
+| division by `bucketCount` guarded | yes. Line 4 requires `>= 1`, and `LookUpRigIndex` checks `== 0` again | `:632`, `:517` |
 
 ## Edge cases (each ends in a visible message, no crash path found)
 
@@ -265,8 +279,8 @@ FAIL means it is not: the `ZLinkedEntity` matrix must be used. NOT REACHABLE mea
   unverified seated.
 - **The 9b thresholds** (0.05 m, 2°) assume the two matrices are the same frame updated in the same frame. A dirty bit
   set on either can add one frame of motion on a walking NPC: grade 9b on a still NPC.
-- **Commits:** two, not small ones. The restructure and the review fixes share the same functions, and splitting them
-  without interactive staging was not worth it.
+- **Commits:** `81fb2ff6` is one large commit (about 1,250 lines). The restructure and the review fixes share the same
+  functions, and splitting them without interactive staging was not worth it. Every later fix is its own commit.
 
 ## Untested
 
@@ -277,8 +291,8 @@ FAIL means it is not: the `ZLinkedEntity` matrix must be used. NOT REACHABLE mea
 - The seated posture band and the seated 10b grading.
 - The speed estimate (no actor has moved under it yet).
 - The overlay drawing, the green/orange colour and the blue plain skeleton: never seen on screen.
-- Whether `QueryWorkingSetEx` reports any page the probe needs as not valid in game (that would show as BAD READ or a
-  pass 1 FAIL that v2 did not have).
+- How often a page the probe needs is out of the working set in game (the `VirtualQuery` column of the readout). The
+  fallback keeps it correct either way; a high count per frame would bring back part of the old cost.
 - Behaviour on a wrong-build exe.
 
 ## What this does not prove

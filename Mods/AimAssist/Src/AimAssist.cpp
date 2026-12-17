@@ -3385,7 +3385,7 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
         DropCachedGain("dropped: view shook around the head");
         StopAimbot(
             "stopped: view shaking around the head",
-            "error changed sign 4 times in 16 frames: gain too small for this camera"
+            "error changed sign 4 times in 16 frames: gain too small for this camera, or Strength too high for its lag"
         );
         return;
     }

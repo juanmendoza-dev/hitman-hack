@@ -5,7 +5,7 @@ Date: 2026-12-16. Spec: `docs/specs/aimbot.md` (approved, with the user's answer
 never pushed, no upstream set). Game targeted: 3.300.1.0. Nothing was run in the game.
 
 **Update 2026-12-17:** sections 1 to 10 describe `3585b1ee`, the build Agent 2 reviewed (`aimbot.md`). Section 12
-lists the fixes for Agent 2's findings A1 to A7 (`3585b1ee..476488f1`). The two claims Agent 2 found wrong (sections
+lists the fixes for Agent 2's findings A1 to A7 (`3585b1ee..d94a2038`). The two claims Agent 2 found wrong (sections
 3 and 4) are corrected in place. The test script (section 11) and the rows of sections 8 and 10 about the F5 lifetime
 are updated to the fixed build.
 
@@ -259,7 +259,7 @@ The model setup:
 | Game-memory writes | Same as the nudge test: the return value of `Analog` for the two chosen names, and `AddBindings` at engine start. The binding string now also carries `AimAssistPanicKey=tap(kb,end)` (one call, as before). `Digital` writes only our own `ZInputAction` members' `m_pkMap`/`m_iSeq` (aim key, panic key, `eIAKBMAim`, and since A2 `eIAKBMShoot`). |
 | OS input | None. Grep for `SendInput`, `mouse_event`, `keybd_event`, `SetWindowsHook`, `RegisterRawInput`, `GetAsyncKeyState`, `GetKeyState`, `SetCursorPos` finds nothing, and there is no `user32` import. Keys are read only through the game's own input system. |
 | Online | Nothing touches the network or online features. `Mods/Hitmen` not touched or built. |
-| Off by default | `m_AimbotEnabled`, `m_NudgeEnabled`, `m_FindLookInputs`, `m_CheckActorType`, `m_EspEnabled` all start false and nothing is saved. With all off, the detour's first branch returns `Continue` after two atomic loads (stamp is 0). The panic key isn't read unless the aimbot is ticked, and `eIAKBMAim` isn't read unless the AIMBOT window is open. Since A2, `eIAKBMShoot` isn't read unless the aimbot is ticked. |
+| Off by default | `m_AimbotEnabled`, `m_NudgeEnabled`, `m_FindLookInputs`, `m_CheckActorType`, `m_EspEnabled` all start false and nothing is saved. With all off, the detour's first branch returns `Continue` after two atomic loads (stamp is 0). The panic key isn't read unless the aimbot is ticked, and `eIAKBMAim` isn't read unless the AIMBOT window is open. Since A2, `eIAKBMShoot` isn't read unless the aimbot is ticked, and since A6 neither is the render FOV. |
 | Hook scope | Only the two chosen names change, only while the owner's toggle is on, right mouse is held, the UI isn't focused and a fresh delta was published. The aimbot publishes only after the lock (calibrating or tracking). |
 | Behaviour kept | Probe window and markers untouched. Box ESP: same defaults, drawing, range test and order (it now skips 47's own entity, if it is ever in the array). NaN-safe comparisons, loop bounds from real array sizes. Nudge test: as listed in section 2. |
 
@@ -610,8 +610,8 @@ with the panel closed (Insert). Keep the SDK UI visible (don't press F11), or th
 ## 12. After the Agent 2 review
 
 Date: 2026-12-17. Review: `docs/reviews/aimbot.md` (verdict: fix A1 and A2, then OK). SDK branch `aimbot`, commits
-`3585b1ee..476488f1`, one or more per finding, local only: not pushed, not installed. Every commit built with
-`BUILD OK` and zero `warning C`. Diff: `AimAssist.cpp` and `AimAssist.h`, +439 / −140. Nothing ran in the game.
+`3585b1ee..d94a2038`, one or more per finding, local only: not pushed, not installed. Every commit built with
+`BUILD OK` and zero `warning C`. Diff: `AimAssist.cpp` and `AimAssist.h`, +440 / −140. Nothing ran in the game.
 
 | Commit | Finding | Change |
 |---|---|---|
@@ -624,6 +624,7 @@ Date: 2026-12-17. Review: `docs/reviews/aimbot.md` (verdict: fix A1 and A2, then
 | `5aa2a2e1` | A1 (optional part) | Cached gain keyed on the render FOV (10% tolerance) |
 | `c652e627` | A7 | `VirtualQuery` before every byte the opt-in type line reads |
 | `476488f1` | A1 | Shake stop text also names Strength too high for the lag |
+| `d94a2038` | A6 | Render FOV only read while the aimbot is ticked (it ran with everything off) |
 
 Order of work: A1, A2, A5, A3, A4, A6, then A1's optional part, then A7. A5 came before A3 because A3's user-input sums
 rely on A5's "add each publish once" detour.
@@ -717,7 +718,8 @@ rely on A5's "add each publish once" detour.
   - the render FOV moving under 0.05 deg a frame.
 - **Timing:** never before 0.3 s from the press, and 0.5 s still ends it.
 - **Render FOV:** read on the render thread in `OnDraw3D` from `cameraViewToClip.m22`, as the probe reads it (40.0
-  deg in the probe dump), then handed to the game thread. It goes stale while F11 hides the SDK UI.
+  deg in the probe dump), then handed to the game thread. It is only read while the aimbot is ticked (`d94a2038`), and it
+  goes stale while F11 hides the SDK UI.
 - **Trace and dump:** the trace has "camera to 47" and "render FOV" columns; the status and the dump show the render
   FOV.
 - **Nudge settle:** unchanged.

@@ -101,7 +101,7 @@ int32 RigIndexOf(uintptr bd, int32 globalId, uint32 n /* bone count */) {
 // Per NPC:
 bd = [ent + 0xE0]; check vtable == base + 0x1F12268
 n  = read<uint32>(bd + 0xB0); require 20 <= n <= 400 and n == network array count (pass 1 step 7)
-pBeg = [bd + 0x78]; pEnd = [bd + 0x80]; require (pEnd - pBeg) == 4*n     // parent table size
+pBeg = [bd + 0x78]; pEnd = [bd + 0x80]; require (pEnd - pBeg) >= 4*n     // exact size unverified (the pose has an extra entry at n)
 headIdx = RigIndexOf(bd, 7, n)         // 7 = "head" (GetBoneID verified in game)
 ```
 
@@ -166,15 +166,16 @@ Print for the selected NPC, one line each, PASS/FAIL:
 | # | line | PASS when | FAIL signs |
 |---|---|---|---|
 | 1 | `bd`, `n=[bd+0xB0]`, network n | `n == network n`, 20..400 | mismatch |
-| 2 | parent table: `beg`, `end`, `(end-beg)/4` | `== n` | other size, null |
+| 2 | parent table: `beg`, `end`, `(end-beg)/4` | `>= n` (print whether it is `== n` or `n+1`, as information) | `< n`, null |
 | 3 | parent sanity: `parent[0]`, count with `parent[i] < i`, count of `parent[i] <= 0` for `i>0`, any `>= n`, any cycle (walk ≤ n steps) | `parent[0] <= 0`, every `parent[i]` in `[-1, n)`, no cycles. Print the raw `parent[1..12]` too | values ≥ n, cycles, all equal |
 | 4 | map header: `count`, `nb`, `buckets`, `nodes` | `count` in 1..4096, `nb > 0`, both pointers readable | zeros |
 | 5 | `headIdx = RigIndexOf(bd,7)` plus the same for IDs 1, 5, 13, 21, 33, 58, 25, 50, 29, 54, 8, 16, 12, 20 | head in `1..n-1`, all distinct | -1, duplicates |
-| 6 | cross-check: `rig2global[headIdx]` from `bd+0xF8` (inline bit 62 of `[bd+0x108]`) | `== 7` | anything else (then trust neither) |
+| 6 | cross-check: `rig2global[headIdx]` from `bd+0xF8` (inline bit 62 of `[bd+0x108]`) | `== 7` | anything else (then trust neither). Same index space: the game indexes it with `r15`, and `0x10FD967 mov r15d,edi` is the bone passed to `0xE6FEA0` |
 | 7 | parent chain of head: print the indices from head up to the root | reaches `map[1]` (pelvis) after a few steps | never reaches pelvis |
-| 8 | model-space head `p` with the conj recipe **and** with plain `rotate(q,v)` | conj: `p.z` 1.4..1.8 standing, 0.9..1.4 seated. The plain one should be visibly wrong (proves the convention in game) | NaN, > 1e4, conj head below pelvis |
+| 8 | model-space head `p` with the conj recipe (PASS/FAIL), and with plain `rotate(q,v)` (information only) | conj: `p.z` 1.4..1.8 standing, 0.9..1.4 seated | NaN, > 1e4, conj head below pelvis |
 | 9 | world head with actor `m_mTransform`, and `head.z - foot.z` (foot = `Trans`) | 1.55..1.75 m standing, 1.1..1.3 m seated, and horizontal distance from the foot < 0.6 m | > 2.2 m, < 0.3 m |
 | 10 | same world position for pelvis, both hands, both feet, both shoulders, both knees | feet z ≈ foot.z ± 0.15, hands between feet and head, left/right mirror about the body | all bones equal, anything outside a 2.5 m box |
+| 10b | convention check: shoulders, knees and feet in the NPC's local frame (model space), computed both ways. Print the left/right mirror error for each | conj: shoulder/knee pairs at about the same height and mirrored across the body | report the plain result's error as information. Height alone can't tell the conventions apart: on NPC 1's pelvis (w = 0.058, about 173°) the two give axes only 9 to 13° apart (checked in Python) |
 | 11 | repeat 8 to 10 on 3 NPCs: one standing, one seated, one walking | head idx may differ per rig, but each passes | |
 
 Also print `[bd+0x10]` raw. `0x10FD8AB` compares it with 1 and its meaning is unknown. Do not use it.

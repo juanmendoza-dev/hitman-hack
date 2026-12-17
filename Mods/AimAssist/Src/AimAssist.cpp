@@ -174,9 +174,10 @@ namespace {
     // A locked target that moves further than this in one frame was replaced or respawned: stop.
     constexpr float c_AimbotMaxTargetStep = 2.f;
     constexpr float c_AimbotLostConeFactor = 2.f;
-    // Fight tracking: losses that weren't kills (vanished, out of range, too close, left the cone) allowed in one press
-    // before it stops, and the retarget delay slider (s).
-    constexpr int c_AimbotMaxLostWithoutKill = 3;
+    // Fight tracking: losses of a target still alive (out of range, too close, left the cone, a 2 m step) allowed in one
+    // press before it stops, and the retarget delay slider (s). A death doesn't count, nor a target that left the actor
+    // list: a corpse may (unconfirmed), and counting it would end a fight after 3 kills.
+    constexpr int c_AimbotMaxLostAlive = 3;
     // The user's mouse is free while waiting, and what it sent just before a re-lock still turns the camera in the next
     // frames (measured lag: seen 2 frames after it was sent, 3 at worst). For this many tracking frames after a re-lock
     // the soft start and the first progress window start over and the forward-jump check is off, so that turn isn't read
@@ -3454,9 +3455,10 @@ void AimAssist::RelockTarget(const CameraPose& p_Pose) {
 // Game thread, from UpdateLockedTarget: the locked target died, vanished, left the range or left the cone. Spec v1, and
 // with auto switch off or before the gain is known (calibrating): stop for this press. Auto switch: the output is
 // cleared at once (the user's mouse is back), and the press waits (Waiting) and picks the next target after the
-// retarget delay. Caps: c_AimbotMaxLocksPerPress targets a press, c_AimbotMaxLostWithoutKill losses that weren't kills.
+// retarget delay. Caps: c_AimbotMaxLocksPerPress targets a press, c_AimbotMaxLostAlive losses of a target still
+// alive (p_StillAlive).
 void AimAssist::LoseTarget(
-    const char* p_Reason, const char* p_StopReason, bool p_Killed, std::chrono::steady_clock::time_point p_Now
+    const char* p_Reason, const char* p_StopReason, bool p_StillAlive, std::chrono::steady_clock::time_point p_Now
 ) {
     AimbotRun& s_Run = m_Aimbot;
     AimbotResult& s_Result = s_Run.m_Status.m_Result;
@@ -3471,15 +3473,15 @@ void AimAssist::LoseTarget(
         return;
     }
 
-    if (!p_Killed && s_Result.m_LostWithoutKill >= c_AimbotMaxLostWithoutKill) {
-        StopAimbot(p_StopReason, "auto switch: 3 targets lost without a kill in this press, let go and press again");
+    if (p_StillAlive && s_Result.m_LostAlive >= c_AimbotMaxLostAlive) {
+        StopAimbot(p_StopReason, "auto switch: 3 live targets lost in this press, let go and press again");
         return;
     }
 
     ClearLookOutput();
 
-    if (!p_Killed) {
-        ++s_Result.m_LostWithoutKill;
+    if (p_StillAlive) {
+        ++s_Result.m_LostAlive;
     }
 
     if (s_Result.m_SwitchCount < static_cast<int>(s_Result.m_Switches.size())) {
@@ -3665,14 +3667,14 @@ bool AimAssist::UpdateLockedTarget(
     }
 
     if (s_Target.m_State == TargetState::Dead) {
-        LoseTarget("target died", "stopped: target died", true, p_Now);
+        LoseTarget("target died", "stopped: target died", false, p_Now);
         return false;
     }
 
     const SVector3 s_Step = s_Target.m_Foot - m_Aimbot.m_TargetFoot;
 
     if (!(s_Step.Length() <= c_AimbotMaxTargetStep)) {
-        LoseTarget("target gone (moved over 2 m in one frame)", "stopped: target gone", false, p_Now);
+        LoseTarget("target gone (moved over 2 m in one frame)", "stopped: target gone", true, p_Now);
         return false;
     }
 
@@ -3696,14 +3698,14 @@ bool AimAssist::UpdateLockedTarget(
     s_Result.m_Angle = AngleBetweenDeg(p_Pose.m_Forward, s_ToHead);
 
     if (!(s_Result.m_Distance <= s_Settings.m_Range)) {
-        LoseTarget("target out of range", "stopped: target out of range", false, p_Now);
+        LoseTarget("target out of range", "stopped: target out of range", true, p_Now);
         return false;
     }
 
     if (!(s_Result.m_Distance >= c_AimbotMinDistance) ||
         !(s_Result.m_CameraDistance >= s_PlayerCameraDistance + c_AimbotMinDistance)) {
         LoseTarget(
-            "target too close (under 1.5 m from 47, or between the camera and 47)", "stopped: target too close", false,
+            "target too close (under 1.5 m from 47, or between the camera and 47)", "stopped: target too close", true,
             p_Now
         );
         return false;
@@ -3715,7 +3717,7 @@ bool AimAssist::UpdateLockedTarget(
 
     if (!(s_Result.m_Angle <= s_ConeLimit)) {
         LoseTarget(
-            "target left the cone (over twice the FOV angle from the crosshair)", "stopped: target left the cone", false,
+            "target left the cone (over twice the FOV angle from the crosshair)", "stopped: target left the cone", true,
             p_Now
         );
         return false;
@@ -4285,8 +4287,8 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         s_Result.m_ActorPasses, s_Result.m_ActorsInRange
     );
     ImGui::Text(
-        "Auto switch: %d targets locked this press, %d switches (%d lost without a kill)", s_Result.m_Locks,
-        s_Result.m_SwitchCount, s_Result.m_LostWithoutKill
+        "Auto switch: %d targets locked this press, %d switches (%d lost while still alive)", s_Result.m_Locks,
+        s_Result.m_SwitchCount, s_Result.m_LostAlive
     );
 
     for (int i = 0; i < s_Result.m_SwitchCount && i < static_cast<int>(s_Result.m_Switches.size()); ++i) {
@@ -4393,9 +4395,9 @@ void AimAssist::LogAimbot() {
     );
     Logger::Info(
         "[AimAssist] auto switch {}, retarget delay {:.2f} s: {} targets locked this press, {} switches ({} lost "
-        "without a kill)",
+        "while still alive)",
         s_Settings.m_AutoSwitch ? "on" : "off", s_Settings.m_RetargetDelaySeconds, s_Result.m_Locks,
-        s_Result.m_SwitchCount, s_Result.m_LostWithoutKill
+        s_Result.m_SwitchCount, s_Result.m_LostAlive
     );
 
     for (int i = 0; i < s_Result.m_SwitchCount && i < static_cast<int>(s_Result.m_Switches.size()); ++i) {

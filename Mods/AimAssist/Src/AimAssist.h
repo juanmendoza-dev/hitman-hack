@@ -427,12 +427,12 @@ struct AimbotResult {
     float m_CallsPerFrameHorizontal = c_NotMeasured;
     float m_CallsPerFrameVertical = c_NotMeasured;
     float m_Seconds = 0.f; // since the press
-    // Fight tracking: targets locked this press (the first included), the lost ones in order, and the lost ones that
-    // weren't kills (capped, c_AimbotMaxLostWithoutKill).
+    // Fight tracking: targets locked this press (the first included), the lost ones in order, and the lost ones still
+    // alive (out of range, out of the cone, too close, a 2 m step; capped, c_AimbotMaxLostAlive).
     int m_Locks = 0;
     int m_SwitchCount = 0;
     std::array<AimbotSwitch, c_AimbotMaxLocksPerPress> m_Switches {};
-    int m_LostWithoutKill = 0;
+    int m_LostAlive = 0;
     float m_TargetSpeed = c_NotMeasured; // lead: the locked target's filtered speed, m/s, latest
     float m_LeadTurn = 0.f; // lead: the turn fed forward last frame, deg
     int m_LeadRestarts = 0; // lead: estimates started over after a jump, this press
@@ -609,7 +609,7 @@ private:
     bool StepWaiting(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     void RelockTarget(const CameraPose& p_Pose);
     void LoseTarget(
-        const char* p_Reason, const char* p_StopReason, bool p_Killed, std::chrono::steady_clock::time_point p_Now
+        const char* p_Reason, const char* p_StopReason, bool p_StillAlive, std::chrono::steady_clock::time_point p_Now
     );
     bool UpdateLockedTarget(
         const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now

@@ -1434,7 +1434,7 @@ fights: an NPC walked out of the 50 m range before its turn.
   then goes through `LockTarget` as before (cached gain, or calibration).
 - **Auto switch off:** exactly the v1 rule, including "stopped, no target" at the press.
 - **Status and dump:**
-  - "Auto switch: N targets locked this press, M switches (K lost without a kill)".
+  - "Auto switch: N targets locked this press, M switches (K lost while still alive)".
   - One line per switch: reason, time since the press, next lock time and "x s after the loss".
   - The trace's phase column shows "waiting".
   - The press-level timings stay for the first target ("from the press": lock, within 1 deg, on the head, soft start

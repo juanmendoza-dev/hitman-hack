@@ -129,6 +129,8 @@ Open decisions and next steps:
 
 10. 2026-12-17: hard lock build installed and tested by the user (backup `Retail\AimAssist.dll.bak-prehardlock`). Feels good, but seated NPCs get missed (head = foot + 1.65 m). User wants bone ESP too, so both need real bone data. Dumpspace has no Glacier games; the Nexus Dual Wield write-up has no usable offsets (3.280 only). User skipped the `CalculateBounds` probe. REA (`github.com/morluto/rea`) installed for Claude Code 2026-12-17 (MCP + skill, config backup `~/.claude.json.rea.backup`); it still needs JDK 25+ and Ghidra 12.2+ (user to set up). Research prompt: `docs/handoff-prompts/agent-1-bone-research.md` (static analysis on a copy of the exe, about 120 tool calls, deliverable `docs/specs/bone-data-research.md`). Agent 2 skipped for the research (read-only); needed for the bone read that follows.
 
+11. 2026-12-17: bone probe built (branch `bonememprobe`), Agent 2 reviewed (`docs/reviews/bone-probe.md`: OK, 1 Medium GetBoneID lock, 6 Low), installed and run by the user on two NPCs (log `docs/logs/2026-12-17-boneprobe-ZHMModLoader.log`). Chain passes steps 1 to 8, n = 231, array is per NPC and live, `GetBoneID("head")` = 7. Index 7 is not confirmed as the head and NPC 2's index 7 looks different from NPC 1's. No dead NPC dumped. Do not use the SDK mod list OK button: unloading aimassist crashed the game. Pass 2 research prompt (head index, parent table, root frame): `docs/handoff-prompts/agent-1-bone-index-research.md`.
+
 ## Environment (as of 2026-12-16)
 
 - OS: Windows 11. Editor: VS Code. Compiler: Visual Studio 2026 Community (MSVC 14.50, Windows SDK 10.0.26100).

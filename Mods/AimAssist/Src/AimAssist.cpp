@@ -1,6 +1,7 @@
 #include "AimAssist.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -105,6 +106,20 @@ namespace {
     constexpr float c_NotConsumedRatio = 0.1f;
     constexpr float c_MinGainRatio = 0.4f;
     constexpr float c_MaxGainRatio = 2.5f;
+    // Review A1: the aimbot's first window closes after 10 frames, so a gain that no longer fits is caught early. A
+    // ratio r means the loop runs at r times its strength k, so the upper bound is also capped at 0.9 / k (the loop
+    // rings at k = 1 with the measured latency). A window whose net expected turn is under 30% of its path went back
+    // and forth, and gives no verdict (the oscillation stop covers that).
+    constexpr int c_FirstProgressFrames = 10;
+    constexpr float c_StableLoopGain = 0.9f;
+    constexpr float c_ProgressMinNetShare = 0.3f;
+    // Review A1, oscillation stop: the error on one axis changed sign 4 times within 16 frames, counting only frames
+    // with output sent in the last 3 and the error outside max(restart bound, 0.25 deg). Scratch model: catches the
+    // too-small-gain shake at the measured latency and one frame more, never fires at the default strength.
+    constexpr int c_OscillationFrames = 16;
+    constexpr uint32_t c_OscillationMask = (1u << c_OscillationFrames) - 1;
+    constexpr int c_OscillationChanges = 4;
+    constexpr float c_OscillationFloorDeg = 0.25f;
     constexpr float c_LoopGain = 0.3f;
     constexpr float c_ConvergedDeg = 0.3f;
     constexpr auto c_NudgeMaxTime = std::chrono::seconds(2);
@@ -622,11 +637,13 @@ namespace {
         None, // no window finished this frame, or it was skipped
         Fine,
         NotConsumed, // turned under 10% of the expected turn
-        GainOff, // turned under 40% or over 250% of it: the gain no longer fits
+        GainOff, // turned under 40% or over the upper bound of it: the gain no longer fits
     };
 
-    void BeginProgressWindow(ProgressWindow& p_Window, const CameraPose& p_Pose) {
+    void BeginProgressWindow(ProgressWindow& p_Window, const CameraPose& p_Pose, int p_Length = c_ProgressFrames) {
         p_Window.m_Frames = 0;
+        p_Window.m_Length = p_Length;
+        p_Window.m_OurPath = 0.f;
         p_Window.m_StartYaw = p_Pose.m_Yaw;
         p_Window.m_StartPitch = p_Pose.m_Pitch;
         p_Window.m_ExpectedYaw = 0.f;
@@ -638,25 +655,28 @@ namespace {
     // first shows in the pose of frame m + 1 (measured: published on n, taken by the game before n + 1, seen on n + 2),
     // so this frame's input is added after the check and counts toward the window that sees it.
     ProgressVerdict StepProgressWindow(
-        ProgressWindow& p_Window, const CameraPose& p_Pose, const LookFrame& p_Look, float p_GainYaw, float p_GainPitch
+        ProgressWindow& p_Window, const CameraPose& p_Pose, const LookFrame& p_Look, float p_GainYaw, float p_GainPitch,
+        float p_MaxRatio
     ) {
         ProgressVerdict s_Verdict = ProgressVerdict::None;
 
-        if (p_Window.m_Frames >= c_ProgressFrames) {
+        if (p_Window.m_Frames >= p_Window.m_Length) {
             const float s_ActualYaw = WrapDegrees(p_Pose.m_Yaw - p_Window.m_StartYaw);
             const float s_ActualPitch = p_Pose.m_Pitch - p_Window.m_StartPitch;
             const float s_ExpectedSquared =
                 p_Window.m_ExpectedYaw * p_Window.m_ExpectedYaw + p_Window.m_ExpectedPitch * p_Window.m_ExpectedPitch;
+            const float s_MinNet = c_ProgressMinNetShare * p_Window.m_OurPath;
 
-            if (!p_Window.m_UserMoved && s_ExpectedSquared >= c_ProgressMinExpectedDeg * c_ProgressMinExpectedDeg) {
+            if (!p_Window.m_UserMoved && s_ExpectedSquared >= c_ProgressMinExpectedDeg * c_ProgressMinExpectedDeg &&
+                s_ExpectedSquared >= s_MinNet * s_MinNet) {
                 const float s_Ratio =
                     (s_ActualYaw * p_Window.m_ExpectedYaw + s_ActualPitch * p_Window.m_ExpectedPitch) /
                     s_ExpectedSquared;
 
                 p_Window.m_LastRatio = s_Ratio;
-                s_Verdict = s_Ratio < c_NotConsumedRatio                         ? ProgressVerdict::NotConsumed
-                            : s_Ratio < c_MinGainRatio || s_Ratio > c_MaxGainRatio ? ProgressVerdict::GainOff
-                                                                                 : ProgressVerdict::Fine;
+                s_Verdict = s_Ratio < c_NotConsumedRatio                      ? ProgressVerdict::NotConsumed
+                            : s_Ratio < c_MinGainRatio || s_Ratio > p_MaxRatio ? ProgressVerdict::GainOff
+                                                                              : ProgressVerdict::Fine;
             }
 
             BeginProgressWindow(p_Window, p_Pose);
@@ -664,10 +684,31 @@ namespace {
 
         p_Window.m_ExpectedYaw += p_GainYaw * p_Look.m_ConsumedHorizontal;
         p_Window.m_ExpectedPitch += p_GainPitch * p_Look.m_ConsumedVertical;
+        p_Window.m_OurPath +=
+            std::hypot(p_GainYaw * p_Look.m_ConsumedHorizontal, p_GainPitch * p_Look.m_ConsumedVertical);
         p_Window.m_UserMoved = p_Window.m_UserMoved || p_Look.m_UserInput > 0.f;
         ++p_Window.m_Frames;
 
         return s_Verdict;
+    }
+
+    // Review A1. Game thread, every tracking frame, one axis. A sign is only taken while |error| is above the floor, so
+    // frames near zero (dead zone included) neither count nor reset anything; p_Count false (nothing sent lately)
+    // follows the sign without counting a change. Returns the changes within the last 16 frames. NaN: no sign.
+    int StepSignChanges(SignChanges& p_State, float p_Error, float p_Floor, bool p_Count) {
+        p_State.m_Changes = (p_State.m_Changes << 1) & c_OscillationMask;
+
+        if (std::fabs(p_Error) > p_Floor) {
+            const int s_Sign = p_Error > 0.f ? 1 : -1;
+
+            if (p_Count && p_State.m_Sign != 0 && s_Sign != p_State.m_Sign) {
+                p_State.m_Changes |= 1u;
+            }
+
+            p_State.m_Sign = s_Sign;
+        }
+
+        return std::popcount(p_State.m_Changes);
     }
 
     // Spec: the one place the head point comes from. v1 body: the foot position plus a fixed height. Standing NPCs only:
@@ -2519,7 +2560,7 @@ void AimAssist::StepClosedLoop(const CameraPose& p_Pose, const FrameInput& p_Fra
     ++s_Result.m_LoopFrames;
 
     const ProgressVerdict s_Progress =
-        StepProgressWindow(m_Nudge.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch);
+        StepProgressWindow(m_Nudge.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch, c_MaxGainRatio);
     s_Result.m_ProgressRatio = m_Nudge.m_Progress.m_LastRatio;
 
     if (s_Progress == ProgressVerdict::NotConsumed) {
@@ -3092,8 +3133,9 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
 }
 
 // Game thread, every frame while tracking. Spec "Turning": the shared control law with k from the strength slider, no
-// "done" stop. The dead zone, the turned-away growth stop and the 30-frame progress check are the aimbot's own; a
-// growth, not-consumed or gain-off stop drops the cached gain so the next press measures it again.
+// "done" stop. The dead zone, the turned-away growth stop, the oscillation stop and the progress check (first window
+// 10 frames, then 30) are the aimbot's own; each of those stops drops the cached gain so the next press measures it
+// again.
 void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame) {
     AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
     const float s_ErrorYaw = s_Result.m_ErrorYaw;
@@ -3102,13 +3144,14 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     const float s_GainPitch = s_Result.m_GainPitch;
 
     if (s_Result.m_TrackingFrames == 0) {
-        BeginProgressWindow(m_Aimbot.m_Progress, p_Pose);
+        BeginProgressWindow(m_Aimbot.m_Progress, p_Pose, c_FirstProgressFrames);
     }
 
     ++s_Result.m_TrackingFrames;
 
+    const float s_MaxRatio = std::min(c_MaxGainRatio, c_StableLoopGain / s_Result.m_Settings.m_Strength);
     const ProgressVerdict s_Progress =
-        StepProgressWindow(m_Aimbot.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch);
+        StepProgressWindow(m_Aimbot.m_Progress, p_Pose, p_Frame.m_Look, s_GainYaw, s_GainPitch, s_MaxRatio);
     s_Result.m_ProgressRatio = m_Aimbot.m_Progress.m_LastRatio;
 
     if (s_Progress == ProgressVerdict::NotConsumed) {
@@ -3120,7 +3163,8 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     if (s_Progress == ProgressVerdict::GainOff) {
         DropCachedGain("dropped: gain no longer fit");
         StopAimbot(
-            "stopped: gain no longer fits", "camera turned under 40% or over 250% of the expected turn over 30 frames"
+            "stopped: gain no longer fits",
+            "camera turned under 40% of the expected turn, or over the smaller of 250% and 90%/strength"
         );
         return;
     }
@@ -3148,6 +3192,23 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     if (m_Aimbot.m_AwayFrames >= c_MaxGrowingFrames) {
         DropCachedGain("dropped: growth stop");
         StopAimbot("stopped: camera turned away from the target 6 frames in a row", "gain sign or size wrong");
+        return;
+    }
+
+    // Review A1: a gain too small for this camera gives a steady shake around the head that the checks above miss
+    // (its turn sums to about 0 over a window, and it never turns away 6 frames in a row).
+    const float s_SignFloor = std::max(s_RestartDeg, c_OscillationFloorDeg);
+    const bool s_CountSigns = m_Aimbot.m_SentHistory != 0 && !s_UserMoved;
+    const int s_YawChanges = StepSignChanges(m_Aimbot.m_SignsYaw, s_ErrorYaw, s_SignFloor, s_CountSigns);
+    const int s_PitchChanges = StepSignChanges(m_Aimbot.m_SignsPitch, s_ErrorPitch, s_SignFloor, s_CountSigns);
+    s_Result.m_MostSignChanges = std::max({ s_Result.m_MostSignChanges, s_YawChanges, s_PitchChanges });
+
+    if (s_YawChanges >= c_OscillationChanges || s_PitchChanges >= c_OscillationChanges) {
+        DropCachedGain("dropped: view shook around the head");
+        StopAimbot(
+            "stopped: view shaking around the head",
+            "error changed sign 4 times in 16 frames: gain too small for this camera"
+        );
         return;
     }
 
@@ -3413,10 +3474,10 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
     );
     ImGui::TextWrapped(
         "Tracking: %d frames, %d on the head, %d dead-zone changes, first on the head after %s, largest error after "
-        "that %.3f deg, total turn %.2f deg, last 30-frame turn ratio %s",
+        "that %.3f deg, total turn %.2f deg, last turn ratio %s, most error sign changes in 16 frames %d (stop at 4)",
         s_Result.m_TrackingFrames, s_Result.m_DeadZoneFrames, s_Result.m_DeadZoneChanges,
         FormatMeasured(s_Result.m_FirstOnTargetSeconds, " s").c_str(), s_Result.m_MaxErrorAfterOnTarget,
-        s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "").c_str()
+        s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "").c_str(), s_Result.m_MostSignChanges
     );
     ImGui::Text(
         "Your mouse input while it ran: calibration %.4g, tracking %.4g", s_Result.m_CalibrationMouseInput,
@@ -3483,10 +3544,11 @@ void AimAssist::LogAimbot() {
     );
     Logger::Info(
         "[AimAssist] tracking {} frames, {} on the head, {} dead-zone changes, first on the head after {}, largest "
-        "error after that {:.3f} deg, total turn {:.2f} deg, last 30-frame turn ratio {}",
+        "error after that {:.3f} deg, total turn {:.2f} deg, last turn ratio {}, most error sign changes in 16 frames "
+        "{} (stop at 4)",
         s_Result.m_TrackingFrames, s_Result.m_DeadZoneFrames, s_Result.m_DeadZoneChanges,
         FormatMeasured(s_Result.m_FirstOnTargetSeconds, " s"), s_Result.m_MaxErrorAfterOnTarget, s_Result.m_TotalTurn,
-        FormatMeasured(s_Result.m_ProgressRatio, "")
+        FormatMeasured(s_Result.m_ProgressRatio, ""), s_Result.m_MostSignChanges
     );
     Logger::Info(
         "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} tracking {:.4g}",

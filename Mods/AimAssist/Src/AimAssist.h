@@ -184,9 +184,11 @@ struct CalibrationRun {
 };
 
 // Game thread only. 30 frames of output: how far the camera turned against how far the input the game received
-// should have turned it (review F2).
+// should have turned it (review F2). The aimbot's first window is shorter (review A1).
 struct ProgressWindow {
     int m_Frames = 0;
+    int m_Length = 0;
+    float m_OurPath = 0.f; // sum of each frame's expected turn size: a window that went back and forth gives no verdict
     float m_StartYaw = 0.f;
     float m_StartPitch = 0.f;
     float m_ExpectedYaw = 0.f;
@@ -362,6 +364,7 @@ struct AimbotResult {
     float m_MaxErrorAfterOnTarget = 0.f; // largest max(|yaw|, |pitch|) error after that
     float m_TotalTurn = 0.f; // angle between the forward at the lock and now
     float m_ProgressRatio = c_NotMeasured; // last 30-frame window, actual / expected turn
+    int m_MostSignChanges = 0; // most error sign changes on one axis within 16 frames (oscillation stop at 4)
     int m_CameraChanges = 0; // times the current camera entity changed after the lock (diagnostic only)
     float m_CameraToPlayer = c_NotMeasured; // camera to 47's head point, latest
     float m_CallsPerFrameHorizontal = c_NotMeasured;
@@ -377,6 +380,12 @@ struct AimbotStatus {
     SVector3 m_Head; // the locked target's head point, for the x
     AimbotResult m_Result;
     GainCache m_Cache;
+};
+
+// One axis's error sign for the oscillation stop (review A1). Bit n of m_Changes: the sign flipped n frames ago.
+struct SignChanges {
+    int m_Sign = 0; // -1 or 1 once the error has been outside the floor, 0 before
+    uint32_t m_Changes = 0;
 };
 
 // Game thread only: the press in progress.
@@ -402,6 +411,8 @@ struct AimbotRun {
     uintptr_t m_CameraId = 0;
     uint32_t m_SentHistory = 0; // bit n: output sent n frames ago
     int m_AwayFrames = 0;
+    SignChanges m_SignsYaw;
+    SignChanges m_SignsPitch;
     bool m_InDeadZone = false;
     int m_OutputFrames = 0;
     // This frame's camera angles and published output, for the trace.

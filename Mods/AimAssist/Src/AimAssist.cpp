@@ -111,8 +111,9 @@ namespace {
     constexpr float c_MaxGainRatio = 2.5f;
     // Review A1: the aimbot's first window closes after 10 frames, so a gain that no longer fits is caught early. A
     // ratio r means the loop runs at r times its strength k, so the upper bound is also capped at 0.9 / k (the loop
-    // rings at k = 1 with the measured latency). A window whose net expected turn is under 30% of its path went back
-    // and forth, and gives no verdict (the oscillation stop covers that).
+    // rings at k = 1 with the measured latency; with the hard lock fix's predictor 0.9 / k stays under the ratio that
+    // rings, for every k up to 0.5 at 1 to 3 frames of lag). A window whose net expected turn is under 30% of its path
+    // went back and forth, and gives no verdict (the oscillation stop covers that).
     constexpr int c_FirstProgressFrames = 10;
     constexpr float c_StableLoopGain = 0.9f;
     constexpr float c_ProgressMinNetShare = 0.3f;
@@ -137,14 +138,20 @@ namespace {
     constexpr auto c_NudgeMaxTime = std::chrono::seconds(2);
     constexpr float c_MaxTotalTurnDeg = 15.f;
     constexpr int c_MaxGrowingFrames = 6;
-    // Aimbot (spec "Target selection" and "Turning"). Slider ranges; the strength tops out at 0.6 (scratch model: k = 1
-    // rings at the measured 2-frame latency).
+    // Aimbot (spec "Target selection" and "Turning"). Slider ranges. Hard lock fix: the strength tops out at 0.5
+    // (scratch model, predictor law: k = 0.5 is stable at 1 to 3 frames of lag with the real gain up to 2 times the used
+    // one, k 0.7 and up ring at 1 or 3 frames).
     constexpr float c_AimbotMinFovDeg = 2.f;
     constexpr float c_AimbotMaxFovDeg = 60.f;
     constexpr float c_AimbotMinRange = 10.f;
     constexpr float c_AimbotMaxRange = 200.f;
     constexpr float c_AimbotMinStrength = 0.05f;
-    constexpr float c_AimbotMaxStrength = 0.6f;
+    constexpr float c_AimbotMaxStrength = 0.5f;
+    // Hard lock fix: the lock speed replaces F1's 0.5 deg per frame while tracking. A frame longer than 1/30 s counts as
+    // 1/30 s, so a hitch can't make one big step.
+    constexpr float c_AimbotMinLockSpeed = 60.f;
+    constexpr float c_AimbotMaxLockSpeed = 1440.f;
+    constexpr float c_MaxSpeedFrameSeconds = 1.f / 30.f;
     constexpr float c_AimbotMinHeadHeight = 1.2f;
     constexpr float c_AimbotMaxHeadHeight = 1.9f;
     // A candidate is at least this far from 47, and its head at least this much farther from the camera than 47's.
@@ -1576,6 +1583,9 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     const auto s_Now = std::chrono::steady_clock::now();
     FrameInput s_Frame;
     s_Frame.m_Now = s_Now;
+    s_Frame.m_FrameSeconds = m_LastFrameUpdate == std::chrono::steady_clock::time_point {}
+                                 ? 0.f
+                                 : std::chrono::duration<float>(s_Now - m_LastFrameUpdate).count();
     s_Frame.m_FrameGap = UpdateFrameTiming(s_Now);
     s_Frame.m_SceneCleared = m_SceneClearRequested.exchange(false);
     s_Frame.m_HasFocus = m_UiHasFocus.load();
@@ -3007,7 +3017,7 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
         m_GainCache.m_HorizontalSlot == s_Horizontal && m_GainCache.m_VerticalSlot == s_Vertical;
     s_Result.m_Settings = AimbotSettings {
         m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load(),
-        m_AimbotHardLock.load()
+        m_AimbotHardLock.load(), m_AimbotLockSpeed.load()
     };
     m_Aimbot.m_Settle.m_PreviousForward = s_Pose->m_Forward;
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
@@ -3371,8 +3381,8 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
     StepTracking(p_Pose, p_Frame);
 }
 
-// Game thread, every frame while tracking. Spec "Turning": the shared control law with k from the strength slider, no
-// "done" stop. The dead zone, the turned-away growth stop, the oscillation stop and the progress check (first window
+// Game thread, every frame while tracking. Spec "Turning", with the hard lock fix's predictor law (below) in place of the
+// shared one, k from the strength slider, no "done" stop. The dead zone, the turned-away growth stop, the oscillation stop and the progress check (first window
 // 10 frames, then 30) are the aimbot's own; each of those stops drops the cached gain so the next press measures it
 // again.
 void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame) {
@@ -3504,11 +3514,27 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     m_Aimbot.m_LastUserVertical = p_Frame.m_Look.m_UserVertical;
     m_Aimbot.m_Status.m_Message = m_Aimbot.m_InDeadZone ? "on the head" : "tracking the head";
 
-    const float s_Strength = s_Result.m_Settings.m_Strength;
-    const float s_Horizontal =
-        m_Aimbot.m_InDeadZone ? 0.f : ComputeLookOutput(s_Strength, s_ErrorYaw, s_GainYaw, s_Result.m_URef);
-    const float s_Vertical =
-        m_Aimbot.m_InDeadZone ? 0.f : ComputeLookOutput(s_Strength, s_ErrorPitch, s_GainPitch, s_Result.m_URef);
+    // Hard lock fix: a predictor replaces u = k e / g. The turn still on its way (the input the game took since the last
+    // frame, ours and the user's applied part, by the gain) comes off the error before k: v = k (e - g c). The turn is
+    // then capped at the lock speed for this frame, u = v / g, no u_ref cap. Scratch model at k = 0.4: stable at 1, 2
+    // and 3 frames of lag while the real gain is up to 2.3 times the used one (k e alone rings at 0.6 and up).
+    float s_Horizontal = 0.f;
+    float s_Vertical = 0.f;
+
+    if (!m_Aimbot.m_InDeadZone) {
+        const AimbotSettings& s_Settings = s_Result.m_Settings;
+        const float s_TurnYaw = s_Settings.m_Strength *
+            (s_ErrorYaw - s_GainYaw * (p_Frame.m_Look.m_ConsumedHorizontal + p_Frame.m_Look.m_UserHorizontal));
+        const float s_TurnPitch = s_Settings.m_Strength *
+            (s_ErrorPitch - s_GainPitch * (p_Frame.m_Look.m_ConsumedVertical + p_Frame.m_Look.m_UserVertical));
+        const float s_Turn = std::hypot(s_TurnYaw, s_TurnPitch);
+        const float s_MaxTurn = s_Settings.m_LockSpeed * std::min(p_Frame.m_FrameSeconds, c_MaxSpeedFrameSeconds);
+        const float s_Scale = s_Turn > s_MaxTurn ? s_MaxTurn / s_Turn : 1.f;
+
+        s_Horizontal = s_TurnYaw * s_Scale / s_GainYaw;
+        s_Vertical = s_TurnPitch * s_Scale / s_GainPitch;
+    }
+
     const bool s_Sent = s_Horizontal != 0.f || s_Vertical != 0.f;
 
     m_Aimbot.m_SentHistory = ((m_Aimbot.m_SentHistory << 1) | (s_Sent ? 1u : 0u)) & c_SentHistoryMask;
@@ -3667,6 +3693,7 @@ void AimAssist::DrawAimbotControls() {
     DrawClampedSlider("FOV half-angle (deg)", m_AimbotFovDeg, c_AimbotMinFovDeg, c_AimbotMaxFovDeg, "%.0f");
     DrawClampedSlider("Range (m from 47)", m_AimbotRange, c_AimbotMinRange, c_AimbotMaxRange, "%.0f");
     DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
+    DrawClampedSlider("Lock speed (deg/s)", m_AimbotLockSpeed, c_AimbotMinLockSpeed, c_AimbotMaxLockSpeed, "%.0f");
     DrawClampedSlider("Head height (m)", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f");
 
     bool s_HardLock = m_AimbotHardLock.load();
@@ -3786,9 +3813,10 @@ void AimAssist::LogAimbot() {
         *s_Status.m_Detail ? ": " : "", s_Status.m_Detail
     );
     Logger::Info(
-        "[AimAssist] settings: FOV {:.1f} deg, range {:.0f} m, strength {:.2f}, head height {:.2f} m, hard lock {}",
+        "[AimAssist] settings: FOV {:.1f} deg, range {:.0f} m, strength {:.2f}, head height {:.2f} m, hard lock {}, "
+        "lock speed {:.0f} deg/s",
         s_Settings.m_FovDeg, s_Settings.m_Range, s_Settings.m_Strength, s_Settings.m_HeadHeight,
-        s_Settings.m_HardLock ? "on" : "off"
+        s_Settings.m_HardLock ? "on" : "off", s_Settings.m_LockSpeed
     );
     Logger::Info(
         "[AimAssist] names {} / {}, u_ref {}, {:.3f} s since the press",

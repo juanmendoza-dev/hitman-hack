@@ -210,6 +210,7 @@ struct FrameInput {
     std::chrono::steady_clock::time_point m_Now;
     bool m_SceneCleared = false;
     bool m_FrameGap = false; // over 100 ms since the last frame update: pause, menu or loading
+    float m_FrameSeconds = 0.f; // since the last frame update, 0 on the first
     bool m_HasFocus = false; // SDK UI
     AimKeyEdge m_AimKey;
     LookFrame m_Look;
@@ -334,9 +335,10 @@ enum class AimbotPhase : uint32_t {
 struct AimbotSettings {
     float m_FovDeg = 15.f; // half-angle of the cone around the crosshair
     float m_Range = 50.f; // metres from 47
-    float m_Strength = 0.3f; // k
+    float m_Strength = 0.4f; // k
     float m_HeadHeight = 1.65f; // metres above the foot
     bool m_HardLock = true; // while locked, the game gets our look value only, not the user's
+    float m_LockSpeed = 720.f; // most the tracking turns the camera, deg/s
 };
 
 // The look gain kept between presses (spec: measured on the first press of a scene). Game thread only; a copy goes
@@ -606,9 +608,10 @@ private:
     std::atomic<bool> m_AimbotEnabled = false;
     std::atomic<float> m_AimbotFovDeg = 15.f;
     std::atomic<float> m_AimbotRange = 50.f;
-    std::atomic<float> m_AimbotStrength = 0.3f;
+    std::atomic<float> m_AimbotStrength = 0.4f;
     std::atomic<float> m_AimbotHeadHeight = 1.65f;
     std::atomic<bool> m_AimbotHardLock = true; // the user asked for it on; does nothing while the aimbot is off
+    std::atomic<float> m_AimbotLockSpeed = 720.f;
     std::atomic<bool> m_CheckActorType = false;
     std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
     // The vertical render FOV, read on the render thread in OnDraw3D (as the probe reads it) for the game thread.

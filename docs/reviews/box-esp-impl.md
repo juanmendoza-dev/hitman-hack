@@ -311,3 +311,4 @@ User test, offline, distance slider lowered:
 - Not reported: dead-NPC box behaviour (`IsAlive` on a corpse), F1/F2 behaviour, the 200 m crowd case (needs N > 100).
   Treat these as unconfirmed, not failed.
 - `DrawLine3D` and `IsPointInsideViewFrustum` clearly work on this install (boxes drawn and visible).
+- Update (user, later 2026-12-16): dead NPCs do lose their box. `IsAlive` on a corpse is confirmed working.

@@ -78,6 +78,11 @@ namespace {
     constexpr float c_SettleMaxStepDeg = 0.05f;
     constexpr int c_SettleFrames = 5;
     constexpr auto c_SettleMaxTime = std::chrono::milliseconds(500);
+    // Review A6, aimbot only: also the camera's distance from 47 and the render FOV still, and at least 0.3 s since the
+    // press. In the nudge trace the look gain was still falling 0.2 s after the forward had stopped.
+    constexpr float c_SettleMaxCameraStep = 0.01f;
+    constexpr float c_SettleMaxFovStepDeg = 0.05f;
+    constexpr auto c_AimbotSettleMinTime = std::chrono::milliseconds(300);
     constexpr float c_TargetDistance = 10.f;
     constexpr float c_TargetYawOffsetDeg = 5.f;
     constexpr float c_TargetPitchOffsetDeg = 3.f;
@@ -947,6 +952,29 @@ namespace {
         return p_Check.m_StableFrames >= c_SettleFrames || p_TimedOut;
     }
 
+    // Review A6. The aimbot's settle: as StepSettleCheck, plus the camera's distance from 47's head point (under 1 cm a
+    // frame) and the render FOV (under 0.05 deg a frame) still, and never before 0.3 s since the press. 0.5 s ends it
+    // either way. A FOV that can't be read (NaN) doesn't hold it up.
+    bool StepAimbotSettleCheck(
+        SettleCheck& p_Check, const CameraPose& p_Pose, float p_CameraToPlayer, float p_FovDeg,
+        std::chrono::steady_clock::duration p_SincePress
+    ) {
+        const float s_Step = AngleBetweenDeg(p_Check.m_PreviousForward, p_Pose.m_Forward);
+        const float s_DistanceStep = std::fabs(p_CameraToPlayer - p_Check.m_PreviousCameraToPlayer);
+        const float s_FovStep = std::fabs(p_FovDeg - p_Check.m_PreviousFovDeg);
+
+        p_Check.m_PreviousForward = p_Pose.m_Forward;
+        p_Check.m_PreviousCameraToPlayer = p_CameraToPlayer;
+        p_Check.m_PreviousFovDeg = p_FovDeg;
+
+        const bool s_Still = s_Step < c_SettleMaxStepDeg && s_DistanceStep < c_SettleMaxCameraStep &&
+            !(s_FovStep >= c_SettleMaxFovStepDeg);
+        p_Check.m_StableFrames = s_Still ? p_Check.m_StableFrames + 1 : 0;
+
+        return (p_Check.m_StableFrames >= c_SettleFrames && p_SincePress >= c_AimbotSettleMinTime) ||
+            p_SincePress >= c_SettleMaxTime;
+    }
+
     // The stops that end a nudge or an aimbot press at once, in the order they are checked.
     const char* FindStopReason(
         const char* p_ToggleOffReason, bool p_Enabled, bool p_SceneCleared, bool p_FrameGap, bool p_Held,
@@ -994,15 +1022,18 @@ namespace {
     // Render thread, on a dump button.
     void LogTrace(const std::vector<TraceRow>& p_Trace) {
         Logger::Info(
-            "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v | shot):",
+            "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v | shot | "
+        "camera to 47 m | render FOV deg):",
             p_Trace.size()
         );
 
         for (const TraceRow& s_Row : p_Trace) {
             Logger::Info(
-                "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g} | {}", s_Row.m_Seconds, s_Row.m_Phase,
-                s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""), FormatMeasured(s_Row.m_ErrorPitch, ""),
-                s_Row.m_OutputHorizontal, s_Row.m_OutputVertical, s_Row.m_Shot ? "shot" : "-"
+                "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g} | {} | {} | {}", s_Row.m_Seconds,
+                s_Row.m_Phase, s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""),
+                FormatMeasured(s_Row.m_ErrorPitch, ""), s_Row.m_OutputHorizontal, s_Row.m_OutputVertical,
+                s_Row.m_Shot ? "shot" : "-", FormatMeasured(s_Row.m_CameraToPlayer, ""),
+                FormatMeasured(s_Row.m_RenderFovDeg, "")
             );
         }
     }
@@ -1705,6 +1736,9 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
 
 // Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.
 void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
+    // Review A6: for the aimbot's settle, trace and gain cache. Stale while F11 hides the SDK UI (no OnDraw3D then).
+    m_RenderFovYDeg.store(ReadRenderFovYDeg().value_or(c_NotMeasured));
+
     DrawEspBoxes(p_Renderer);
     DrawNudgeMarker(p_Renderer);
     DrawAimbotMarker(p_Renderer);
@@ -2925,19 +2959,23 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
     }
 
     const SVector3 s_PlayerFoot = s_Player->m_mTransform.Trans;
+    AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
 
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
     m_Aimbot.m_Pitch = s_Pose->m_Pitch;
+    s_Result.m_RenderFovDeg = m_RenderFovYDeg.load();
 
     if (!CheckCamera(*s_Pose, s_PlayerFoot, p_Frame.m_Look, ShotWithin(p_Frame.m_Now, c_RecoilGrace))) {
         return;
     }
 
     if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Settling) {
-        const bool s_TimedOut = p_Frame.m_Now - m_Aimbot.m_PressTime >= c_SettleMaxTime;
+        const bool s_Settled = StepAimbotSettleCheck(
+            m_Aimbot.m_Settle, *s_Pose, s_Result.m_CameraToPlayer, s_Result.m_RenderFovDeg,
+            p_Frame.m_Now - m_Aimbot.m_PressTime
+        );
 
-        if (!StepSettleCheck(m_Aimbot.m_Settle, *s_Pose, s_TimedOut) ||
-            !LockTarget(*s_Pose, s_PlayerFoot, p_Frame.m_Now)) {
+        if (!s_Settled || !LockTarget(*s_Pose, s_PlayerFoot, p_Frame.m_Now)) {
             return;
         }
     }
@@ -2946,7 +2984,6 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
         return;
     }
 
-    AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
     s_Result.m_TotalTurn = AngleBetweenDeg(m_Aimbot.m_StartForward, s_Pose->m_Forward);
 
     if (!(s_Result.m_TotalTurn <= s_Result.m_Settings.m_FovDeg + c_AimbotTurnMarginDeg)) {
@@ -3408,7 +3445,7 @@ void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_cloc
             {
                 s_Result.m_Seconds, s_OnTarget ? "on head" : AimbotPhaseName(m_Aimbot.m_Status.m_Phase), m_Aimbot.m_Yaw,
                 m_Aimbot.m_Pitch, s_Result.m_ErrorYaw, s_Result.m_ErrorPitch, m_Aimbot.m_OutputHorizontal,
-                m_Aimbot.m_OutputVertical, m_ShootHeld
+                m_Aimbot.m_OutputVertical, m_ShootHeld, s_Result.m_CameraToPlayer, s_Result.m_RenderFovDeg
             }
         );
     }
@@ -3586,8 +3623,9 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         s_Result.m_TrackingMouseInput, s_Result.m_Shots
     );
     ImGui::Text(
-        "Camera: %s from 47's head point, camera entity changed %d times after the lock",
-        FormatMeasured(s_Result.m_CameraToPlayer, " m").c_str(), s_Result.m_CameraChanges
+        "Camera: %s from 47's head point, render FOV %s, camera entity changed %d times after the lock",
+        FormatMeasured(s_Result.m_CameraToPlayer, " m").c_str(), FormatMeasured(s_Result.m_RenderFovDeg, " deg").c_str(),
+        s_Result.m_CameraChanges
     );
 }
 
@@ -3659,8 +3697,10 @@ void AimAssist::LogAimbot() {
         s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_Shots
     );
     Logger::Info(
-        "[AimAssist] camera: {} from 47's head point last frame, camera entity changed {} times after the lock",
-        FormatMeasured(s_Result.m_CameraToPlayer, " m"), s_Result.m_CameraChanges
+        "[AimAssist] camera: {} from 47's head point last frame, render FOV {} (stale while F11 hides the SDK UI), "
+        "camera entity changed {} times after the lock",
+        FormatMeasured(s_Result.m_CameraToPlayer, " m"), FormatMeasured(s_Result.m_RenderFovDeg, " deg"),
+        s_Result.m_CameraChanges
     );
     if (m_CheckActorType.load()) {
         ActorTypeCheck s_Check;

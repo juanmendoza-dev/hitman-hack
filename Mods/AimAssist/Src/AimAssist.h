@@ -213,6 +213,8 @@ struct FrameInput {
 // The settle check after a press: the aim-in camera move has to finish before anything is measured or locked.
 struct SettleCheck {
     SVector3 m_PreviousForward;
+    float m_PreviousCameraToPlayer = c_NotMeasured; // aimbot only (review A6)
+    float m_PreviousFovDeg = c_NotMeasured;
     int m_StableFrames = 0;
 };
 
@@ -269,6 +271,8 @@ struct TraceRow {
     float m_OutputHorizontal = 0.f;
     float m_OutputVertical = 0.f;
     bool m_Shot = false; // the game's shoot action read held this frame (review A2)
+    float m_CameraToPlayer = c_NotMeasured; // camera to 47's head point, m (review A6, aimbot only)
+    float m_RenderFovDeg = c_NotMeasured; // vertical, from the render projection (review A6, aimbot only)
 };
 
 constexpr size_t c_TraceCapacity = 512;
@@ -372,6 +376,7 @@ struct AimbotResult {
     int m_MostSignChanges = 0; // most error sign changes on one axis within 16 frames (oscillation stop at 4)
     int m_CameraChanges = 0; // times the current camera entity changed after the lock (diagnostic only)
     float m_CameraToPlayer = c_NotMeasured; // camera to 47's head point, latest
+    float m_RenderFovDeg = c_NotMeasured; // vertical render FOV, latest (stale while F11 hides the SDK UI)
     float m_CallsPerFrameHorizontal = c_NotMeasured;
     float m_CallsPerFrameVertical = c_NotMeasured;
     float m_Seconds = 0.f; // since the press
@@ -587,6 +592,8 @@ private:
     std::atomic<float> m_AimbotHeadHeight = 1.65f;
     std::atomic<bool> m_CheckActorType = false;
     std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
+    // The vertical render FOV, read on the render thread in OnDraw3D (as the probe reads it) for the game thread.
+    std::atomic<float> m_RenderFovYDeg = c_NotMeasured;
 
     // Look output, shared by the nudge test and the aimbot (one owner at a time). The detour reads only these
     // atomics, the owner's toggle and the two slots' fixed names.

@@ -66,12 +66,10 @@ namespace {
         "AimAssistInput={AimAssistAimKey=hold(ms,mb2);AimAssistPanicKey=tap(kb,end);};";
 
     // Nudge test numbers, spec section 5 part 2 unless noted.
-    // Review F5: a published delta stays fresh for about 1.5 game frames (measured), within these bounds, so one value
-    // can't be added on two or three of the game's frames after a hitch.
-    constexpr float c_OutputLifetimeFrames = 1.5f;
-    constexpr auto c_MinOutputLifetime = std::chrono::milliseconds(3);
-    constexpr auto c_MaxOutputLifetime = std::chrono::milliseconds(50);
-    constexpr float c_FrameTimeSmoothing = 0.1f;
+    // Review A5 (replaces the F5 lifetime): each publish is added to the game at most once per axis, so one value can't
+    // land on two frames after a hitch and a long frame can't drop it. A publish older than 50 ms is never added (pause,
+    // menu or loading).
+    constexpr auto c_MaxOutputAge = std::chrono::milliseconds(50);
     // A longer gap between game-thread frame updates means pause, menu or loading: a run ends and needs a new press.
     constexpr auto c_MaxFrameGap = std::chrono::milliseconds(100);
     constexpr float c_MaxCameraRollZ = 0.1f;
@@ -203,6 +201,26 @@ namespace {
 
         while (p_Value > s_Current &&
             !p_Target.compare_exchange_weak(s_Current, p_Value, std::memory_order_relaxed)) {}
+    }
+
+    uint64_t PackLookOutput(uint32_t p_Sequence, float p_Delta) {
+        return static_cast<uint64_t>(p_Sequence) << 32 | std::bit_cast<uint32_t>(p_Delta);
+    }
+
+    // Any thread. Review A5: the publish's delta the first time any call takes it for this axis, 0 after that (and for
+    // a cleared output). The exchange makes "first" hold across threads. Counts each publish taken.
+    float TakeLookOutput(
+        const std::atomic<uint64_t>& p_Output, std::atomic<uint32_t>& p_Taken, std::atomic<uint32_t>& p_Hits
+    ) {
+        const uint64_t s_Packed = p_Output.load();
+        const auto s_Sequence = static_cast<uint32_t>(s_Packed >> 32);
+
+        if (s_Sequence == 0 || p_Taken.exchange(s_Sequence) == s_Sequence) {
+            return 0.f;
+        }
+
+        p_Hits.fetch_add(1, std::memory_order_relaxed);
+        return std::bit_cast<float>(static_cast<uint32_t>(s_Packed));
     }
 
     bool IsHistoryLookName(std::string_view p_Name) {
@@ -1517,32 +1535,12 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     m_Snapshot = std::move(s_Snapshot);
 }
 
-// Game thread, once per frame. Returns true after a gap over 100 ms (pause, menu, loading). Otherwise feeds the
-// smoothed frame time and publishes the output lifetime the detour checks (review F5).
+// Game thread, once per frame. Returns true after a gap over 100 ms (pause, menu, loading).
 bool AimAssist::UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now) {
-    bool s_FrameGap = false;
-
-    if (m_LastFrameUpdate != std::chrono::steady_clock::time_point {}) {
-        const auto s_Elapsed = p_Now - m_LastFrameUpdate;
-        s_FrameGap = s_Elapsed > c_MaxFrameGap;
-
-        if (!s_FrameGap) {
-            const float s_Seconds = std::chrono::duration<float>(s_Elapsed).count();
-            m_FrameSeconds += c_FrameTimeSmoothing * (s_Seconds - m_FrameSeconds);
-        }
-    }
+    const bool s_FrameGap =
+        m_LastFrameUpdate != std::chrono::steady_clock::time_point {} && p_Now - m_LastFrameUpdate > c_MaxFrameGap;
 
     m_LastFrameUpdate = p_Now;
-
-    const auto s_Lifetime = std::clamp(
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-            std::chrono::duration<float>(c_OutputLifetimeFrames * m_FrameSeconds)
-        ),
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(c_MinOutputLifetime),
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(c_MaxOutputLifetime)
-    );
-    m_LookOutputLifetimeTicks.store(s_Lifetime.count());
-
     return s_FrameGap;
 }
 
@@ -1726,9 +1724,9 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
 }
 
 // Runs on whatever thread calls ZInputAction::Analog (unknown). Reads only atomics, our own slot table and the
-// action's name; calls no other game function and no ImGui. With "Find look inputs" off and no nudge output it
-// returns at once and the game's call goes on untouched. The value only changes for the two nudge names, while a
-// fresh nudge output exists; every other call gets the original value back.
+// action's name; calls no other game function and no ImGui. With "Find look inputs" off and no look output it
+// returns at once and the game's call goes on untouched. The value only changes for the two look names, by each
+// publish's delta at most once per axis (review A5); every other call gets the original value back.
 DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId) {
     const bool s_Record = m_FindLookInputs.load(std::memory_order_acquire);
     const int64_t s_OutputTicks = m_LookOutputTicks.load(std::memory_order_acquire);
@@ -1778,9 +1776,9 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
     return HookResult<float>(HookAction::Return(), s_Value + s_Delta->m_Value);
 }
 
-// Any thread. The delta for this call, or nothing when the name isn't one of the two look names, the output is older
-// than its lifetime (about 1.5 game frames; no game-thread update means pause, menu or loading), the owning feature is
-// off, right mouse isn't held (as read at the start of the last game frame) or the SDK UI has focus.
+// Any thread. The delta for this call, or nothing when the name isn't one of the two look names, the output is over
+// 50 ms old (no game-thread update means pause, menu or loading), the owning feature is off, right mouse isn't held
+// (as read at the start of the last game frame) or the SDK UI has focus. The delta is 0 once this publish was added.
 std::optional<LookDelta> AimAssist::FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks) {
     if (!IsLookOwnerEnabled(m_LookOwner.load()) || m_AimKeyState.load() != AimKeyState::Held ||
         m_UiHasFocus.load()) {
@@ -1789,22 +1787,20 @@ std::optional<LookDelta> AimAssist::FindLookDelta(const ActionName& p_Name, int6
 
     const int64_t s_Age = std::chrono::steady_clock::now().time_since_epoch().count() - p_OutputTicks;
 
-    if (s_Age > m_LookOutputLifetimeTicks.load()) {
+    if (s_Age > std::chrono::duration_cast<std::chrono::steady_clock::duration>(c_MaxOutputAge).count()) {
         return std::nullopt;
     }
 
     const ActionName* s_Horizontal = FindReadyName(m_LookHorizontalSlot.load());
 
     if (s_Horizontal && IsSameName(*s_Horizontal, p_Name)) {
-        m_LookHitsHorizontal.fetch_add(1, std::memory_order_relaxed);
-        return LookDelta { m_LookOutputHorizontal.load(), false };
+        return LookDelta { TakeLookOutput(m_LookOutputHorizontal, m_LookTakenHorizontal, m_LookHitsHorizontal), false };
     }
 
     const ActionName* s_Vertical = FindReadyName(m_LookVerticalSlot.load());
 
     if (s_Vertical && IsSameName(*s_Vertical, p_Name)) {
-        m_LookHitsVertical.fetch_add(1, std::memory_order_relaxed);
-        return LookDelta { m_LookOutputVertical.load(), true };
+        return LookDelta { TakeLookOutput(m_LookOutputVertical, m_LookTakenVertical, m_LookHitsVertical), true };
     }
 
     return std::nullopt;
@@ -2241,7 +2237,8 @@ void AimAssist::DrawNudgeStatus(const NudgeStatus& p_Status) {
         s_Result.m_OvershootYaw, s_Result.m_OvershootPitch, s_Result.m_TotalTurn
     );
     ImGui::Text(
-        "Calls per frame: horizontal %s, vertical %s. Your mouse input while it ran: calibration %.4g, loop %.4g",
+        "Calls per frame (output frames the game took, 1 = all): horizontal %s, vertical %s. Your mouse input while it "
+        "ran: calibration %.4g, loop %.4g",
         FormatMeasured(s_Result.m_CallsPerFrameHorizontal, "").c_str(),
         FormatMeasured(s_Result.m_CallsPerFrameVertical, "").c_str(), s_Result.m_CalibrationMouseInput,
         s_Result.m_LoopMouseInput
@@ -2636,13 +2633,16 @@ void AimAssist::StepClosedLoop(const CameraPose& p_Pose, const FrameInput& p_Fra
     );
 }
 
-// Game thread. Owner and deltas first, then the time stamp the detour checks.
+// Game thread. Owner and deltas (each with this publish's sequence number) first, then the time stamp the detour
+// checks.
 void AimAssist::PublishLookOutput(
     LookOwner p_Owner, float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now
 ) {
+    m_LookSequence = m_LookSequence == UINT32_MAX ? 1 : m_LookSequence + 1;
+
     m_LookOwner.store(p_Owner);
-    m_LookOutputHorizontal.store(p_Horizontal);
-    m_LookOutputVertical.store(p_Vertical);
+    m_LookOutputHorizontal.store(PackLookOutput(m_LookSequence, p_Horizontal));
+    m_LookOutputVertical.store(PackLookOutput(m_LookSequence, p_Vertical));
     m_LookOutputTicks.store(p_Now.time_since_epoch().count());
 }
 
@@ -2655,11 +2655,11 @@ void AimAssist::PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::ch
     ++m_Nudge.m_OutputFrames;
 }
 
-// Any thread. Deltas first, then the stamp: a detour call that starts after this returns adds exactly 0. A call
-// already past its stamp check can still add the last delta once.
+// Any thread. Deltas first (sequence 0, delta 0), then the stamp: a detour call that starts after this returns adds
+// exactly 0. A call already past its stamp check can still add the last delta, if it wasn't added yet.
 void AimAssist::ClearLookOutput() {
-    m_LookOutputHorizontal.store(0.f);
-    m_LookOutputVertical.store(0.f);
+    m_LookOutputHorizontal.store(0);
+    m_LookOutputVertical.store(0);
     m_LookOutputTicks.store(0);
 }
 
@@ -2709,11 +2709,9 @@ NudgeStatus AimAssist::CopyNudgeStatus() {
 
 // Render thread, on a dump button.
 void AimAssist::LogOutputLifetime() {
-    const auto s_Lifetime = std::chrono::steady_clock::duration(m_LookOutputLifetimeTicks.load());
-
     Logger::Info(
-        "[AimAssist] delta lifetime {:.1f} ms (1.5 game frames, kept within 3 to 50 ms)",
-        std::chrono::duration<float, std::milli>(s_Lifetime).count()
+        "[AimAssist] delta: each frame's value added to the game at most once per axis, never when over {} ms old",
+        c_MaxOutputAge.count()
     );
 }
 
@@ -2756,7 +2754,8 @@ void AimAssist::LogNudge() {
         s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "")
     );
     Logger::Info(
-        "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} loop {:.4g}",
+        "[AimAssist] calls per frame (output frames the game took, 1 = all) horizontal {} vertical {}, user mouse input "
+        "calibration {:.4g} loop {:.4g}",
         FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
         s_Result.m_CalibrationMouseInput, s_Result.m_LoopMouseInput
     );
@@ -3614,8 +3613,8 @@ void AimAssist::LogAimbot() {
         FormatMeasured(s_Result.m_ProgressRatio, ""), s_Result.m_MostSignChanges
     );
     Logger::Info(
-        "[AimAssist] calls per frame horizontal {} vertical {}, user mouse input calibration {:.4g} tracking {:.4g}, "
-        "shots seen {}",
+        "[AimAssist] calls per frame (output frames the game took, 1 = all) horizontal {} vertical {}, user mouse input "
+        "calibration {:.4g} tracking {:.4g}, shots seen {}",
         FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
         s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_Shots
     );

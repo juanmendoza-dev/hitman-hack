@@ -583,26 +583,27 @@ private:
     // atomics, the owner's toggle and the two slots' fixed names.
     std::atomic<LookOwner> m_LookOwner = LookOwner::None;
     std::atomic<int64_t> m_LookOutputTicks = 0; // steady_clock ticks at the last publish, 0 = no output
-    std::atomic<float> m_LookOutputHorizontal = 0.f;
-    std::atomic<float> m_LookOutputVertical = 0.f;
+    // Review A5: per axis, the publish's sequence number (high 32 bits, 0 = cleared) and the delta's float bits (low 32
+    // bits) in one atomic, so the detour always sees a matching pair. Taken holds the last sequence added to the game.
+    std::atomic<uint64_t> m_LookOutputHorizontal = 0;
+    std::atomic<uint64_t> m_LookOutputVertical = 0;
+    std::atomic<uint32_t> m_LookTakenHorizontal = 0;
+    std::atomic<uint32_t> m_LookTakenVertical = 0;
     std::atomic<int> m_LookHorizontalSlot = -1;
     std::atomic<int> m_LookVerticalSlot = -1;
-    // Written by the detour while it adds: calls per name and the user's own raw input.
+    // Written by the detour while it adds: publishes taken per name and the user's own raw input.
     std::atomic<uint32_t> m_LookHitsHorizontal = 0;
     std::atomic<uint32_t> m_LookHitsVertical = 0;
     std::atomic<float> m_LookUserInput = 0.f;
     // Sum of the deltas the detour actually returned to the game, per axis.
     std::atomic<float> m_LookConsumedHorizontal = 0.f;
     std::atomic<float> m_LookConsumedVertical = 0.f;
-    // How long a published output stays fresh, in steady_clock ticks (about 1.5 measured frames, review F5).
-    std::atomic<int64_t> m_LookOutputLifetimeTicks =
-        std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::milliseconds(50)).count();
 
     // Game thread only.
     ActorFrame m_ActorFrame;
     NudgeRun m_Nudge;
     std::chrono::steady_clock::time_point m_LastFrameUpdate;
-    float m_FrameSeconds = 1.f / 60.f; // smoothed game-thread frame time
+    uint32_t m_LookSequence = 0; // of the last publish, never 0
     bool m_NudgeWasEnabled = false;
     bool m_AimKeyWasHeld = false;
     AimbotRun m_Aimbot;

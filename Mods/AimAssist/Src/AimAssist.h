@@ -346,6 +346,15 @@ struct AimbotSettings {
     float m_LockSpeed = 720.f; // most the tracking turns the camera, deg/s
     bool m_AutoSwitch = true; // fight tracking: a lost target doesn't end the press, the next one is picked
     float m_RetargetDelaySeconds = 0.15f; // from losing a target to looking for the next one
+    float m_Lead = 1.f; // share of the moving target's predicted turn fed forward, 0 = off
+};
+
+// Lead (fight tracking): the locked target's velocity from its foot positions over the last frames. Values only, cleared
+// on every lock; a new press starts from a fresh AimbotRun.
+struct LeadEstimate {
+    SVector3 m_Velocity; // m/s, world Z up, filtered
+    int m_Samples = 0; // since the lock or the last restart, capped
+    std::chrono::steady_clock::time_point m_LastTime; // of the last foot position used
 };
 
 // Fight tracking: at most this many targets locked in one press (the first included), so the total turn of a press stays
@@ -424,6 +433,9 @@ struct AimbotResult {
     int m_SwitchCount = 0;
     std::array<AimbotSwitch, c_AimbotMaxLocksPerPress> m_Switches {};
     int m_LostWithoutKill = 0;
+    float m_TargetSpeed = c_NotMeasured; // lead: the locked target's filtered speed, m/s, latest
+    float m_LeadTurn = 0.f; // lead: the turn fed forward last frame, deg
+    int m_LeadRestarts = 0; // lead: estimates started over after a jump, this press
 };
 
 struct AimbotStatus {
@@ -469,6 +481,7 @@ struct AimbotRun {
     uintptr_t m_TargetId = 0; // compared only, see ActorSample
     SVector3 m_TargetFoot; // last frame's
     std::chrono::steady_clock::time_point m_LostTime; // fight tracking: when the last target was lost (Waiting)
+    LeadEstimate m_Lead;
     SVector3 m_StartForward; // at the lock
     float m_LastYaw = c_NotMeasured; // last frame's camera and errors, for the turned-away check
     float m_LastPitch = c_NotMeasured;
@@ -667,6 +680,7 @@ private:
     std::atomic<float> m_AimbotLockSpeed = 720.f;
     std::atomic<bool> m_AimbotAutoSwitch = true; // like the other toggles, never saved
     std::atomic<float> m_AimbotRetargetDelay = 0.15f;
+    std::atomic<float> m_AimbotLead = 1.f;
     std::atomic<bool> m_CheckActorType = false;
     std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
     // The vertical render FOV, read on the render thread in OnDraw3D (as the probe reads it) for the game thread.

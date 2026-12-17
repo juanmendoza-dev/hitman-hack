@@ -179,6 +179,16 @@ namespace {
     constexpr int c_AimbotMaxLostWithoutKill = 3;
     constexpr float c_AimbotMinRetargetDelay = 0.f;
     constexpr float c_AimbotMaxRetargetDelay = 0.5f;
+    // Lead (fight tracking). The velocity filter's time constant, the most a target is taken to move (a faster step is a
+    // jump: teleport or animation snap, and the estimate starts over at 0), plus 2 cm of slack for a step on a short
+    // frame, the samples a fresh estimate needs before it is used, and the largest orbit factor (see StepTracking).
+    constexpr float c_LeadFilterSeconds = 0.08f;
+    constexpr float c_LeadMaxSpeed = 10.f;
+    constexpr float c_LeadJumpSlack = 0.02f;
+    constexpr int c_LeadMinSamples = 4;
+    constexpr float c_LeadMaxOrbitFactor = 2.f;
+    constexpr float c_AimbotMinLead = 0.f;
+    constexpr float c_AimbotMaxLead = 1.f;
     // Review A4: the calibration pulses turn the camera 3 to 5 deg one way, so while calibrating, and until tracking
     // first brings the head back inside 2x FOV (at most 0.5 s), the cone is at least FOV + 10 deg.
     constexpr float c_CalibrationConeMarginDeg = 10.f;
@@ -876,6 +886,30 @@ namespace {
         }
 
         return std::popcount(p_State.m_Changes);
+    }
+
+    // Lead (fight tracking), game thread. One foot position step of the locked target: metres, world Z up, p_Step finite
+    // (both positions passed IsFinite and the 2 m step check). p_Seconds since the last position used; 0 on the lock frame
+    // (same position), which adds nothing. An exponential filter (time constant c_LeadFilterSeconds) of step / time,
+    // clamped to c_LeadMaxSpeed. A step faster than that starts the estimate over at 0 (returns true).
+    bool StepLeadEstimate(LeadEstimate& p_Lead, const SVector3& p_Step, float p_Seconds) {
+        if (!(p_Seconds > 0.f)) {
+            return false;
+        }
+
+        const SVector3 s_Velocity =
+            p_Lead.m_Velocity + (p_Step / p_Seconds - p_Lead.m_Velocity) * (p_Seconds / (c_LeadFilterSeconds + p_Seconds));
+        const float s_Speed = s_Velocity.Length();
+
+        if (!(p_Step.Length() <= c_LeadMaxSpeed * p_Seconds + c_LeadJumpSlack) || !std::isfinite(s_Speed)) {
+            p_Lead.m_Velocity = SVector3();
+            p_Lead.m_Samples = 0;
+            return true;
+        }
+
+        p_Lead.m_Velocity = s_Speed > c_LeadMaxSpeed ? s_Velocity * (c_LeadMaxSpeed / s_Speed) : s_Velocity;
+        p_Lead.m_Samples = std::min(p_Lead.m_Samples + 1, c_LeadMinSamples);
+        return false;
     }
 
     // Spec: the one place the head point comes from. v1 body: the foot position plus a fixed height. Standing NPCs only:
@@ -3149,7 +3183,8 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
         m_GainCache.m_HorizontalSlot == s_Horizontal && m_GainCache.m_VerticalSlot == s_Vertical;
     s_Result.m_Settings = AimbotSettings {
         m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load(),
-        m_AimbotHardLock.load(), m_AimbotLockSpeed.load(), m_AimbotAutoSwitch.load(), m_AimbotRetargetDelay.load()
+        m_AimbotHardLock.load(), m_AimbotLockSpeed.load(), m_AimbotAutoSwitch.load(), m_AimbotRetargetDelay.load(),
+        m_AimbotLead.load()
     };
     m_Aimbot.m_Settle.m_PreviousForward = s_Pose->m_Forward;
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
@@ -3314,6 +3349,7 @@ bool AimAssist::PickTarget(
     m_Aimbot.m_TargetId = s_Choice.m_Actor->m_Id;
     m_Aimbot.m_TargetFoot = s_Choice.m_Actor->m_Foot;
     m_Aimbot.m_StartForward = p_Pose.m_Forward;
+    m_Aimbot.m_Lead = LeadEstimate { SVector3(), 0, p_Now };
 
     if (s_Result.m_Locks == 0) {
         s_Result.m_LockFrame = m_Aimbot.m_PressFrames;
@@ -3617,6 +3653,14 @@ bool AimAssist::UpdateLockedTarget(
         return false;
     }
 
+    LeadEstimate& s_Lead = m_Aimbot.m_Lead;
+
+    if (StepLeadEstimate(s_Lead, s_Step, std::chrono::duration<float>(p_Now - s_Lead.m_LastTime).count())) {
+        ++s_Result.m_LeadRestarts;
+    }
+
+    s_Lead.m_LastTime = p_Now;
+    s_Result.m_TargetSpeed = s_Lead.m_Velocity.Length();
     m_Aimbot.m_TargetFoot = s_Target.m_Foot;
     s_Status.m_Head = HeadPosition(s_Target.m_Foot, s_Settings.m_HeadHeight);
 
@@ -3864,27 +3908,64 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     m_Aimbot.m_LastUserVertical = p_Frame.m_Look.m_UserVertical;
     m_Aimbot.m_Status.m_Message = m_Aimbot.m_InDeadZone ? "on the head" : "tracking the head";
 
+    // Lead (fight tracking). Degrees per frame, yaw and pitch as the errors: how far the head's direction from the camera
+    // turns over this frame if the target keeps its velocity (the error to head + v t minus the error to the head, t =
+    // this frame's time capped at 1/30 s as the lock speed is). The camera orbits 47, so turning it 1 deg closes only
+    // rho = 1 - (camera to 47) / (camera to head) deg of the error; the feed-forward is divided by rho, at most
+    // c_LeadMaxOrbitFactor times. Assumed valid: the head, camera distances and errors of this frame (UpdateLockedTarget),
+    // the velocity (finite, clamped). The Lead slider scales it; 0 leaves the law below exactly as before.
+    const AimbotSettings& s_Settings = s_Result.m_Settings;
+    float s_LeadYaw = 0.f;
+    float s_LeadPitch = 0.f;
+
+    if (s_Settings.m_Lead > 0.f && m_Aimbot.m_Lead.m_Samples >= c_LeadMinSamples) {
+        const float s_Seconds = std::min(p_Frame.m_FrameSeconds, c_MaxSpeedFrameSeconds);
+        const std::optional<AimError> s_Ahead =
+            ComputeAimError(p_Pose, m_Aimbot.m_Status.m_Head + m_Aimbot.m_Lead.m_Velocity * s_Seconds);
+        const float s_Rho = 1.f - s_Result.m_CameraToPlayer / s_Result.m_CameraDistance;
+        const float s_Factor = s_Rho > 1.f / c_LeadMaxOrbitFactor ? 1.f / s_Rho : c_LeadMaxOrbitFactor;
+
+        if (s_Ahead) {
+            s_LeadYaw = s_Settings.m_Lead * s_Factor * WrapDegrees(s_Ahead->m_Yaw - s_ErrorYaw);
+            s_LeadPitch = s_Settings.m_Lead * s_Factor * (s_Ahead->m_Pitch - s_ErrorPitch);
+        }
+
+        if (!std::isfinite(s_LeadYaw) || !std::isfinite(s_LeadPitch)) {
+            s_LeadYaw = 0.f;
+            s_LeadPitch = 0.f;
+        }
+    }
+
     // Hard lock fix: a predictor replaces u = k e / g. The turn still on its way (the input the game took since the last
     // frame, ours and the user's applied part, by the gain) comes off the error before k: v = k (e - g c). The turn is
     // then capped at the lock speed for this frame, u = v / g, no u_ref cap. Scratch model at k = 0.4: stable at 1, 2
     // and 3 frames of lag while the real gain is up to 2.3 times the used one (k e alone rings at 0.6 and up).
-    float s_Horizontal = 0.f;
-    float s_Vertical = 0.f;
+    // Lead: v = k (e - g c + w) + w, w the lead turn above; in the dead zone only w is sent (0 without a lead), so a
+    // walking target stays on the head instead of drifting out of the zone. Scratch model (fight_model.py), Lead 1, 2
+    // frames of lag, crossing at 1.5 m/s, 10 m: miss 1.1 cm at 60 fps (11.8 without), 5.2 cm at 165 fps (4.3 without,
+    // both inside the 6 cm restart), dead-zone changes 1 in 2 s; at 4 m/s 1.3 cm (27.8 without).
+    float s_TurnYaw = s_LeadYaw;
+    float s_TurnPitch = s_LeadPitch;
 
     if (!m_Aimbot.m_InDeadZone) {
-        const AimbotSettings& s_Settings = s_Result.m_Settings;
-        const float s_TurnYaw = s_Settings.m_Strength *
-            (s_ErrorYaw - s_GainYaw * (p_Frame.m_Look.m_ConsumedHorizontal + p_Frame.m_Look.m_UserHorizontal));
-        const float s_TurnPitch = s_Settings.m_Strength *
-            (s_ErrorPitch - s_GainPitch * (p_Frame.m_Look.m_ConsumedVertical + p_Frame.m_Look.m_UserVertical));
-        const float s_Turn = std::hypot(s_TurnYaw, s_TurnPitch);
-        const float s_SpeedTurn = s_Settings.m_LockSpeed * std::min(p_Frame.m_FrameSeconds, c_MaxSpeedFrameSeconds);
-        const float s_MaxTurn = m_Aimbot.m_Verified ? s_SpeedTurn : std::min(s_SpeedTurn, c_SoftStartMaxTurnDeg);
-        const float s_Scale = s_Turn > s_MaxTurn ? s_MaxTurn / s_Turn : 1.f;
-
-        s_Horizontal = s_TurnYaw * s_Scale / s_GainYaw;
-        s_Vertical = s_TurnPitch * s_Scale / s_GainPitch;
+        s_TurnYaw = s_Settings.m_Strength *
+                (s_ErrorYaw - s_GainYaw * (p_Frame.m_Look.m_ConsumedHorizontal + p_Frame.m_Look.m_UserHorizontal) +
+                 s_LeadYaw) +
+            s_LeadYaw;
+        s_TurnPitch = s_Settings.m_Strength *
+                (s_ErrorPitch - s_GainPitch * (p_Frame.m_Look.m_ConsumedVertical + p_Frame.m_Look.m_UserVertical) +
+                 s_LeadPitch) +
+            s_LeadPitch;
     }
+
+    const float s_Turn = std::hypot(s_TurnYaw, s_TurnPitch);
+    const float s_SpeedTurn = s_Settings.m_LockSpeed * std::min(p_Frame.m_FrameSeconds, c_MaxSpeedFrameSeconds);
+    const float s_MaxTurn = m_Aimbot.m_Verified ? s_SpeedTurn : std::min(s_SpeedTurn, c_SoftStartMaxTurnDeg);
+    const float s_Scale = s_Turn > s_MaxTurn ? s_MaxTurn / s_Turn : 1.f;
+    const float s_Horizontal = s_TurnYaw * s_Scale / s_GainYaw;
+    const float s_Vertical = s_TurnPitch * s_Scale / s_GainPitch;
+
+    s_Result.m_LeadTurn = std::hypot(s_LeadYaw, s_LeadPitch) * s_Scale;
 
     const bool s_Sent = s_Horizontal != 0.f || s_Vertical != 0.f;
 
@@ -4072,6 +4153,7 @@ void AimAssist::DrawAimbotControls() {
     DrawClampedSlider(
         "Retarget delay (s)", m_AimbotRetargetDelay, c_AimbotMinRetargetDelay, c_AimbotMaxRetargetDelay, "%.2f"
     );
+    DrawClampedSlider("Lead (0 off, 1 full)", m_AimbotLead, c_AimbotMinLead, c_AimbotMaxLead, "%.2f");
     ImGui::TextUnformatted(
         s_AutoSwitch ? "Ticked: when the target dies or is lost, your mouse is free for the delay, then it locks the next"
                        " one in the cone while right mouse is held (up to 10 a press)."
@@ -4159,6 +4241,10 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
     );
     ImGui::Text("Largest look value sent in one frame: %.4g units", s_Result.m_MaxOutput);
     ImGui::Text(
+        "Lead: target speed %s, lead turn %.3f deg last frame, estimate restarted %d times (jumps)",
+        FormatMeasured(s_Result.m_TargetSpeed, " m/s").c_str(), s_Result.m_LeadTurn, s_Result.m_LeadRestarts
+    );
+    ImGui::Text(
         "Auto switch: %d targets locked this press, %d switches (%d lost without a kill)", s_Result.m_Locks,
         s_Result.m_SwitchCount, s_Result.m_LostWithoutKill
     );
@@ -4206,9 +4292,13 @@ void AimAssist::LogAimbot() {
     );
     Logger::Info(
         "[AimAssist] settings: FOV {:.1f} deg, range {:.0f} m, strength {:.2f}, head height {:.2f} m, hard lock {}, "
-        "lock speed {:.0f} deg/s",
+        "lock speed {:.0f} deg/s, lead {:.2f}",
         s_Settings.m_FovDeg, s_Settings.m_Range, s_Settings.m_Strength, s_Settings.m_HeadHeight,
-        s_Settings.m_HardLock ? "on" : "off", s_Settings.m_LockSpeed
+        s_Settings.m_HardLock ? "on" : "off", s_Settings.m_LockSpeed, s_Settings.m_Lead
+    );
+    Logger::Info(
+        "[AimAssist] lead: target speed {}, lead turn {:.3f} deg last frame, estimate restarted {} times (jumps)",
+        FormatMeasured(s_Result.m_TargetSpeed, " m/s"), s_Result.m_LeadTurn, s_Result.m_LeadRestarts
     );
     Logger::Info(
         "[AimAssist] names {} / {}, u_ref {}, {:.3f} s since the press",

@@ -1778,8 +1778,9 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
 
 // Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.
 void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
-    // Review A6: for the aimbot's settle, trace and gain cache. Stale while F11 hides the SDK UI (no OnDraw3D then).
-    m_RenderFovYDeg.store(ReadRenderFovYDeg().value_or(c_NotMeasured));
+    // Review A6: for the aimbot's settle, trace and gain cache, so only read while the aimbot is ticked. Stale while
+    // F11 hides the SDK UI (no OnDraw3D then).
+    m_RenderFovYDeg.store(m_AimbotEnabled.load() ? ReadRenderFovYDeg().value_or(c_NotMeasured) : c_NotMeasured);
 
     DrawEspBoxes(p_Renderer);
     DrawNudgeMarker(p_Renderer);

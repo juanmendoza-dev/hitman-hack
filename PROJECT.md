@@ -123,6 +123,7 @@ Open decisions and next steps:
    five Lows). The nudge ran fine in-game anyway. Aimbot v1 spec approved (`docs/specs/aimbot.md`, user answers at
    its end, includes a target-filter UI option). Next: Agent 1 builds it on branch `aimbot` (prompt
    `docs/handoff-prompts/agent-1-aimbot.md`), then Agent 2 reviews, then install and test.
+   Update: Agent 1 built it (branch `aimbot`, `1d783e49..3585b1ee`, report `docs/reviews/aimbot-impl.md`). Agent 2 prompt: `docs/handoff-prompts/agent-2-aimbot.md`.
 
 ## Environment (as of 2026-12-16)
 

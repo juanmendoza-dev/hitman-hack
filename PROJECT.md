@@ -131,6 +131,8 @@ Open decisions and next steps:
 
 11. 2026-12-17: bone probe built (branch `bonememprobe`), Agent 2 reviewed (`docs/reviews/bone-probe.md`: OK, 1 Medium GetBoneID lock, 6 Low), installed and run by the user on two NPCs (log `docs/logs/2026-12-17-boneprobe-ZHMModLoader.log`). Chain passes steps 1 to 8, n = 231, array is per NPC and live, `GetBoneID("head")` = 7. Index 7 is not confirmed as the head and NPC 2's index 7 looks different from NPC 1's. No dead NPC dumped. Do not use the SDK mod list OK button: unloading aimassist crashed the game. Pass 2 research prompt (head index, parent table, root frame): `docs/handoff-prompts/agent-1-bone-index-research.md`.
 
+12. 2026-12-17: pass 2 research done (`docs/specs/bone-head-index-research.md`): head index via per-NPC hash map at `bd+0x128`, parent table `bd+0x78/+0x80`, game rotates by the conjugate quaternion. Static only, unrun. Probe v2 prompt: `docs/handoff-prompts/agent-1-bone-probe-v2.md` (branch `bonememprobe2`, then Agent 2 review, then user test, then ESP and head aim).
+
 ## Environment (as of 2026-12-16)
 
 - OS: Windows 11. Editor: VS Code. Compiler: Visual Studio 2026 Community (MSVC 14.50, Windows SDK 10.0.26100).

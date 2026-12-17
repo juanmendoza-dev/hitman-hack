@@ -436,6 +436,14 @@ struct AimbotResult {
     float m_TargetSpeed = c_NotMeasured; // lead: the locked target's filtered speed, m/s, latest
     float m_LeadTurn = 0.f; // lead: the turn fed forward last frame, deg
     int m_LeadRestarts = 0; // lead: estimates started over after a jump, this press
+    // Cost of UpdateAimbot on the game thread during this press (steady_clock, QueryPerformanceCounter on MSVC), up to the
+    // status publish; actor passes (CollectActors, at most 500 entries each) made by the lock and the waiting search.
+    float m_FrameMicros = 0.f; // last frame
+    float m_MaxFrameMicros = 0.f;
+    double m_TotalMicros = 0.0;
+    int m_TimedFrames = 0;
+    int m_ActorPasses = 0;
+    int m_ActorsInRange = 0; // alive actors within range at the last pass
 };
 
 struct AimbotStatus {

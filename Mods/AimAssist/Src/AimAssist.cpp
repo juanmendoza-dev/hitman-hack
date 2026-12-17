@@ -3077,6 +3077,7 @@ DEFINE_ZHM_PLUGIN(AimAssist);
 // Game thread, every frame update. Mirrors UpdateNudge: stops first; a press only starts with the toggle already on
 // and the SDK UI not focused. A new scene drops the cached gain whether or not the aimbot is on.
 void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
+    const auto s_CostStart = std::chrono::steady_clock::now();
     const bool s_Enabled = m_AimbotEnabled.load();
     const bool s_Held = p_Frame.m_AimKey.m_Held;
     const bool s_Pressed = s_Enabled && m_AimbotWasEnabled && p_Frame.m_AimKey.m_Pressed;
@@ -3127,7 +3128,20 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
         m_Aimbot.m_Status.m_HasTarget = false;
     }
 
-    PublishAimbotStatus(s_WasActive || IsAimbotActive(m_Aimbot.m_Status.m_Phase), p_Frame.m_Now);
+    const bool s_InPress = s_WasActive || IsAimbotActive(m_Aimbot.m_Status.m_Phase);
+
+    if (s_InPress) {
+        AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+        const float s_Micros =
+            std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - s_CostStart).count();
+
+        s_Result.m_FrameMicros = s_Micros;
+        s_Result.m_MaxFrameMicros = std::max(s_Result.m_MaxFrameMicros, s_Micros);
+        s_Result.m_TotalMicros += s_Micros;
+        ++s_Result.m_TimedFrames;
+    }
+
+    PublishAimbotStatus(s_InPress, p_Frame.m_Now);
 }
 
 // Game thread. The checks the nudge test makes at a press, then the settle wait (skipped with a cached gain).
@@ -3319,6 +3333,8 @@ bool AimAssist::PickTarget(
     AimbotResult& s_Result = s_Status.m_Result;
 
     CollectActors(s_Result.m_Settings.m_Range, m_ActorFrame);
+    ++s_Result.m_ActorPasses;
+    s_Result.m_ActorsInRange = static_cast<int>(m_ActorFrame.m_Count);
 
     const char* s_Problem = m_ActorFrame.m_Problem;
     TargetChoice s_Choice;
@@ -4245,6 +4261,13 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         FormatMeasured(s_Result.m_TargetSpeed, " m/s").c_str(), s_Result.m_LeadTurn, s_Result.m_LeadRestarts
     );
     ImGui::Text(
+        "Aimbot cost per frame: last %.1f us, largest %.1f us, average %.1f us over %d frames; %d actor passes, %d alive "
+        "in range at the last",
+        s_Result.m_FrameMicros, s_Result.m_MaxFrameMicros,
+        s_Result.m_TimedFrames > 0 ? s_Result.m_TotalMicros / s_Result.m_TimedFrames : 0.0, s_Result.m_TimedFrames,
+        s_Result.m_ActorPasses, s_Result.m_ActorsInRange
+    );
+    ImGui::Text(
         "Auto switch: %d targets locked this press, %d switches (%d lost without a kill)", s_Result.m_Locks,
         s_Result.m_SwitchCount, s_Result.m_LostWithoutKill
     );
@@ -4299,6 +4322,13 @@ void AimAssist::LogAimbot() {
     Logger::Info(
         "[AimAssist] lead: target speed {}, lead turn {:.3f} deg last frame, estimate restarted {} times (jumps)",
         FormatMeasured(s_Result.m_TargetSpeed, " m/s"), s_Result.m_LeadTurn, s_Result.m_LeadRestarts
+    );
+    Logger::Info(
+        "[AimAssist] aimbot cost per frame: last {:.1f} us, largest {:.1f} us, average {:.1f} us over {} frames; {} "
+        "actor passes, {} alive in range at the last",
+        s_Result.m_FrameMicros, s_Result.m_MaxFrameMicros,
+        s_Result.m_TimedFrames > 0 ? s_Result.m_TotalMicros / s_Result.m_TimedFrames : 0.0, s_Result.m_TimedFrames,
+        s_Result.m_ActorPasses, s_Result.m_ActorsInRange
     );
     Logger::Info(
         "[AimAssist] names {} / {}, u_ref {}, {:.3f} s since the press",

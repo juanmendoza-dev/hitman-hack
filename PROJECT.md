@@ -133,6 +133,8 @@ Open decisions and next steps:
 
 12. 2026-12-17: pass 2 research done (`docs/specs/bone-head-index-research.md`): head index via per-NPC hash map at `bd+0x128`, parent table `bd+0x78/+0x80`, game rotates by the conjugate quaternion. Static only, unrun. Probe v2 prompt: `docs/handoff-prompts/agent-1-bone-probe-v2.md` (branch `bonememprobe2`, then Agent 2 review, then user test, then ESP and head aim).
 
+13. 2026-12-17 idea parked, user wants it: **spinbot / helicopter**. 47's own player model spins (internal, CSGO-style), not the camera. Offline only, so it fits the ground rules, but it is cosmetic in Hitman: NPC detection doesn't use model yaw, and wall-peeking is ESP, not spinning. Needs a research task first (read-only): how 47's model rotation is stored, whether the game rewrites it every frame, and whether the camera, aim and the aimbot hard lock depend on it. Then a spec. Agent 2 needed (writes to game memory). Open design points: spin must pause while the aimbot is locked, and the camera must not follow the spin. Start after probe v2, bone ESP and head aim.
+
 ## Environment (as of 2026-12-16)
 
 - OS: Windows 11. Editor: VS Code. Compiler: Visual Studio 2026 Community (MSVC 14.50, Windows SDK 10.0.26100).

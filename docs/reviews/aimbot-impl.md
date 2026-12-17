@@ -14,7 +14,7 @@ view off while locked), the faster lock-on, the model numbers before and after, 
 value other than the user's, and a new test script (13.10). Where sections 1 to 12 disagree with it, section 13 is the
 current build.
 
-**Update 2026-12-17 (fight tracking):** section 14 covers `4827dc27..83063d98` on branch `aimtune`: the diagnosis of
+**Update 2026-12-17 (fight tracking):** section 14 covers `4827dc27..8ee256b1` on branch `aimtune`: the diagnosis of
 the ten-NPC fight, auto switch after a kill, lead for moving targets, a cost readout, and test script 14.13. Where
 sections 1 to 13 disagree with it, section 14 is the current build.
 
@@ -1277,8 +1277,8 @@ follow the mouse. H4 and H5: the mouse is back at once. H6 behaves like the old 
 
 Date: 2026-12-17. Prompt: `docs/handoff-prompts/agent-1-aimbot-tracking.md` (after the user's ten-NPC fight). SDK
 worktree `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-aimtune`, branch `aimtune` off `aimbot` at `4827dc27`.
-Commits `4827dc27..83063d98`: 6 commits, all signed (`G`), local only, not pushed, not installed. Every commit built
-with `BUILD OK` and zero `warning C`. Diff: `AimAssist.cpp` and `AimAssist.h` only, +466 / −60. `dumpbin /imports`:
+Commits `4827dc27..8ee256b1`: 7 commits, all signed (`G`), local only, not pushed, not installed. Every commit built
+with `BUILD OK` and zero `warning C`. Diff: `AimAssist.cpp` and `AimAssist.h` only, +468 / −60. `dumpbin /imports`:
 still only `ZHMModSDK.dll` and `kernel32.dll`, no input, hook or raw-input API. Nothing ran in the game. Install steps
 are unchanged (section 9), with the DLL from the worktree:
 `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-aimtune\_build\x64-Release\Mods\AimAssist\AimAssist.dll`.
@@ -1369,12 +1369,13 @@ fights: an NPC walked out of the 50 m range before its turn.
 
 | Commit | What |
 |---|---|
-| `762690da` | Auto switch: a lost target (died, gone, out of range, too close, left the cone) doesn't end the press. The output is cleared, the press waits, then locks the next target after the retarget delay. Per-target state starts over and the gain is kept. Caps: 10 targets per press, 3 lost without a kill. |
+| `762690da` | Auto switch: a lost target (died, gone, out of range, too close, left the cone) doesn't end the press. The output is cleared, the press waits, then locks the next target after the retarget delay. Per-target state starts over and the gain is kept. Caps: 10 targets per press, 3 lost without a kill (narrowed in `8ee256b1`). |
 | `a73fa10e` | "Auto switch target" tickbox (on by default, not saved), "Retarget delay (s)" slider (0 to 0.5, default 0.15). Window and dump list each switch, its reason, and the time to the next lock. |
 | `b00aed99` | Lead: the locked target's velocity from its foot positions, fed forward with the orbit factor. "Lead (0 off, 1 full)" slider, default 1. Lead 0 is exactly the old law. |
 | `842767cf` | Cost readout: microseconds of `UpdateAimbot` per frame (last, largest, average) and actor passes this press. |
 | `cea14062` | Fix found while modelling: a 3-frame hold after a re-lock (14.3). |
 | `83063d98` | Unused parameter removed. |
+| `8ee256b1` | Fix found in review: a target that left the actor list no longer counts toward the 3-loss cap (below). |
 
 ### 14.3 Auto switch (`LoseTarget`, `StepWaiting`, `PickTarget`, `RelockTarget`)
 
@@ -1420,7 +1421,10 @@ fights: an NPC walked out of the 50 m range before its turn.
 - **Caps per press** (so a bug can't keep turning the camera):
   - At most **10 targets** per press, the first included. Each has the 2x FOV + 20 deg turn cap, so a press turns at
     most 10 × (2 FOV + 20) deg.
-  - At most **3 losses that weren't kills** (gone, range, too close, cone).
+  - At most **3 losses of a target still alive**: out of range, out of the cone, too close, or a 2 m step. A death
+    doesn't count, and neither does a target that left the actor list. Nobody has checked whether a corpse stays in
+    `m_activatedActors` with `IsAlive` false. If corpses leave it, every kill reads "target gone", and counting those
+    would end a fight after 3 kills (`8ee256b1`). The window and dump call these "lost while still alive".
   - Either cap stops the press with the reason and "let go and press again".
   - There is no "3 s without a kill" rule: it would end a normal long lock on one walking NPC, a regression for
     single targets.
@@ -1470,6 +1474,9 @@ Conventions: metres, seconds, world Z up; angles in degrees, yaw and pitch as th
   times in 2.7 s. At 1 it switches once.
 
 ### 14.5 Model numbers, old against new (`fight_model.py`, `exp2.py` to `exp5.py`, scratch, not committed)
+
+All tables come from the as-built configuration: the lead runs in the dead zone and the turned-away check is
+unchanged. An earlier run took the feed-forward out of that check; it gave identical numbers in every table.
 
 **Single target, standing:** identical with Lead 0 and 1, since the velocity is 0. Miss 0.6 to 1.9 cm, same overshoot,
 same dead-zone entries. With ±1 cm of noise a frame on the foot position: 1.4 / 2.4 cm (Lead 0) against 1.0 to 1.3 /
@@ -1561,7 +1568,8 @@ From the code (no game run). Calls per game frame while right mouse is held:
   press. It is the same state, with nothing sent and the mouse free. Auto switch off keeps the old rule.
 - **Switch reasons include "too close" and "moved over 2 m in a frame"** besides died, vanished, range and cone. They
   were the v1 stops in the same family.
-- **Per-press cap:** 10 targets and 3 losses without a kill. No time cap (see 14.3).
+- **Per-press cap:** 10 targets and 3 losses of a live target. A target that left the actor list isn't counted. No
+  time cap (see 14.3).
 - **Re-lock hold:** 3 frames, not asked for (14.3).
 - **The soft start is re-armed on every re-lock**, as the prompt says. With continuous fire it stays at 1 deg a frame
   for up to 1 s after each shot (recoil restart), as on a fresh press: 165 deg/s at 165 fps, 60 deg/s at 60 fps.
@@ -1577,7 +1585,7 @@ From the code (no game run). Calls per game frame while right mouse is held:
 | Target dies the frame right mouse is released | `FindStopReason` runs first: "stopped: right mouse released" |
 | Two targets die in one frame | Only the locked one matters. The other is dead, so it can't be picked |
 | Next candidate behind the camera, or at the cone's edge | Behind: never a candidate (angle ≤ FOV). At the edge: picked and turned to as on a press, with the cone check at 2x FOV |
-| Actor array shrinks while locked | `ReadLockedTarget` loops to the current size. Target not found: "target gone", then a switch |
+| Actor array shrinks while locked | `ReadLockedTarget` loops to the current size. Target not found: "target gone", then a switch (not counted toward the 3-loss cap) |
 | Scene unload mid-switch | The hook clears the output. Next frame: "stopped: scene cleared" (Waiting is active, so the immediate stops apply) |
 | User moves the mouse during the delay | The view follows it (nothing published). On the re-lock the hard lock takes over again, with the 3-frame hold |
 | Ten candidates in the cone | One pass. Smallest angle wins, ties go to the nearer |
@@ -1643,9 +1651,14 @@ From the code (no game run). Calls per game frame while right mouse is held:
   - Expect: "stopped: target died", with no jump to another (the old behaviour). Tick it again.
 - **F8. Release during the pause.** Kill, then let go during the pause.
   - Expect: "stopped: right mouse released", no lock.
-- **F9. A real fight.** Start one (guards shooting back), hold right mouse and fight 10 to 20 s, then dump.
+- **F9. A real fight.** Start one (guards shooting back) and hold right mouse.
+  - The dump holds only the last press, and the next press overwrites it. A stopped status stays until the next
+    press.
+  - So after any stop you didn't cause: let go, press Esc, then Insert, then **Dump aimbot result to log**, before
+    you press again.
   - Note every "stopped: ..." reason and whether the next press twitched (the cache note says "dropped: ...").
   - That answers 14.1 point 4: does being shot trip a stop?
+  - The trace keeps only the first 512 frames of a press: about 3 s at 165 fps, 8.5 s at 60 fps.
 - **F10. Cost.** In F4 or F9, note "Aimbot cost per frame" (last, largest, average µs) and the frame rate with
   Aimbot ticked and unticked.
 
@@ -1663,6 +1676,7 @@ What to paste back for each step (`[AimAssist]` lines of the dump):
 | You see | Meaning |
 |---|---|
 | F2: no switch after the kill, status "tracking" on the corpse | `IsAlive` stays true after death. Report the dump |
+| F2 / F4: the switch reason after each kill is "target gone (no longer in the actor list)" instead of "target died" | Corpses leave the actor list. It still switches, and the cap ignores it. Report it: it answers an open question |
 | F2: switch to an NPC far off the crosshair | Expected only if none is nearer the crosshair inside the cone (no line of sight: it can be behind a wall) |
 | "turned the wrong way at the start" or "gain no longer fits" right after a switch | The 3-frame hold is too short for the real lag. Report the dump and trace |
 | F5: Lead 1 jumpier than Lead 0 | Root motion isn't smooth (14.12). Use Lead 0 and report |

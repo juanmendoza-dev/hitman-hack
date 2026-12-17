@@ -14,6 +14,10 @@ view off while locked), the faster lock-on, the model numbers before and after, 
 value other than the user's, and a new test script (13.10). Where sections 1 to 12 disagree with it, section 13 is the
 current build.
 
+**Update 2026-12-17 (fight tracking):** section 14 covers `4827dc27..83063d98` on branch `aimtune`: the diagnosis of
+the ten-NPC fight, auto switch after a kill, lead for moving targets, a cost readout, and test script 14.13. Where
+sections 1 to 13 disagree with it, section 14 is the current build.
+
 ## 1. Built / not built
 
 **Built.** Branch `aimbot` at `3585b1ee`, preset `x64-Release`, incremental build.
@@ -1268,3 +1272,407 @@ What to report:
 
 **Pass:** steps 0, 1 and 2b of section 11 as before. H1 and H2 faster than the first test. H3: the view doesn't
 follow the mouse. H4 and H5: the mouse is back at once. H6 behaves like the old build. H7 to H12 as described.
+
+## 14. Fight tracking
+
+Date: 2026-12-17. Prompt: `docs/handoff-prompts/agent-1-aimbot-tracking.md` (after the user's ten-NPC fight). SDK
+worktree `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-aimtune`, branch `aimtune` off `aimbot` at `4827dc27`.
+Commits `4827dc27..83063d98`: 6 commits, all signed (`G`), local only, not pushed, not installed. Every commit built
+with `BUILD OK` and zero `warning C`. Diff: `AimAssist.cpp` and `AimAssist.h` only, +466 / −60. `dumpbin /imports`:
+still only `ZHMModSDK.dll` and `kernel32.dll`, no input, hook or raw-input API. Nothing ran in the game. Install steps
+are unchanged (section 9), with the DLL from the worktree:
+`C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-aimtune\_build\x64-Release\Mods\AimAssist\AimAssist.dll`.
+
+Setup note: the new worktree had no submodules, so its first build failed. I cloned them from the main clone's local
+copies. Doing that, `git config submodule.*.url` wrote local paths into the **shared** `.git/config` of the main clone,
+because worktrees share one config. I set the three URLs back to the GitHub ones from `.gitmodules` right after.
+Nothing else in the main clone was touched, and no branch was switched or built there.
+
+### 14.1 Diagnosis (before any change)
+
+**1. What ends a press in `4827dc27`, and what the window shows.** Every stop goes through `StopAimbot`. It clears
+the output, so the user's mouse comes back, and sets the phase to Stopped. After that, `UpdateAimbot` locks again only
+on a new press edge (release, then press).
+
+| Ends the press | Status | Drops the gain cache |
+|---|---|---|
+| Right mouse released, Aimbot unticked, End, SDK panel focus, frame gap over 100 ms (pause, menu, load), scene clear | "stopped: ..." | Only the scene clear |
+| No player, camera not usable, camera over 10 m from 47, camera moved over 1 m or turned more than the input explains | "stopped: ..." | no |
+| **Target died** (`IsAlive` false) | "stopped: target died" | no |
+| Target gone (not in the actor list, or moved over 2 m in a frame), out of range, too close, outside 2x FOV | "stopped: target ..." | no |
+| Total turn over 2x FOV + 20 deg since the lock | "stopped: total turn ..." | no |
+| Turned away 6 frames, view shaking, progress "not consumed" / "gain no longer fits", soft start "turned the wrong way", render FOV differs from the cache's | "stopped: ..." | **yes**, so the next press twitches (calibration) |
+| Calibration pulse not consumed | "stopped: look input not consumed" | (nothing cached) |
+
+**Killing the locked NPC ends the lock until the user lets go and presses again.** In a fight, every kill costs a
+release, a press and 47's aim-in again. Meanwhile the cyan x stays on the corpse until the release.
+
+**2. Moving targets, `4827dc27` law (lead 0), cached lock 5 deg off, 2 frames of lag.** Steady error = mean from 1 s
+after the lock; t1 = lock to within 1 deg.
+
+| Target | 60 fps: steady error, t1 | 165 fps: steady error, t1 |
+|---|---|---|
+| Crossing 1.5 m/s, 10 m | 0.47 deg = 12.0 cm, 167 ms | 0.17 deg = 4.3 cm, 48 ms |
+| Crossing 1.5 m/s, 30 m | 0.17 deg = 9.9 cm, 117 ms | 0.06 deg = 3.6 cm, 36 ms |
+| Crossing 4 m/s, 10 m | 0.91 deg = 27.8 cm, 1483 ms; total-turn stop at 2.5 s | 0.33 deg = 10.0 cm, 61 ms; total-turn stop at 2.4 s |
+| Crossing 4 m/s, 30 m | 0.42 deg = 26.0 cm, 133 ms | 0.15 deg = 9.4 cm, 42 ms |
+| Approaching 1.5 / 4 m/s, 10 m | 0.21 / 0.37 deg = 3.7 / 4.6 cm | 0.19 / 0.28 deg = 3.7 / 3.9 cm |
+| Approaching 1.5 / 4 m/s, 30 m | 0.07 / 0.09 deg = 3.3 / 4.0 cm | 0.07 / 0.08 deg = 3.5 / 3.9 cm |
+
+The known tracking lag: with no prediction, the law trails a target turning ω deg per frame by roughly
+ω (1/k + 1) ≈ 3.5 ω at k = 0.4. So the error grows with speed and with the frame time.
+
+- At 60 fps a **running** NPC is followed 26 to 28 cm behind, which is off the head (a head is about 20 to 25 cm tall,
+  15 cm wide).
+- A walking NPC at 60 fps sits about 12 cm behind, at the edge of the head.
+- Approaching NPCs barely turn, so they don't lag.
+
+**3. Ten NPCs** (`fight.py`, 30 random fights per row).
+
+- Setup: 8 to 25 m away. 4 stand, 4 walk at 1.5 m/s and 2 run at 4 m/s, in random directions. Each dies 0.4 s after
+  it is locked.
+- The user's release-to-press time is an assumption: 0.3 s or 0.6 s. Each press re-runs the aim-in (look gain 30%
+  high for 0.3 s).
+- If no NPC is inside the 15 deg cone, the user turns toward the nearest at 90 deg/s, which is also an assumption.
+- Two spreads: inside ±12 deg of the crosshair, and inside ±40 deg (needs more of the user's own turning).
+
+| Spread, fps | Build | All ten dead (median / max) | Presses | User's own turning | On the head (≤ 7 cm) at the kill |
+|---|---|---|---|---|---|
+| ±12 deg, 60 | `4827dc27`, re-press 0.3 s | 7.17 / 8.47 s | 10 | 0.77 s | 61% |
+| ±12 deg, 60 | `4827dc27`, re-press 0.6 s | 10.08 / 11.00 s (2 of 30 unfinished in 20 s) | 10 | 2.00 s | 65% |
+| ±12 deg, 60 | new, Lead 0 | 5.82 / 7.05 s | 1 | 0.51 s | 60% |
+| ±12 deg, 60 | **new, Lead 1 (default)** | **5.60 / 7.03 s** | **1** | 0.48 s | **90%** |
+| ±12 deg, 165 | `4827dc27`, re-press 0.3 s | 6.99 / 8.15 s | 10 | 0.71 s | 96% |
+| ±12 deg, 165 | **new, Lead 1** | **5.73 / 6.99 s** | **1** | 0.50 s | **100%** |
+| ±40 deg, 60 | `4827dc27`, re-press 0.3 s | 7.30 / 9.37 s | 10 | 1.02 s | 62% |
+| ±40 deg, 60 | **new, Lead 1** | **6.15 / 7.25 s** | **1** | 0.82 s | **88%** |
+| ±40 deg, 165 | `4827dc27`, re-press 0.3 s | 7.08 / 9.18 s | 10 | 0.99 s | 94% |
+| ±40 deg, 165 | **new, Lead 1** | **6.11 / 7.22 s** | **1** | 0.81 s | **100%** |
+
+The new build's floor is 10 × (0.4 s kill + 0.15 s retarget delay) = 5.5 s. The bigger difference is one press
+instead of ten, with no pause the user has to notice. "User's own turning" is the time the model's user spends
+turning to an NPC outside the cone. The aimbot only takes NPCs inside the cone, in both builds. The unfinished
+fights: an NPC walked out of the 50 m range before its turn.
+
+**4. Verdict: the hypothesis is right, with a second cause.**
+
+- The stop after a kill makes "it doesn't follow through": one target per press.
+- Second cause: at 60 fps, moving NPCs are followed 12 cm (walking) to 28 cm (running) behind. Combat NPCs run, so
+  "not locking onto the head" in a fight is partly this lag, not only the head height. At 165 fps the lag is 4 to
+  10 cm.
+- A third cause is possible but **not confirmed** (no dump from the fight). Being shot may kick 47's camera, and that
+  could trip a stop that drops the cache. The next press would then twitch (recalibrate), which would read as
+  "horrible smoothing". Test F9 asks for the stop reasons to settle it.
+- The scope didn't change: both causes are what the prompt asked to fix.
+
+### 14.2 What changed
+
+| Commit | What |
+|---|---|
+| `762690da` | Auto switch: a lost target (died, gone, out of range, too close, left the cone) doesn't end the press. The output is cleared, the press waits, then locks the next target after the retarget delay. Per-target state starts over and the gain is kept. Caps: 10 targets per press, 3 lost without a kill. |
+| `a73fa10e` | "Auto switch target" tickbox (on by default, not saved), "Retarget delay (s)" slider (0 to 0.5, default 0.15). Window and dump list each switch, its reason, and the time to the next lock. |
+| `b00aed99` | Lead: the locked target's velocity from its foot positions, fed forward with the orbit factor. "Lead (0 off, 1 full)" slider, default 1. Lead 0 is exactly the old law. |
+| `842767cf` | Cost readout: microseconds of `UpdateAimbot` per frame (last, largest, average) and actor passes this press. |
+| `cea14062` | Fix found while modelling: a 3-frame hold after a re-lock (14.3). |
+| `83063d98` | Unused parameter removed. |
+
+### 14.3 Auto switch (`LoseTarget`, `StepWaiting`, `PickTarget`, `RelockTarget`)
+
+- **Switch reasons:** the target died (`IsAlive` false), is gone (not in the actor list, or moved over 2 m in a
+  frame), is out of range, is too close (under 1.5 m from 47, or between the camera and 47), or left 2x the FOV cone.
+  These are exactly the v1 losses that used to stop the press.
+- **Everything else still stops the press**, as before: release, untick, End, panel focus, pause, scene clear, no
+  player or camera, camera far or jumped, total turn, turned away, shaking, the progress checks, the soft start, the
+  FOV mismatch.
+- **Waiting** (new phase, counted as "active", so every immediate stop and End apply):
+  - On the loss, `ClearLookOutput()` runs, so from the next detour call the game gets the user's own value.
+  - The x disappears, and the stored target id is set to 0.
+  - Nothing is published while waiting.
+  - After the retarget delay (time since the loss), each frame makes one `CollectActors` pass (bounded, at most 500
+    entries) and runs `ChooseTarget`, the press's own rule: alive, in range, inside the FOV cone, smallest angle,
+    ties go to the nearer.
+  - A corpse is never picked again (`CollectActors` keeps only `IsAlive()` actors). The lost target is outside the
+    rule (out of the cone, out of range, too close) unless it was "gone" and came back.
+  - No candidate: the status reads "waiting, no target yet, your mouse is free", and it looks again next frame.
+- **No flicker between live targets:** a live, valid target is never replaced. Switching happens only after a loss.
+- **Re-lock** (`RelockTarget`):
+  - The gain this press used, cached or measured, is kept. There is no second calibration.
+  - Starts over as on a fresh lock:
+    - the total-turn reference (so each target gets its own 2x FOV + 20 deg);
+    - the camera-jump history;
+    - the turned-away count, the sign changes and the dead zone;
+    - the last errors and inputs;
+    - the progress window (a 10-frame first window);
+    - the soft start (1 deg a frame until the camera is seen turning as expected);
+    - the wide cone (off);
+    - the lead estimate.
+  - Kept for the whole press: the press time, the aim-in watch, the settings, the shot count, the press-level
+    timings.
+- **Re-lock hold (`cea14062`):**
+  - The user's mouse is free while waiting. What it sent just before the re-lock still turns the camera 1 to 2 frames
+    later (the measured lag).
+  - Neither the soft start nor the progress window counts that turn. In the model, a flick during the delay read as a
+    wrong gain: up to 12 "turned the wrong way" / "gain no longer fits" stops in 40 fights at 165 fps with 3 frames
+    of lag. Both stops drop the cache.
+  - So for 3 tracking frames after a re-lock, both restart from the current pose and the forward camera-jump check is
+    off (the 1 m position jump is still checked).
+  - Model: 0 such stops in all 480 fights of `exp5.py` (60/165 fps, 2/3 frames of lag, flicks 0.5 to 3 deg a frame).
+- **Caps per press** (so a bug can't keep turning the camera):
+  - At most **10 targets** per press, the first included. Each has the 2x FOV + 20 deg turn cap, so a press turns at
+    most 10 × (2 FOV + 20) deg.
+  - At most **3 losses that weren't kills** (gone, range, too close, cone).
+  - Either cap stops the press with the reason and "let go and press again".
+  - There is no "3 s without a kill" rule: it would end a normal long lock on one walking NPC, a regression for
+    single targets.
+- **Lost while calibrating** (the first press of a scene, about 0.1 to 0.2 s): the press stops as before. The gain
+  isn't known yet, so there is nothing to track the next one with.
+- **No target at the press** (auto switch on): the press waits instead of stopping with "no target". The first lock
+  then goes through `LockTarget` as before (cached gain, or calibration).
+- **Auto switch off:** exactly the v1 rule, including "stopped, no target" at the press.
+- **Status and dump:**
+  - "Auto switch: N targets locked this press, M switches (K lost without a kill)".
+  - One line per switch: reason, time since the press, next lock time and "x s after the loss".
+  - The trace's phase column shows "waiting".
+  - The press-level timings stay for the first target ("from the press": lock, within 1 deg, on the head, soft start
+    over). The "locked ... off the crosshair" line and the candidate count show the latest lock.
+
+### 14.4 Lead (`StepLeadEstimate`, `StepTracking`)
+
+Conventions: metres, seconds, world Z up; angles in degrees, yaw and pitch as the aim errors (section 3).
+
+- **Velocity:**
+  - Every frame `UpdateLockedTarget` already reads the target's foot position through `ReadLockedTarget`, so no new
+    game call is needed.
+  - The step since the last frame, over the time since the last frame, feeds an exponential filter (time constant
+    0.08 s), clamped to 10 m/s.
+  - Kept: one velocity, a sample count and a time. Values only, reset on every lock. A new press starts from a fresh
+    run.
+  - The lock frame adds nothing (zero time).
+  - The lead is used once 4 samples are in.
+- **Jump rule:** a step longer than 10 m/s × the frame time + 2 cm (teleport, animation snap) starts the estimate over
+  at 0, and it is counted ("estimate restarted N times"). A step over 2 m is "target gone", as before (now a switch).
+- **Turn fed forward, per frame:**
+  - w = (error to head + v·t) − (error to head), with t = this frame's time capped at 1/30 s, as the lock speed is.
+  - This is the head's direction from the current camera, not a difference of angles across frames, so it doesn't
+    depend on our own turn.
+  - The camera orbits 47, so turning it by 1 deg closes only ρ = 1 − (camera to 47) / (camera to head) deg of the
+    error. w is divided by ρ, at most ×2. Without this the feed-forward fell short, and the dead zone switched 17 to 64
+    times in 2 s at 165 fps.
+  - w is scaled by the Lead slider. A non-finite w is set to 0.
+- **Law:** v = k (e − g c + w) + w (was v = k (e − g c)). With Lead 0, w = 0 and the law is the old one exactly.
+- **Dead zone:** inside the zone only w is sent, which is 0 without a lead, as before. A walking target then stays
+  inside the zone instead of drifting out of it each cycle. Gating the lead off in the zone was worse: 26 to 136
+  zone changes in 2.7 s.
+- **Turned-away check:** unchanged (the feed-forward is not taken out). In the model, walk-then-stop, walk-then-reverse,
+  run-then-stop and run-then-reverse at 1 to 3 frames of lag never tripped it or any other stop. Only the by-design
+  total-turn stop fired, on the 10 m crossing runner.
+- **Default Lead 1.** Lead 0.75 leaves the orbit-corrected feed-forward short, and the dead zone switches 10 to 57
+  times in 2.7 s. At 1 it switches once.
+
+### 14.5 Model numbers, old against new (`fight_model.py`, `exp2.py` to `exp5.py`, scratch, not committed)
+
+**Single target, standing:** identical with Lead 0 and 1, since the velocity is 0. Miss 0.6 to 1.9 cm, same overshoot,
+same dead-zone entries. With ±1 cm of noise a frame on the foot position: 1.4 / 2.4 cm (Lead 0) against 1.0 to 1.3 /
+2.1 to 2.4 cm (Lead 1, mean / max).
+
+**Walking and running target:**
+
+| Target, lag 2 frames | Lead 0 (`4827dc27` law) | Lead 1 |
+|---|---|---|
+| Crossing 1.5 m/s, 10 m, 60 fps | 0.47 deg = 12.0 cm | 0.05 deg = 1.3 cm |
+| Crossing 1.5 m/s, 10 m, 165 fps | 0.17 deg = 4.3 cm | 0.21 deg = 5.2 cm (inside the 6 cm restart, 1 dead-zone change) |
+| Crossing 1.5 m/s, 30 m, 60 / 165 fps | 9.9 / 3.6 cm | 3.0 / 1.5 cm |
+| Crossing 4 m/s, 10 m, 60 / 165 fps | 27.8 / 10.0 cm | 1.3 / 1.4 cm |
+| Crossing 4 m/s, 30 m, 60 / 165 fps | 26.0 / 9.4 cm | 2.9 / 4.6 cm |
+| Approaching 1.5 to 4 m/s | 3.3 to 4.6 cm | 0.9 to 1.6 cm |
+| Time to within 1 deg | unchanged (36 to 167 ms), except the 60 fps 10 m runner: 1483 ms | 36 to 167 ms |
+
+- At 165 fps and 10 m, a walking target is 1 cm worse with Lead 1 (5.2 against 4.3 cm). The error parks just inside
+  the dead zone's 6 cm restart instead of chattering around it. Both are on the head.
+- **Dead-zone changes** (walking, 2.7 s, lag 1 / 2 / 3): 0 / 0 / 0 for Lead 0, and 1 / 1 / 1 to 3 for Lead 1. The
+  dead zone is not worse.
+- **Overshoot:** standing targets are identical.
+- **Sudden changes:**
+  - A walker that stops or reverses: largest transient miss 6 to 18 cm with Lead 1, against 4.5 to 15 cm with
+    Lead 0.
+  - A runner that reverses at once (an 8 m/s change in one frame): 12 to 44 cm with Lead 1, against 12 to 35 cm with
+    Lead 0. It recovers within about 0.3 s.
+  - No stops in any of these.
+
+**Ten NPCs:** table in 14.1. One press instead of ten; on the head at the kill 88 to 90% at 60 fps (was 61 to 62%),
+100% at 165 fps (was 94 to 96%).
+
+### 14.6 Every code path where the game gets a value other than the user's (13.6, updated)
+
+The detour is still the only place that changes a value the game gets, and it is unchanged. What the aimbot publishes
+is what changed:
+
+1. **Replace (hard lock):** as in 13.6. Publishes now go out from each lock to its loss: the first lock as before, then
+   from every re-lock to the next loss or stop. Dead-zone frames may now carry a non-zero value (the lead's
+   feed-forward), where before they carried 0.
+2. **Add (hard lock off):** as in 13.6, with the same change for dead-zone frames.
+3. **Clear race:** as in 13.5. It can now also happen at each loss (`LoseTarget` calls `ClearLookOutput`), one call at
+   most.
+4. **Waiting:** no publish, so the stamp is 0. The detour returns `Continue` and the game gets the user's own value.
+   The same holds for the retarget delay and for a press waiting for its first target.
+
+Nothing new writes game memory: no new hook, no new `AddBindings`, no new `Digital` action.
+
+### 14.7 Cost per frame
+
+From the code (no game run). Calls per game frame while right mouse is held:
+
+| Phase | Before (`4827dc27`) | After |
+|---|---|---|
+| Tracking | `GetCurrentCamera` 1, `GetLocalPlayer` 1 + `QueryInterface` 1, `ReadLockedTarget`: up to 500 address compares, then `QueryInterface` 1 + `IsAlive` 1; `Digital` 3 to 4 (aim key, End, shoot, `eIAKBMAim` if the window is open); about 20 trig calls | Same calls. Lead: one more `ComputeAimError` (atan2, asin, sqrt) and the filter (a few multiplies, 2 sqrt). No new game call |
+| Lock frame | One `CollectActors` pass: per entry `QueryInterface` 1, `IsAlive` 1 if within range; `ChooseTarget` (sqrt, length, atan2 per alive actor in range) | Same |
+| Waiting, during the delay | (didn't exist) | Camera and player reads only |
+| Waiting, looking for a target | (didn't exist: the press was stopped) | One lock-frame pass per frame until a lock: at most 500 `QueryInterface`, 500 `IsAlive`, `ChooseTarget`. The ESP makes the same pass every frame when it is on |
+
+- Estimate: with 10 NPCs in range out of 100 to 300 activated actors, a search frame is roughly 10 to 40 µs, mostly the
+  `QueryInterface` per entry. That is not measured.
+- A tracking frame is a few µs.
+- **Readout:** the window and dump show "Aimbot cost per frame: last / largest / average µs over N frames; actor
+  passes; alive in range". It times `UpdateAimbot` with `steady_clock` (QueryPerformanceCounter on MSVC), from the
+  start up to the status publish, which isn't included.
+- The candidate scan is still one bounded pass over at most 500 entries.
+- If the readout shows over 100 µs while searching with about 10 NPCs in range, the per-entry `QueryInterface` is the
+  likely cost. It is the same call the ESP makes each frame.
+
+### 14.8 Self-check
+
+| Check | Result |
+|---|---|
+| Null check on every pointer | No new pointer is followed. `PickTarget` uses `CollectActors` and `ReadLockedTarget` as they were (player, camera, actor manager, each entry's interface pointer before `QueryInterface` / `IsAlive`). The lead uses only values from `UpdateLockedTarget` |
+| Loops bounded | New loops: the switch list in the window and the dump, at most 10 (`m_SwitchCount` and the array size). The waiting search is `CollectActors` (≤ 500) and `ChooseTarget` (≤ the frame's count) |
+| No pointers across frames | Kept between frames: the target id as a number (as before), `m_LostTime`, the lead's velocity, sample count and time, the switch log (string literals and floats). All values |
+| No per-frame heap allocation | All new state is fixed size inside `AimbotRun` / `AimbotResult`. `std::format` (`DescribeNextLock`) runs only on the render thread and in the dump |
+| Finite numbers | Lead: the step time must be > 0; the velocity is reset if not finite and clamped to 10 m/s; the turn fed forward is set to 0 if not finite; ρ NaN or ≤ 0.5 uses the ×2 cap. Sliders: `DrawClampedSlider` stores only finite, clamped values. The foot positions pass `IsFinite` and the 2 m step check before the lead sees them |
+| Files touched | `Mods/AimAssist/Src/AimAssist.cpp`, `AimAssist.h` only |
+| Writes to game memory | Unchanged: the two look names' return values in the existing detour, and the existing `AddBindings` call. `Digital` updates only our own and the game's existing actions' sequence members, as before |
+| New game calls | None. `CollectActors` (`GetLocalPlayer`, `GetCurrentCamera`, `QueryInterface`, `IsAlive`) now also runs on waiting frames after the delay: the same calls, more often |
+| OS input, online | None. Imports unchanged |
+| Off by default | Aimbot still off. The new tickbox (on) and sliders do nothing while Aimbot is off. Nothing is saved |
+
+### 14.9 Deviations
+
+- **A press with no target waits when auto switch is on**, instead of "stopped, no target". The prompt asked for
+  waiting after a loss. Doing the same at the press means a press that misses the cone isn't dead until the next
+  press. It is the same state, with nothing sent and the mouse free. Auto switch off keeps the old rule.
+- **Switch reasons include "too close" and "moved over 2 m in a frame"** besides died, vanished, range and cone. They
+  were the v1 stops in the same family.
+- **Per-press cap:** 10 targets and 3 losses without a kill. No time cap (see 14.3).
+- **Re-lock hold:** 3 frames, not asked for (14.3).
+- **The soft start is re-armed on every re-lock**, as the prompt says. With continuous fire it stays at 1 deg a frame
+  for up to 1 s after each shot (recoil restart), as on a fresh press: 165 deg/s at 165 fps, 60 deg/s at 60 fps.
+- **The lead runs inside the dead zone** and is divided by the orbit factor (14.4).
+- **The total-turn cap is still a stop, not a switch reason.** A runner crossing at 10 m still ends the press after
+  about 2.4 s, as before.
+- **Trace:** no lead column. "added h v" includes the lead.
+
+### 14.10 Edge cases (6.6)
+
+| Case | What happens |
+|---|---|
+| Target dies the frame right mouse is released | `FindStopReason` runs first: "stopped: right mouse released" |
+| Two targets die in one frame | Only the locked one matters. The other is dead, so it can't be picked |
+| Next candidate behind the camera, or at the cone's edge | Behind: never a candidate (angle ≤ FOV). At the edge: picked and turned to as on a press, with the cone check at 2x FOV |
+| Actor array shrinks while locked | `ReadLockedTarget` loops to the current size. Target not found: "target gone", then a switch |
+| Scene unload mid-switch | The hook clears the output. Next frame: "stopped: scene cleared" (Waiting is active, so the immediate stops apply) |
+| User moves the mouse during the delay | The view follows it (nothing published). On the re-lock the hard lock takes over again, with the 3-frame hold |
+| Ten candidates in the cone | One pass. Smallest angle wins, ties go to the nearer |
+| No candidate for several seconds | Waiting, nothing sent, one bounded pass a frame. Release or End ends it |
+| Lead fed a teleport | Over 2 m: target gone, then a switch. Under 2 m but over 10 m/s: the estimate starts over at 0 and waits 4 samples |
+| Toggle off or End during the delay | "stopped: Aimbot unticked" / "stopped: panic key (End)". Output already clear |
+| 10th target dies | "stopped: target died" with "auto switch: 10 targets in this press, let go and press again" |
+
+### 14.11 Untested
+
+- Nothing ran in the game. Every number is the scratch model's.
+- Whether `IsAlive()` goes false at the moment of the kill. If it goes false late, the switch comes late.
+- Whether an NPC's root (foot) position moves smoothly enough for the lead. The model had smooth paths plus ±1 to 3 cm
+  noise per frame. Real animation root motion, combat dodges and ragdoll were not modelled.
+- The search cost with a real actor list (readout added).
+- What being shot does to 47's camera, and whether it trips the cache-dropping stops (14.1, point 4).
+- With no line of sight, it picks NPCs behind walls and civilians, and so will auto switch. In a crowd the next target
+  can be a civilian or someone behind cover. Known limitation, not addressed here.
+- The 3-frame hold assumes at most 3 frames of lag.
+- The model's release-to-press time, sweep speed and 0.4 s kills are assumptions.
+
+### 14.12 Least sure
+
+**The lead on real NPC motion.**
+
+- It rests on the actor root moving like the head, and on a smooth velocity.
+- If combat animations move the root in steps, or the head moves without the root (the "head a bit forward" the user
+  saw), the feed-forward adds error instead of removing it. A reversal already gave 12 to 44 cm transients in the
+  model.
+- **Test:** F5.
+- **Fallback:** Lead 0 is exactly the old law.
+
+### 14.13 In-game test script: fight tracking
+
+- Offline, single-player, a Hitman 1 mission with several NPCs, mouse.
+- **Install is not part of this:** the user copies the DLL as in section 9, from the worktree path above.
+- First run section 11 step 0 (nothing ticked: aim and fire as usual), step 1 (look names and u_ref), and 13.10 H2,
+  H4, H5 (cached lock, release and End give the mouse back).
+- Defaults: Strength 0.4, Lock speed 720, FOV 15, Hard lock, **Auto switch on, Retarget delay 0.15, Lead 1**.
+- After every step: Insert, then **Dump aimbot result to log**.
+
+- **F1. One NPC (regression).** Lock on a standing NPC, hold 2 s, let go.
+  - Expect: as before. The x is on the head, the mouse is back at once on release, and "Auto switch: 1 targets
+    locked, 0 switches".
+- **F2. Kill the locked NPC with others nearby.** Two or three NPCs within about 15 deg of each other. Lock on one,
+  keep holding right mouse and shoot it.
+  - Expect: about 0.15 s after the kill the view turns to the next nearest the crosshair, with no release.
+  - The dump: "switch 1: target died at ... s, next lock at ... (0.15x s after the loss)".
+- **F3. Kill the last NPC in view.** One NPC in the cone, others outside it. Kill it, keep holding.
+  - Expect: "waiting, no target yet, your mouse is free". The view follows your mouse.
+  - Turn toward another NPC: it locks as soon as that NPC is inside the cone.
+- **F4. A group of 3 to 5.** Hold right mouse and fire at each target until all are down.
+  - Expect: one press. The dump lists each switch.
+  - Note how many times you had to let go, and any "stopped: ..." line.
+- **F5. Walking NPC, Lead 0 against Lead 1.**
+  - Follow an NPC walking across at about 10 m, once with Lead 0 and once with Lead 1 (set between presses).
+  - Expect: at Lead 1 the x stays centred on the head. At Lead 0 it trails, more visibly at a low frame rate.
+  - The dump: "lead: target speed" about 1 to 2 m/s, and "estimate restarted" small.
+  - If Lead 1 is jumpier than Lead 0, report both dumps (14.12).
+- **F6. End mid-switch.** Kill the locked NPC, then press End during the short pause.
+  - Expect: "stopped: panic key (End)", Aimbot unticked, the mouse yours. No lock follows.
+- **F7. Auto switch off.** Untick it and repeat F2.
+  - Expect: "stopped: target died", with no jump to another (the old behaviour). Tick it again.
+- **F8. Release during the pause.** Kill, then let go during the pause.
+  - Expect: "stopped: right mouse released", no lock.
+- **F9. A real fight.** Start one (guards shooting back), hold right mouse and fight 10 to 20 s, then dump.
+  - Note every "stopped: ..." reason and whether the next press twitched (the cache note says "dropped: ...").
+  - That answers 14.1 point 4: does being shot trip a stop?
+- **F10. Cost.** In F4 or F9, note "Aimbot cost per frame" (last, largest, average µs) and the frame rate with
+  Aimbot ticked and unticked.
+
+What to paste back for each step (`[AimAssist]` lines of the dump):
+
+- status;
+- settings;
+- auto switch and each switch line;
+- lead;
+- aimbot cost;
+- from the press;
+- gain used and cache note;
+- the trace, for F2, F5 and F9.
+
+| You see | Meaning |
+|---|---|
+| F2: no switch after the kill, status "tracking" on the corpse | `IsAlive` stays true after death. Report the dump |
+| F2: switch to an NPC far off the crosshair | Expected only if none is nearer the crosshair inside the cone (no line of sight: it can be behind a wall) |
+| "turned the wrong way at the start" or "gain no longer fits" right after a switch | The 3-frame hold is too short for the real lag. Report the dump and trace |
+| F5: Lead 1 jumpier than Lead 0 | Root motion isn't smooth (14.12). Use Lead 0 and report |
+| "stopped: total turn over 2x FOV + 20" while following a runner | By design, per target |
+| Cost "largest" over about 100 µs | Report it with the actor count |
+
+**Pass:**
+
+- F1 and section 11 step 0 as before.
+- F2 and F4: one press for several kills.
+- F3, F6 and F8: the mouse is yours at once.
+- F7 behaves like the old build.
+- F9 dump returned.

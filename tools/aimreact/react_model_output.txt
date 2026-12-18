@@ -1,0 +1,147 @@
+T. The prompt's table. ms to within 1 deg / to on the head (dead zone, 3 cm). Lag 2 frames.
+   Press: cached gain (confirmed on an earlier press), NPC at 10 m crossing, start 10 deg off, aim-in gain 1.3x for
+   0.3 s. "shot 0.4 s" = the press comes 0.4 s after the last shot (the user's kill-then-press case).
+   Re-lock: auto switch, the locked NPC dies 0.1 s after the shot, retarget delay 0.15 s, N NPCs in the cone
+   (fights(): 300 per row), ms from the loss, median.
+   columns: before | warm | cap2 | cap3 | nocap   (before = 98b194cb, warm = shipped, cap2/cap3/nocap = not shipped)
+    60 fps press standing         shot  none: 100/150 | 100/150 | 83/133 | 67/117 | 67/117
+    60 fps press standing         shot 0.4 s: 133/200 | 133/200 | 83/150 | 67/117 | 67/117
+    60 fps press walking 1.5 m/s  shot  none: 100/183 | 100/150 | 100/183 | 83/200 | 67/200
+    60 fps press walking 1.5 m/s  shot 0.4 s: 150/233 | 150/217 | 100/183 | 83/200 | 67/200
+    60 fps press running 4 m/s    shot  none: 100/400 | 100/400 | 100/400 | 100/400 | 100/400
+    60 fps press running 4 m/s    shot 0.4 s: 200/400 | 200/400 | 100/400 | 100/400 | 100/400
+    60 fps re-lock after a kill, N  1:          300/417 | 300/417 | 250/367 | 250/367 | 250/367
+    60 fps re-lock after a kill, N  3:          217/350 | 217/333 | 217/333 | 217/333 | 217/333
+    60 fps re-lock after a kill, N 10:          183/300 | 183/300 | 183/300 | 183/300 | 183/300
+   165 fps press standing         shot  none: 36/55 | 36/55 | 30/48 | 24/42 | 24/42
+   165 fps press standing         shot 0.4 s: 48/73 | 48/73 | 30/55 | 24/42 | 24/42
+   165 fps press walking 1.5 m/s  shot  none: 36/55 | 36/55 | 30/55 | 24/48 | 24/42
+   165 fps press walking 1.5 m/s  shot 0.4 s: 55/79 | 55/79 | 30/55 | 24/48 | 24/42
+   165 fps press running 4 m/s    shot  none: 36/61 | 36/55 | 36/61 | 30/67 | 24/67
+   165 fps press running 4 m/s    shot 0.4 s: 55/85 | 55/79 | 36/61 | 30/67 | 24/67
+   165 fps re-lock after a kill, N  1:          206/248 | 206/248 | 188/236 | 188/230 | 188/230
+   165 fps re-lock after a kill, N  3:          176/218 | 176/218 | 176/218 | 176/218 | 176/218
+   165 fps re-lock after a kill, N 10:          152/206 | 152/206 | 152/206 | 152/206 | 152/206
+
+A. Soft start and the last shot, press 10 deg off, lag 2: ms to within 1 deg / on the head, frames the 1 deg
+   cap cut the turn. The cap is on until the camera has turned 0.5 to 2x what was sent; within 1 s of a shot that
+   check starts over every frame, so the cap stays on.
+    60 fps standing         shot   none: 100 / 150, cap cut 2 frames
+    60 fps standing         shot  0.2 s: 133 / 200, cap cut 6 frames
+    60 fps standing         shot  0.5 s: 133 / 200, cap cut 6 frames
+    60 fps standing         shot  0.9 s: 133 / 200, cap cut 6 frames
+    60 fps walking 1.5 m/s  shot   none: 100 / 183, cap cut 2 frames
+    60 fps walking 1.5 m/s  shot  0.2 s: 150 / 233, cap cut 8 frames
+    60 fps walking 1.5 m/s  shot  0.5 s: 150 / 233, cap cut 8 frames
+    60 fps walking 1.5 m/s  shot  0.9 s: 150 / 233, cap cut 7 frames
+    60 fps running 4 m/s    shot   none: 100 / 400, cap cut 2 frames
+    60 fps running 4 m/s    shot  0.2 s: 200 / 400, cap cut 10 frames
+    60 fps running 4 m/s    shot  0.5 s: 200 / 400, cap cut 10 frames
+    60 fps running 4 m/s    shot  0.9 s: 167 / 400, cap cut 7 frames
+   165 fps standing         shot   none: 36 / 55, cap cut 2 frames
+   165 fps standing         shot  0.2 s: 48 / 73, cap cut 6 frames
+   165 fps standing         shot  0.5 s: 48 / 73, cap cut 6 frames
+   165 fps standing         shot  0.9 s: 48 / 73, cap cut 6 frames
+   165 fps walking 1.5 m/s  shot   none: 36 / 55, cap cut 2 frames
+   165 fps walking 1.5 m/s  shot  0.2 s: 55 / 79, cap cut 7 frames
+   165 fps walking 1.5 m/s  shot  0.5 s: 55 / 79, cap cut 7 frames
+   165 fps walking 1.5 m/s  shot  0.9 s: 55 / 79, cap cut 7 frames
+   165 fps running 4 m/s    shot   none: 36 / 61, cap cut 2 frames
+   165 fps running 4 m/s    shot  0.2 s: 55 / 85, cap cut 7 frames
+   165 fps running 4 m/s    shot  0.5 s: 55 / 85, cap cut 7 frames
+   165 fps running 4 m/s    shot  0.9 s: 55 / 85, cap cut 7 frames
+
+A2. The user's case swept: walking NPC at 10 m, press 0.4 s after the shot, start 3 to 14 deg, lag 2 and 3.
+    ms to within 1 deg / on the head per build. Over all 48 cells (60/165 fps, lag 2/3, standing/walking/running,
+    3/7/10/14 deg): mean ms to within 1 deg, and cells slower than before.
+     60 fps lag 2  3 deg: before 67/200 | warm 67/150 | cap2 50/200 | cap3 50/200 | nocap 50/200
+     60 fps lag 2  7 deg: before 117/200 | warm 117/183 | cap2 67/200 | cap3 67/200 | nocap 67/200
+     60 fps lag 2 14 deg: before 217/283 | warm 217/283 | cap2 117/183 | cap3 100/183 | nocap 67/200
+     60 fps lag 3  3 deg: before 83/417 | warm 83/217 | cap2 83/317 | cap3 83/317 | nocap 83/317
+     60 fps lag 3  7 deg: before 133/350 | warm 133/450 | cap2 83/417 | cap3 150/417 | nocap 150/417
+     60 fps lag 3 14 deg: before 233/483 | warm 233/483 | cap2 133/450 | cap3 100/433 | nocap 167/483
+    165 fps lag 2  3 deg: before 18/48 | warm 18/55 | cap2 18/42 | cap3 18/42 | nocap 18/42
+    165 fps lag 2  7 deg: before 36/61 | warm 36/61 | cap2 24/48 | cap3 24/42 | nocap 24/42
+    165 fps lag 2 14 deg: before 73/97 | warm 73/97 | cap2 42/61 | cap3 30/55 | nocap 30/48
+    165 fps lag 3  3 deg: before 24/109 | warm 24/109 | cap2 24/109 | cap3 24/109 | nocap 24/109
+    165 fps lag 3  7 deg: before 42/127 | warm 42/127 | cap2 30/145 | cap3 55/139 | nocap 55/139
+    165 fps lag 3 14 deg: before 79/164 | warm 79/164 | cap2 48/158 | cap3 67/152 | nocap 61/145
+    mean: before 101 ms, warm 101 ms, cap2 64 ms, cap3 66 ms, nocap 69 ms; slower than before in: before 0, warm 0, cap2 0, cap3 7, nocap 7 of 48 cells
+
+B. Re-lock after a kill (shot 0.1 s before the loss) against a re-lock with no shot in the last second, N = 3:
+   ms from the loss, median / 90th pct to within 1 deg (the 150 ms retarget delay is inside).
+    60 fps: before 217/317 vs 217/283 | warm 217/317 vs 217/283 | cap2 217/267 vs 217/267 | cap3 217/250 vs 217/250 | nocap 217/250 vs 217/250
+   165 fps: before 176/206 vs 176/200 | warm 176/206 vs 176/200 | cap2 176/188 vs 176/188 | cap3 176/188 vs 176/188 | nocap 176/188 vs 176/188
+
+C. Lead warm-up (shipped) with foot noise, no shot, gain confirmed, 10 seeds x start 1 and 10 deg per cell.
+   head = median ms to on the head; dz = mean dead-zone changes in 2 s; sc / away = worst sign changes in 16
+   frames (stop at 4) / worst turned-away run (stop at 6); miss = mean cm from 0.5 s; stops = any stop.
+    60 fps lag 2 10 m 1.5 m/s noise 0 cm: before: head 250 dz 1.0 sc 0 away 0 miss 1.8 stops 0 | warm: head 217 dz 1.0 sc 0 away 0 miss 0.2 stops 0
+    60 fps lag 2 10 m 1.5 m/s noise 1 cm: before: head 233 dz 1.0 sc 0 away 0 miss 2.3 stops 0 | warm: head 217 dz 1.0 sc 0 away 0 miss 0.4 stops 0
+    60 fps lag 2 10 m 1.5 m/s noise 3 cm: before: head 233 dz 1.0 sc 0 away 0 miss 2.4 stops 0 | warm: head 225 dz 1.0 sc 0 away 0 miss 1.2 stops 0
+    60 fps lag 2 10 m 4.0 m/s noise 0 cm: before: head 308 dz 1.0 sc 0 away 0 miss 1.2 stops 0 | warm: head 233 dz 1.0 sc 0 away 0 miss 1.2 stops 0
+    60 fps lag 2 10 m 4.0 m/s noise 1 cm: before: head 317 dz 1.0 sc 0 away 0 miss 1.4 stops 0 | warm: head 233 dz 1.0 sc 0 away 0 miss 1.1 stops 0
+    60 fps lag 2 10 m 4.0 m/s noise 3 cm: before: head 283 dz 1.0 sc 0 away 0 miss 2.0 stops 0 | warm: head 233 dz 1.0 sc 0 away 0 miss 1.4 stops 0
+    60 fps lag 2  5 m 1.5 m/s noise 0 cm: before: head 292 dz 1.0 sc 0 away 0 miss 0.8 stops 0 | warm: head 225 dz 1.0 sc 0 away 0 miss 0.2 stops 0
+    60 fps lag 2  5 m 1.5 m/s noise 1 cm: before: head 267 dz 1.0 sc 0 away 0 miss 1.4 stops 0 | warm: head 225 dz 1.0 sc 0 away 0 miss 0.4 stops 0
+    60 fps lag 2  5 m 1.5 m/s noise 3 cm: before: head 283 dz 1.1 sc 0 away 0 miss 1.1 stops 0 | warm: head 233 dz 1.0 sc 0 away 0 miss 1.0 stops 0
+    60 fps lag 3 10 m 1.5 m/s noise 0 cm: before: head 292 dz 1.0 sc 1 away 1 miss 1.3 stops 0 | warm: head 317 dz 1.0 sc 1 away 1 miss 0.3 stops 0
+    60 fps lag 3 10 m 1.5 m/s noise 1 cm: before: head 275 dz 1.0 sc 1 away 1 miss 1.5 stops 0 | warm: head 308 dz 1.0 sc 1 away 1 miss 0.7 stops 0
+    60 fps lag 3 10 m 1.5 m/s noise 3 cm: before: head 283 dz 1.0 sc 1 away 2 miss 1.6 stops 0 | warm: head 292 dz 1.0 sc 1 away 2 miss 0.9 stops 0
+    60 fps lag 3 10 m 4.0 m/s noise 0 cm: before: head 308 dz 1.0 sc 1 away 2 miss 2.3 stops 0 | warm: head 333 dz 1.5 sc 1 away 4 miss 2.7 stops 0
+    60 fps lag 3 10 m 4.0 m/s noise 1 cm: before: head 317 dz 1.1 sc 1 away 2 miss 2.2 stops 0 | warm: head 325 dz 2.0 sc 1 away 3 miss 2.6 stops 0
+    60 fps lag 3 10 m 4.0 m/s noise 3 cm: before: head 317 dz 1.4 sc 1 away 2 miss 2.3 stops 0 | warm: head 317 dz 2.2 sc 1 away 3 miss 2.5 stops 0
+    60 fps lag 3  5 m 1.5 m/s noise 0 cm: before: head 308 dz 1.0 sc 1 away 2 miss 0.9 stops 0 | warm: head 333 dz 1.0 sc 1 away 3 miss 0.7 stops 0
+    60 fps lag 3  5 m 1.5 m/s noise 1 cm: before: head 292 dz 1.0 sc 1 away 2 miss 1.1 stops 0 | warm: head 325 dz 1.0 sc 1 away 3 miss 0.8 stops 0
+    60 fps lag 3  5 m 1.5 m/s noise 3 cm: before: head 308 dz 1.1 sc 1 away 3 miss 1.0 stops 0 | warm: head 308 dz 1.0 sc 1 away 3 miss 0.9 stops 0
+   165 fps lag 2 10 m 1.5 m/s noise 0 cm: before: head 76 dz 2.0 sc 0 away 0 miss 3.9 stops 0 | warm: head 76 dz 1.0 sc 0 away 0 miss 0.2 stops 0
+   165 fps lag 2 10 m 1.5 m/s noise 1 cm: before: head 76 dz 2.6 sc 0 away 0 miss 2.3 stops 0 | warm: head 76 dz 1.0 sc 0 away 0 miss 1.6 stops 0
+   165 fps lag 2 10 m 1.5 m/s noise 3 cm: before: head 76 dz 2.8 sc 0 away 0 miss 2.1 stops 0 | warm: head 76 dz 1.6 sc 1 away 1 miss 2.9 stops 0
+   165 fps lag 2 10 m 4.0 m/s noise 0 cm: before: head 112 dz 3.0 sc 0 away 0 miss 4.5 stops 0 | warm: head 79 dz 1.0 sc 0 away 0 miss 0.3 stops 0
+   165 fps lag 2 10 m 4.0 m/s noise 1 cm: before: head 115 dz 3.0 sc 0 away 0 miss 4.4 stops 0 | warm: head 79 dz 1.0 sc 0 away 0 miss 1.4 stops 0
+   165 fps lag 2 10 m 4.0 m/s noise 3 cm: before: head 118 dz 3.4 sc 0 away 0 miss 2.8 stops 0 | warm: head 82 dz 1.7 sc 1 away 1 miss 2.6 stops 0
+   165 fps lag 2  5 m 1.5 m/s noise 0 cm: before: head 88 dz 3.0 sc 0 away 0 miss 1.8 stops 0 | warm: head 79 dz 1.0 sc 0 away 0 miss 0.1 stops 0
+   165 fps lag 2  5 m 1.5 m/s noise 1 cm: before: head 91 dz 3.0 sc 0 away 0 miss 1.8 stops 0 | warm: head 76 dz 1.1 sc 0 away 0 miss 1.4 stops 0
+   165 fps lag 2  5 m 1.5 m/s noise 3 cm: before: head 97 dz 3.2 sc 0 away 0 miss 1.5 stops 0 | warm: head 85 dz 2.6 sc 1 away 1 miss 1.4 stops 0
+   165 fps lag 3 10 m 1.5 m/s noise 0 cm: before: head 94 dz 2.0 sc 1 away 1 miss 1.7 stops 0 | warm: head 103 dz 1.0 sc 1 away 1 miss 0.3 stops 0
+   165 fps lag 3 10 m 1.5 m/s noise 1 cm: before: head 94 dz 2.0 sc 1 away 1 miss 1.8 stops 0 | warm: head 103 dz 1.0 sc 1 away 1 miss 1.1 stops 0
+   165 fps lag 3 10 m 1.5 m/s noise 3 cm: before: head 88 dz 2.0 sc 1 away 1 miss 2.3 stops 0 | warm: head 103 dz 1.4 sc 1 away 1 miss 2.3 stops 0
+   165 fps lag 3 10 m 4.0 m/s noise 0 cm: before: head 124 dz 3.0 sc 2 away 1 miss 1.4 stops 0 | warm: head 100 dz 1.0 sc 1 away 1 miss 2.1 stops 0
+   165 fps lag 3 10 m 4.0 m/s noise 1 cm: before: head 130 dz 3.0 sc 2 away 1 miss 1.2 stops 0 | warm: head 118 dz 1.1 sc 1 away 2 miss 1.6 stops 0
+   165 fps lag 3 10 m 4.0 m/s noise 3 cm: before: head 130 dz 3.0 sc 2 away 1 miss 1.1 stops 0 | warm: head 112 dz 1.4 sc 1 away 2 miss 1.8 stops 0
+   165 fps lag 3  5 m 1.5 m/s noise 0 cm: before: head 100 dz 2.0 sc 1 away 1 miss 2.5 stops 0 | warm: head 100 dz 1.0 sc 1 away 1 miss 0.6 stops 0
+   165 fps lag 3  5 m 1.5 m/s noise 1 cm: before: head 103 dz 2.0 sc 1 away 1 miss 2.5 stops 0 | warm: head 94 dz 1.1 sc 1 away 1 miss 1.0 stops 0
+   165 fps lag 3  5 m 1.5 m/s noise 3 cm: before: head 115 dz 2.9 sc 1 away 1 miss 1.1 stops 0 | warm: head 118 dz 2.0 sc 1 away 2 miss 1.4 stops 0
+
+D. Safety: a cached gain that is wrong by r (real / cached) although it was confirmed before (a scope or another
+   FOV, a setting changed without a frame gap). Press 10 deg off, standing NPC at 10 m; 8 runs per row: 60/165 fps,
+   lag 2/3, shot none / 0.2 s. Worst swing past the start error (deg) and the stops. warm has the same soft start
+   as before.
+   r  -1.0 before: worst swing  21.0 deg, stops {'left the cone': 1, 'turned away 6 frames': 3, 'wrong way at the start': 4}
+   r  -1.0 cap2  : worst swing  22.0 deg, stops {'left the cone': 2, 'turned away 6 frames': 2, 'wrong way at the start': 4}
+   r  -1.0 cap3  : worst swing  20.8 deg, stops {'left the cone': 4, 'wrong way at the start': 4}
+   r  -1.0 nocap : worst swing  24.5 deg, stops {'left the cone': 4, 'wrong way at the start': 4}
+   r  0.33 before: worst swing   0.0 deg, stops {'none': 8}
+   r  0.33 cap2  : worst swing   0.0 deg, stops {'none': 8}
+   r  0.33 cap3  : worst swing   0.0 deg, stops {'none': 8}
+   r  0.33 nocap : worst swing   0.0 deg, stops {'none': 8}
+   r   2.0 before: worst swing   0.0 deg, stops {'none': 4, 'view shaking': 4}
+   r   2.0 cap2  : worst swing   0.0 deg, stops {'none': 4, 'view shaking': 4}
+   r   2.0 cap3  : worst swing   0.0 deg, stops {'none': 4, 'view shaking': 4}
+   r   2.0 nocap : worst swing   0.0 deg, stops {'none': 4, 'view shaking': 4}
+   r   3.0 before: worst swing   0.0 deg, stops {'camera jumped': 2, 'none': 1, 'view shaking': 5}
+   r   3.0 cap2  : worst swing   1.0 deg, stops {'camera jumped': 2, 'none': 1, 'view shaking': 5}
+   r   3.0 cap3  : worst swing   6.5 deg, stops {'camera jumped': 3, 'view shaking': 5}
+   r   3.0 nocap : worst swing  12.5 deg, stops {'camera jumped': 4, 'view shaking': 4}
+   r   4.0 before: worst swing   0.0 deg, stops {'camera jumped': 2, 'view shaking': 6}
+   r   4.0 cap2  : worst swing   6.4 deg, stops {'camera jumped': 8}
+   r   4.0 cap3  : worst swing  15.3 deg, stops {'camera jumped': 8}
+   r   4.0 nocap : worst swing  32.6 deg, stops {'camera jumped': 7, 'left the cone': 1}
+
+E. Head point at the lock (ResolveLockedHead, from the code, not simulated): a good first read aims at the joint
+   at once (no ramp: m_HasAimOffset is cleared by PickTarget). A failed first read with no seed from ChooseTarget
+   aims at foot + 1.65 m, then needs 4 good reads and ramps at 3 m/s. Extra time on top of the lock:
+   standing  60 fps: points 4 cm apart (0.23 deg at 10 m), about 80 ms of glide
+   standing 165 fps: points 4 cm apart (0.23 deg at 10 m), about 38 ms of glide
+   seated    60 fps: points 44 cm apart (2.52 deg at 10 m), about 213 ms of glide
+   seated   165 fps: points 44 cm apart (2.52 deg at 10 m), about 171 ms of glide

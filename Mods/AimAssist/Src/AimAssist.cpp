@@ -1947,6 +1947,8 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
         UpdateEspFrame(s_EspMaxDistance);
     }
 
+    UpdateSkeletonEsp(s_EspEnabled, s_Frame.m_SceneCleared);
+
     if (!m_ShowWindow.load()) {
         return;
     }
@@ -2044,6 +2046,8 @@ void AimAssist::DrawEspWindow() {
             std::scoped_lock s_Lock(m_EspMutex);
             std::ranges::copy(s_Color, m_EspColor);
         }
+
+        DrawSkeletonControls();
     }
 
     ImGui::PopFont();
@@ -2125,6 +2129,304 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
     m_EspDrawnCount.store(s_DrawnCount);
 }
 
+// ---- Skeleton ESP ----
+
+namespace {
+    constexpr float c_SkeletonMinRange = 5.f;
+    constexpr float c_SkeletonMaxRange = 100.f;
+    constexpr int c_SkeletonMaxThickness = 4;
+    // A line shorter than this on screen gets no thickness copies (no direction to offset across).
+    constexpr float c_SkeletonMinLinePixels = 0.5f;
+
+    // The stick figure: spine and head, shoulders and arms, hips and legs. A line whose joint the rig lacks is skipped.
+    constexpr std::pair<SkeletonJoint, SkeletonJoint> c_SkeletonLines[] = {
+        { SkeletonJoint::Head, SkeletonJoint::Neck },
+        { SkeletonJoint::Neck, SkeletonJoint::Chest },
+        { SkeletonJoint::Chest, SkeletonJoint::Pelvis },
+        { SkeletonJoint::Chest, SkeletonJoint::LeftUpperArm },
+        { SkeletonJoint::LeftUpperArm, SkeletonJoint::LeftForearm },
+        { SkeletonJoint::LeftForearm, SkeletonJoint::LeftHand },
+        { SkeletonJoint::Chest, SkeletonJoint::RightUpperArm },
+        { SkeletonJoint::RightUpperArm, SkeletonJoint::RightForearm },
+        { SkeletonJoint::RightForearm, SkeletonJoint::RightHand },
+        { SkeletonJoint::Pelvis, SkeletonJoint::LeftThigh },
+        { SkeletonJoint::LeftThigh, SkeletonJoint::LeftCalf },
+        { SkeletonJoint::LeftCalf, SkeletonJoint::LeftFoot },
+        { SkeletonJoint::Pelvis, SkeletonJoint::RightThigh },
+        { SkeletonJoint::RightThigh, SkeletonJoint::RightCalf },
+        { SkeletonJoint::RightCalf, SkeletonJoint::RightFoot },
+    };
+
+    // Render thread. DrawLine3D between the world joints, so the GPU projects them with the same matrices as the
+    // boxes. A line with an end behind the camera (WorldToScreen fails) is skipped. DrawLine3D is 1 px wide, so a
+    // thickness of t draws t copies spaced 1 px apart across the line's screen direction, the offsets turned into
+    // metres on the pelvis's screen plane (MakeScreenPlane, as the boxes). Returns the lines drawn.
+    int DrawSkeletonFigure(
+        IRenderer* p_Renderer, const SkeletonPose& p_Pose, const std::optional<RenderCameraAxes>& p_Axes,
+        const SVector4& p_Color, int p_Thickness
+    ) {
+        std::array<SVector2, c_SkeletonJointCount> s_Pixels {};
+        std::array<bool, c_SkeletonJointCount> s_InFront {};
+
+        for (size_t i = 0; i < c_SkeletonJointCount; ++i) {
+            s_InFront[i] = p_Pose.Has(static_cast<SkeletonJoint>(i)) &&
+                SDK()->WorldToScreen(p_Pose.m_Joints[i], s_Pixels[i]);
+        }
+
+        const size_t s_Pelvis = static_cast<size_t>(SkeletonJoint::Pelvis);
+        std::optional<ScreenPlane> s_Plane;
+
+        if (p_Thickness > 1 && p_Axes && s_InFront[s_Pelvis]) {
+            s_Plane = MakeScreenPlane(p_Pose.m_Joints[s_Pelvis], s_Pixels[s_Pelvis], *p_Axes);
+        }
+
+        const int s_Copies = s_Plane ? p_Thickness : 1;
+        int s_Drawn = 0;
+
+        for (const auto& [s_From, s_To] : c_SkeletonLines) {
+            const auto a = static_cast<size_t>(s_From);
+            const auto b = static_cast<size_t>(s_To);
+
+            if (!s_InFront[a] || !s_InFront[b]) {
+                continue;
+            }
+
+            const float s_DeltaX = s_Pixels[b].x - s_Pixels[a].x;
+            const float s_DeltaY = s_Pixels[b].y - s_Pixels[a].y;
+            const float s_Length = std::sqrt(s_DeltaX * s_DeltaX + s_DeltaY * s_DeltaY);
+            const int s_LineCopies = s_Length > c_SkeletonMinLinePixels ? s_Copies : 1;
+
+            for (int k = 0; k < s_LineCopies; ++k) {
+                SVector3 s_Offset(0.f, 0.f, 0.f);
+
+                if (s_LineCopies > 1) {
+                    // Pixels across the line, centred: 2 copies at -0.5 and +0.5, 3 at -1, 0, +1.
+                    const float s_Across = static_cast<float>(k) - static_cast<float>(s_LineCopies - 1) * 0.5f;
+                    const float s_NormalX = -s_DeltaY / s_Length * s_Across;
+                    const float s_NormalY = s_DeltaX / s_Length * s_Across;
+                    s_Offset = s_Plane->m_Axes.m_Right * (s_NormalX / s_Plane->m_PixelsPerMetreRight) +
+                        s_Plane->m_Axes.m_Up * (s_NormalY / s_Plane->m_PixelsPerMetreUp);
+                }
+
+                p_Renderer->DrawLine3D(
+                    p_Pose.m_Joints[a] + s_Offset, p_Pose.m_Joints[b] + s_Offset, p_Color, p_Color
+                );
+            }
+
+            ++s_Drawn;
+        }
+
+        return s_Drawn;
+    }
+}
+
+// Game thread, after UpdateAimbot (which starts the bone reader's frame: counters and the one VirtualQuery a frame,
+// which the aimbot gets first) and after the box ESP's CollectActors, so the skeletons are read for the same actors
+// the boxes are drawn for. Nothing is read while either toggle is off.
+void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
+    const bool s_On = p_EspEnabled && m_SkeletonEnabled.load();
+
+    if (p_SceneCleared || !s_On) {
+        m_Skeleton.Clear();
+    }
+
+    if (!s_On) {
+        return;
+    }
+
+    size_t s_Count = 0;
+
+    if (m_ActorFrame.m_Valid) {
+        for (size_t i = 0; i < m_ActorFrame.m_Count && s_Count < m_SkeletonActors.size(); ++i) {
+            const ActorSample& s_Actor = m_ActorFrame.m_Actors[i];
+            m_SkeletonActors[s_Count++] = SkeletonActor { s_Actor.m_Id, s_Actor.m_PlayerDistanceSquared, s_Actor.m_World };
+        }
+    }
+
+    // No usable camera (none, or pitch past 80 deg): no cone test, range only.
+    const char* s_CameraProblem = nullptr;
+    const std::optional<CameraPose> s_Camera = s_Count > 0 ? ReadCameraPose(s_CameraProblem) : std::nullopt;
+
+    m_Skeleton.Update(
+        m_Bones, m_SkeletonActors.data(), s_Count, m_SkeletonRange.load(), m_SkeletonReads.load(),
+        s_Camera ? &s_Camera->m_Position : nullptr, s_Camera ? &s_Camera->m_Forward : nullptr, m_SkeletonWork
+    );
+
+    std::scoped_lock s_Lock(m_EspMutex);
+    m_SkeletonFrame = m_SkeletonWork;
+    m_SkeletonTime = std::chrono::steady_clock::now();
+}
+
+// Render thread, in the BOX ESP window below the box settings.
+void AimAssist::DrawSkeletonControls() {
+    ImGui::Separator();
+
+    bool s_Enabled = m_SkeletonEnabled.load();
+
+    if (ImGui::Checkbox("Skeleton ESP", &s_Enabled)) {
+        m_SkeletonEnabled.store(s_Enabled);
+    }
+
+    float s_Color[4];
+
+    {
+        std::scoped_lock s_Lock(m_EspMutex);
+        std::ranges::copy(m_SkeletonColor, s_Color);
+    }
+
+    if (ImGui::ColorEdit4("Skeleton colour", s_Color)) {
+        std::scoped_lock s_Lock(m_EspMutex);
+        std::ranges::copy(s_Color, m_SkeletonColor);
+    }
+
+    int s_Thickness = m_SkeletonThickness.load();
+
+    if (ImGui::SliderInt("Skeleton thickness", &s_Thickness, 1, c_SkeletonMaxThickness, "%d px",
+                         ImGuiSliderFlags_AlwaysClamp)) {
+        m_SkeletonThickness.store(std::clamp(s_Thickness, 1, c_SkeletonMaxThickness));
+    }
+
+    float s_Range = m_SkeletonRange.load();
+
+    if (ImGui::SliderFloat("Skeleton range", &s_Range, c_SkeletonMinRange, c_SkeletonMaxRange, "%.0f m",
+                           ImGuiSliderFlags_AlwaysClamp) && std::isfinite(s_Range)) {
+        m_SkeletonRange.store(std::clamp(s_Range, c_SkeletonMinRange, c_SkeletonMaxRange));
+    }
+
+    int s_Reads = m_SkeletonReads.load();
+
+    if (ImGui::SliderInt("Skeleton reads per frame", &s_Reads, c_SkeletonMinReads, c_SkeletonMaxReads, "%d",
+                         ImGuiSliderFlags_AlwaysClamp)) {
+        m_SkeletonReads.store(std::clamp(s_Reads, c_SkeletonMinReads, c_SkeletonMaxReads));
+    }
+
+    ImGui::TextDisabled("Also limited by Max distance above. A figure not read for 3 frames is not drawn.");
+
+    if (!s_Enabled || !m_EspEnabled.load()) {
+        return;
+    }
+
+    SkeletonStats s_Stats;
+    BoneFailCounts s_Fails;
+    size_t s_Kept = 0;
+    float s_PassMax = 0.f;
+    float s_ReadMax = 0.f;
+
+    {
+        std::scoped_lock s_Lock(m_EspMutex);
+        s_Stats = m_SkeletonFrame.m_Stats;
+        s_Fails = m_SkeletonFrame.m_FailCounts;
+        s_Kept = m_SkeletonFrame.m_Count;
+        s_PassMax = m_SkeletonFrame.m_PassMicrosMax;
+        s_ReadMax = m_SkeletonFrame.m_ReadMicrosMax;
+    }
+
+    ImGui::Text(
+        "Skeletons drawn: %zu (of %zu kept, %u in range and view); from a held pose %u, nothing to draw %u",
+        m_SkeletonDrawnCount.load(), s_Kept, s_Stats.m_Candidates, s_Stats.m_Held, s_Stats.m_NoPose
+    );
+    ImGui::Text(
+        "Reads this frame: %u (%u failed), pose copies %u, page queries %u, VirtualQuery %u", s_Stats.m_Reads,
+        s_Stats.m_ReadsFailed, s_Stats.m_PoseCopies, s_Stats.m_PageQueries, s_Stats.m_VirtualQueries
+    );
+    ImGui::Text(
+        "Time: pass %.1f us (largest %.1f), largest read %.1f us (largest %.1f)", s_Stats.m_PassMicros, s_PassMax,
+        s_Stats.m_ReadMicrosMax, s_ReadMax
+    );
+    ImGui::TextWrapped("Failed reads since on: %s", DescribeFails(s_Fails).c_str());
+
+    if (ImGui::Button("Dump skeleton ESP to log")) {
+        LogSkeletonEsp();
+    }
+}
+
+// Render thread. Same gates as the boxes: "ESP on", the SDK UI visible (OnDraw3D), a frame from the last 200 ms.
+void AimAssist::DrawSkeletons(IRenderer* p_Renderer) {
+    if (!m_EspEnabled.load() || !m_SkeletonEnabled.load()) {
+        m_SkeletonDrawnCount.store(0);
+        return;
+    }
+
+    // 14 KB; the render thread's stack holds it as DrawEspBoxes holds its frame.
+    SkeletonFrame s_Frame;
+    SVector4 s_Color;
+    std::chrono::steady_clock::time_point s_Time;
+
+    {
+        std::scoped_lock s_Lock(m_EspMutex);
+        s_Frame = m_SkeletonFrame;
+        s_Time = m_SkeletonTime;
+        s_Color = SVector4(m_SkeletonColor[0], m_SkeletonColor[1], m_SkeletonColor[2], m_SkeletonColor[3]);
+    }
+
+    size_t s_Drawn = 0;
+
+    if (std::chrono::steady_clock::now() - s_Time <= c_EspFrameMaxAge) {
+        const int s_Thickness = std::clamp(m_SkeletonThickness.load(), 1, c_SkeletonMaxThickness);
+        const std::optional<RenderCameraAxes> s_Axes = s_Thickness > 1 ? ReadRenderCameraAxes() : std::nullopt;
+
+        for (size_t i = 0; i < s_Frame.m_Count && i < s_Frame.m_Figures.size(); ++i) {
+            if (s_Frame.m_Figures[i].m_Drawable) {
+                s_Drawn += DrawSkeletonFigure(p_Renderer, s_Frame.m_Figures[i].m_World, s_Axes, s_Color, s_Thickness) > 0;
+            }
+        }
+    }
+
+    m_SkeletonDrawnCount.store(s_Drawn);
+}
+
+// Render thread, on the dump button only.
+void AimAssist::LogSkeletonEsp() {
+    SkeletonFrame s_Frame;
+
+    {
+        std::scoped_lock s_Lock(m_EspMutex);
+        s_Frame = m_SkeletonFrame;
+    }
+
+    const SkeletonStats& s_Stats = s_Frame.m_Stats;
+
+    Logger::Info(
+        "[AimAssist] skeleton ESP: range {:.0f} m, {} reads per frame, thickness {} px; drawn {} of {} kept ({} in "
+        "range and view), held {}, nothing to draw {}",
+        m_SkeletonRange.load(), m_SkeletonReads.load(), m_SkeletonThickness.load(), m_SkeletonDrawnCount.load(),
+        s_Frame.m_Count, s_Stats.m_Candidates, s_Stats.m_Held, s_Stats.m_NoPose
+    );
+    Logger::Info(
+        "[AimAssist] skeleton cost: {} reads last frame ({} failed), {} pose copies, {} page queries, {} VirtualQuery; "
+        "pass {:.1f} us (largest {:.1f}), largest read {:.1f} us (largest {:.1f})",
+        s_Stats.m_Reads, s_Stats.m_ReadsFailed, s_Stats.m_PoseCopies, s_Stats.m_PageQueries, s_Stats.m_VirtualQueries,
+        s_Stats.m_PassMicros, s_Frame.m_PassMicrosMax, s_Stats.m_ReadMicrosMax, s_Frame.m_ReadMicrosMax
+    );
+    Logger::Info("[AimAssist] skeleton fails since on: {}", DescribeFails(s_Frame.m_FailCounts));
+
+    for (size_t i = 0; i < s_Frame.m_Count && i < s_Frame.m_Figures.size(); ++i) {
+        const SkeletonFigure& s_Figure = s_Frame.m_Figures[i];
+        const SkeletonPose& s_Pose = s_Figure.m_World;
+        int s_Joints = 0;
+
+        for (size_t j = 0; j < c_SkeletonJointCount; ++j) {
+            s_Joints += s_Pose.Has(static_cast<SkeletonJoint>(j)) ? 1 : 0;
+        }
+
+        Logger::Info(
+            "[AimAssist] skeleton {:2}: {:5.1f} m, {}, last read: {}{}", i, s_Figure.m_Distance,
+            s_Figure.m_Drawable
+                ? std::format(
+                    "drawn ({}, {} joints, head {:.2f} m above the pelvis)",
+                    s_Figure.m_Age == 0 ? std::string("read this frame") : std::format("held, {} frames old", s_Figure.m_Age),
+                    s_Joints,
+                    s_Pose.m_Joints[static_cast<size_t>(SkeletonJoint::Head)].z -
+                        s_Pose.m_Joints[static_cast<size_t>(SkeletonJoint::Pelvis)].z
+                )
+                : std::string("not drawn"),
+            BoneFailName(s_Figure.m_LastRead),
+            s_Figure.m_Placed != BoneFail::None ? std::format(", stored pose rejected: {}", BoneFailName(s_Figure.m_Placed))
+                                                : std::string()
+        );
+    }
+}
+
 // Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.
 void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
     // Review A6: for the aimbot's settle, trace and gain cache, so only read while the aimbot is ticked. Stale while
@@ -2132,6 +2434,7 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
     m_RenderFovYDeg.store(m_AimbotEnabled.load() ? ReadRenderFovYDeg().value_or(c_NotMeasured) : c_NotMeasured);
 
     DrawEspBoxes(p_Renderer);
+    DrawSkeletons(p_Renderer);
     DrawNudgeMarker(p_Renderer);
     DrawAimbotMarker(p_Renderer);
 

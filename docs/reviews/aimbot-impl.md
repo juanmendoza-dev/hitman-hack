@@ -2236,7 +2236,7 @@ for 0.3 s. Full tables in 16.5.
   too. A re-lock after a kill with one NPC left: 300 ms from the loss at 60 fps against 250 without the cap; at
   165 fps, 206 against 188 (T).
 - **This fits "sometimes": it depends on how soon after the last shot the press comes.**
-- **It is not big.** At 165 fps it costs 12 to 31 ms. At 60 fps it costs 33 to 150 ms, rising with the angle. Whether
+- **It is not big.** At 165 fps it costs 12 to 43 ms. At 60 fps it costs 33 to 150 ms, rising with the angle. Whether
   that is what the user felt as "noticeably longer", the readout will show (`last shot` against `cap cut`).
 - **Camera-jump check, total-turn cap, turned-away and oscillation checks:** they only stop, they never slow a turn.
   Ruled out.
@@ -2451,7 +2451,7 @@ Modelled options:
 
 **Whether the soft start is what the user felt.**
 
-- The model puts it at 33 to 150 ms at 60 fps and 12 to 31 ms at 165 fps. That is noticeable at 60 fps and large
+- The model puts it at 33 to 150 ms at 60 fps and 12 to 43 ms at 165 fps. That is noticeable at 60 fps and large
   angles, borderline at high fps.
 - If the readout's slow entries show `measured this press` (a dropped cache, 0.45 s or more), a high `lock +` time
   (search), or `target 2` (a re-lock), the cause is elsewhere, and the cap options in 16.4 won't help.

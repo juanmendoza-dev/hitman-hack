@@ -1,7 +1,9 @@
 #include "BoneRead.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 
 #include <Windows.h>
 #include <Psapi.h>
@@ -77,6 +79,47 @@ namespace {
     constexpr float c_HeadMinAboveFoot = 0.05f, c_HeadMaxAboveFoot = 2.2f;
     constexpr float c_HeadMaxHorizontal = 1.2f;
 
+    // Skeleton. Global bone IDs from docs/specs/bone-data-research.md table A (= the SDK's BoneId_Enum), the ones the
+    // research's pass 2 section 3 lists for a skeleton. Pelvis (1) and head (7) come from the head read's own lookups.
+    // Chest: spine2 (4), else spine1 (3). Neck: neck (5), else neck1 (6). The second ID is tried only when the first is
+    // not in the map.
+    struct JointIds {
+        SkeletonJoint m_Joint;
+        int32_t m_Ids[2];
+    };
+
+    constexpr JointIds c_JointIds[] = {
+        { SkeletonJoint::Chest, { 4, 3 } },
+        { SkeletonJoint::Neck, { 5, 6 } },
+        { SkeletonJoint::LeftUpperArm, { 25, 0 } },
+        { SkeletonJoint::LeftForearm, { 29, 0 } },
+        { SkeletonJoint::LeftHand, { 33, 0 } },
+        { SkeletonJoint::RightUpperArm, { 50, 0 } },
+        { SkeletonJoint::RightForearm, { 54, 0 } },
+        { SkeletonJoint::RightHand, { 58, 0 } },
+        { SkeletonJoint::LeftThigh, { 8, 0 } },
+        { SkeletonJoint::LeftCalf, { 12, 0 } },
+        { SkeletonJoint::LeftFoot, { 13, 0 } },
+        { SkeletonJoint::RightThigh, { 16, 0 } },
+        { SkeletonJoint::RightCalf, { 20, 0 } },
+        { SkeletonJoint::RightFoot, { 21, 0 } },
+    };
+    static_assert(std::size(c_JointIds) == c_SkeletonJointCount - 2, "every joint but pelvis and head");
+    static_assert(c_SkeletonJointCount <= 32, "m_Present is 32 bits");
+
+    // LookUp's "not in the map" for an optional joint: never returned by anything else.
+    constexpr BoneFail c_JointAbsent = BoneFail::Count;
+
+    // A hand at full reach is about 0.8 m from the shoulder and 1.3 m from the pelvis; a foot about 1 m. 2.5 m is the
+    // prompt's bound: only a joint from another space or a broken chain gets that far.
+    constexpr float c_JointMaxFromPelvis = 2.5f;
+    // World: no joint more than 2.5 m from the actor's foot (m_mTransform.Trans). A raised hand on a standing NPC is
+    // about 2.1 m up.
+    constexpr float c_JointMaxFromFoot = 2.5f;
+    // Head joint to the farther foot, 3D (not height, so a lying NPC passes): standing about 1.5 m, seated about 1.1,
+    // crouched about 0.8, lying about 1.5. Bounds are guesses with margin; none were measured in game.
+    constexpr float c_FigureMin = 0.5f, c_FigureMax = 2.4f;
+
     constexpr DWORD c_ReadableProtect = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
         PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
 
@@ -146,6 +189,7 @@ namespace {
     bool IsFinite(const SVector3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
     float Length(V3 p) { return std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z); }
     V3 ToV3(const SVector3& p) { return { p.x, p.y, p.z }; }
+    SVector3 ToSVector3(V3 p) { return SVector3(p.x, p.y, p.z); }
 
     V3 ToWorld(const SMatrix43& w, V3 p) {
         return Add(
@@ -208,6 +252,30 @@ namespace {
         p_Out = p;
         return IsFinite(p) ? BoneFail::None : BoneFail::NotFinite;
     }
+
+    // The head read's world tests: matrix finite, world head finite, and inside the box around the foot.
+    BoneFail PlaceHead(const SMatrix43& p_World, V3 p_HeadModel, V3& p_Out) {
+        if (!IsFinite(p_World.XAxis) || !IsFinite(p_World.YAxis) || !IsFinite(p_World.ZAxis) ||
+            !IsFinite(p_World.Trans)) {
+            return BoneFail::NotFinite;
+        }
+
+        const V3 s_World = ToWorld(p_World, p_HeadModel);
+
+        if (!IsFinite(s_World)) {
+            return BoneFail::NotFinite;
+        }
+
+        const V3 s_FromFoot = Sub(s_World, ToV3(p_World.Trans));
+
+        if (!(std::sqrt(s_FromFoot.x * s_FromFoot.x + s_FromFoot.y * s_FromFoot.y) < c_HeadMaxHorizontal) ||
+            !(s_FromFoot.z >= c_HeadMinAboveFoot) || !(s_FromFoot.z <= c_HeadMaxAboveFoot)) {
+            return BoneFail::ImplausibleOffset;
+        }
+
+        p_Out = s_World;
+        return BoneFail::None;
+    }
 }
 
 const char* BoneFailName(BoneFail p_Fail) {
@@ -233,6 +301,9 @@ const char* BoneFailName(BoneFail p_Fail) {
         case BoneFail::ImplausibleHeight: return "implausible height";
         case BoneFail::ImplausibleOffset: return "implausible offset";
         case BoneFail::Fault: return "fault (caught)";
+        case BoneFail::ChestMissing: return "chest ID missing";
+        case BoneFail::JointTooFar: return "joint over 2.5 m out";
+        case BoneFail::ImplausibleFigure: return "head to foot not a body length";
         default: return "?";
     }
 }
@@ -256,6 +327,7 @@ void BoneReader::Init(uintptr_t p_ModuleBase) {
 }
 
 void BoneReader::BeginFrame() {
+    ++m_FrameSerial;
     m_Frame = BoneReadStats {};
     m_VirtualQueriesLeft = c_VirtualQueryBudget;
 }
@@ -385,7 +457,12 @@ BoneFail BoneReader::LookUp(const MapView& p_Map, int32_t p_Id, int32_t p_Count,
     return p_Missing;
 }
 
-BoneFail BoneReader::Read(uintptr_t p_Actor, const SMatrix43& p_World, SVector3& p_Head) {
+// The chain from the actor to the pose and parent copies and the map header (research sections 2 and 3), shared by the
+// head and skeleton reads. Every Load overwrites the buffers, so it ends any reuse of an earlier head read's pose.
+BoneFail BoneReader::Load(uintptr_t p_Actor) {
+    m_MemoValid = false;
+    m_Rig = Rig {};
+
     if (!m_RightBuild) {
         return BoneFail::WrongBuild;
     }
@@ -469,9 +546,9 @@ BoneFail BoneReader::Read(uintptr_t p_Actor, const SMatrix43& p_World, SVector3&
         return BoneFail::CountMismatch;
     }
 
-    const auto n = static_cast<int32_t>(s_Count);
-
     // One bulk copy of entries [0, n); the entry at n is never read.
+    ++m_Frame.m_PoseCopies;
+
     if (s_Begin % alignof(float) != 0 || !Copy(s_Begin, m_Pose.data(), s_Count * sizeof(Entry))) {
         return BoneFail::Unreadable;
     }
@@ -505,6 +582,14 @@ BoneFail BoneReader::Read(uintptr_t p_Actor, const SMatrix43& p_World, SVector3&
         return BoneFail::MapBad;
     }
 
+    m_Rig = Rig { s_Network, s_X, s_Begin, s_End, static_cast<int32_t>(s_Count), s_View };
+    return BoneFail::None;
+}
+
+// Head and pelvis from the copies (map lookups, parent walks), then the model-space torso tests. Needs a good Load.
+BoneFail BoneReader::CheckTorso(Torso& p_Torso) {
+    const int32_t n = m_Rig.m_Count;
+    const MapView& s_View = m_Rig.m_Map;
     int32_t s_Head = -1;
     int32_t s_Pelvis = -1;
 
@@ -562,32 +647,53 @@ BoneFail BoneReader::Read(uintptr_t p_Actor, const SMatrix43& p_World, SVector3&
         return BoneFail::ImplausibleHeight;
     }
 
-    if (!IsFinite(p_World.XAxis) || !IsFinite(p_World.YAxis) || !IsFinite(p_World.ZAxis) || !IsFinite(p_World.Trans)) {
-        return BoneFail::NotFinite;
+    p_Torso = Torso { ToSVector3(s_HeadModel), ToSVector3(s_PelvisModel), s_Head, s_Pelvis };
+    return BoneFail::None;
+}
+
+// The probe's torn check: [net+0x18] is still X, the busy flag is not 1, and the array did not move. All these pages
+// were checked by Load: no new page query.
+BoneFail BoneReader::CheckStillWhole() {
+    uintptr_t s_XAfter = 0;
+    uint8_t s_XBlockAfter[c_XBlock];
+
+    if (!Copy(m_Rig.m_Network + c_NetworkX, &s_XAfter, sizeof(s_XAfter)) || s_XAfter != m_Rig.m_X ||
+        !Copy(m_Rig.m_X + c_XBlockStart, s_XBlockAfter, sizeof(s_XBlockAfter)) ||
+        At<int32_t>(s_XBlockAfter, c_XBusy) == 1 || At<uintptr_t>(s_XBlockAfter, c_XBegin) != m_Rig.m_Begin ||
+        At<uintptr_t>(s_XBlockAfter, c_XEnd) != m_Rig.m_End) {
+        return BoneFail::Torn;
     }
 
-    const V3 s_World = ToWorld(p_World, s_HeadModel);
+    return BoneFail::None;
+}
 
-    if (!IsFinite(s_World)) {
-        return BoneFail::NotFinite;
+BoneFail BoneReader::Read(uintptr_t p_Actor, const SMatrix43& p_World, SVector3& p_Head) {
+    if (const BoneFail s_Fail = Load(p_Actor); s_Fail != BoneFail::None) {
+        return s_Fail;
     }
 
-    const V3 s_FromFoot = Sub(s_World, ToV3(p_World.Trans));
+    Torso s_Torso;
 
-    if (!(std::sqrt(s_FromFoot.x * s_FromFoot.x + s_FromFoot.y * s_FromFoot.y) < c_HeadMaxHorizontal) ||
-        !(s_FromFoot.z >= c_HeadMinAboveFoot) || !(s_FromFoot.z <= c_HeadMaxAboveFoot)) {
-        return BoneFail::ImplausibleOffset;
+    if (const BoneFail s_Fail = CheckTorso(s_Torso); s_Fail != BoneFail::None) {
+        return s_Fail;
     }
 
-    // Torn guard. First the probe's: the flag went to 1 or the array moved while it was copied. That misses a whole
-    // write (flag 0, 1, 0) during the copy, so the entries the head was built from (its chain, which holds the pelvis's)
-    // are read again and must be byte-equal to the copy. All these pages were checked above: no new page query.
-    int32_t s_Index = s_Head;
+    V3 s_World {};
+
+    if (const BoneFail s_Fail = PlaceHead(p_World, ToV3(s_Torso.m_Head), s_World); s_Fail != BoneFail::None) {
+        return s_Fail;
+    }
+
+    // Torn guard. The probe's check (CheckStillWhole) misses a whole write (flag 0, 1, 0) during the copy, so first the
+    // entries the head was built from (its chain, which holds the pelvis's) are read again and must be byte-equal to
+    // the copy. All these pages were checked above: no new page query.
+    const int32_t n = m_Rig.m_Count;
+    int32_t s_Index = s_Torso.m_HeadIndex;
 
     for (int32_t s_Steps = 0; s_Index > 0 && s_Index < n && s_Steps <= n; ++s_Steps) {
         Entry s_Again;
 
-        if (!Copy(s_Begin + static_cast<uintptr_t>(s_Index) * sizeof(Entry), &s_Again, sizeof(s_Again)) ||
+        if (!Copy(m_Rig.m_Begin + static_cast<uintptr_t>(s_Index) * sizeof(Entry), &s_Again, sizeof(s_Again)) ||
             std::memcmp(&s_Again, &m_Pose[s_Index], sizeof(Entry)) != 0) {
             return BoneFail::Torn;
         }
@@ -595,13 +701,8 @@ BoneFail BoneReader::Read(uintptr_t p_Actor, const SMatrix43& p_World, SVector3&
         s_Index = m_Parents[s_Index];
     }
 
-    uintptr_t s_XAfter = 0;
-    uint8_t s_XBlockAfter[c_XBlock];
-
-    if (!Copy(s_Network + c_NetworkX, &s_XAfter, sizeof(s_XAfter)) || s_XAfter != s_X ||
-        !Copy(s_X + c_XBlockStart, s_XBlockAfter, sizeof(s_XBlockAfter)) || At<int32_t>(s_XBlockAfter, c_XBusy) == 1 ||
-        At<uintptr_t>(s_XBlockAfter, c_XBegin) != s_Begin || At<uintptr_t>(s_XBlockAfter, c_XEnd) != s_End) {
-        return BoneFail::Torn;
+    if (const BoneFail s_Fail = CheckStillWhole(); s_Fail != BoneFail::None) {
+        return s_Fail;
     }
 
     p_Head = SVector3(s_World.x, s_World.y, s_World.z);
@@ -627,6 +728,198 @@ bool BoneReader::TryGetHeadBone(uintptr_t p_Actor, const SMatrix43& p_World, SVe
         return false;
     }
 
+    // The buffers now hold this actor's checked pose, until the next Load. A skeleton read of it this frame reuses it.
+    m_MemoValid = true;
+    m_MemoActor = p_Actor;
+    m_MemoFrame = m_FrameSerial;
+
     p_Head = s_Head;
     return true;
+}
+
+// The head read's chain and tests, then the other joints, the figure tests, PlaceSkeleton and a torn guard over the
+// whole pose. p_Reuse: the buffers already hold this actor's pose from a good head read this frame (checked by the
+// caller through ReusableActor), so Load is skipped.
+BoneFail BoneReader::ReadSkeleton(
+    uintptr_t p_Actor, const SMatrix43& p_World, bool p_Reuse, SkeletonPose& p_Model, SkeletonPose& p_WorldPose
+) {
+    if (!p_Reuse) {
+        if (const BoneFail s_Fail = Load(p_Actor); s_Fail != BoneFail::None) {
+            return s_Fail;
+        }
+    }
+
+    Torso s_Torso;
+
+    if (const BoneFail s_Fail = CheckTorso(s_Torso); s_Fail != BoneFail::None) {
+        return s_Fail;
+    }
+
+    const int32_t n = m_Rig.m_Count;
+    SkeletonPose s_Model;
+    const auto s_Set = [&s_Model](SkeletonJoint p_Joint, V3 p_Position) {
+        s_Model.m_Joints[static_cast<size_t>(p_Joint)] = ToSVector3(p_Position);
+        s_Model.m_Present |= 1u << static_cast<uint32_t>(p_Joint);
+    };
+
+    s_Set(SkeletonJoint::Pelvis, ToV3(s_Torso.m_Pelvis));
+    s_Set(SkeletonJoint::Head, ToV3(s_Torso.m_Head));
+
+    // The other joints. A broken map (MapBad, Unreadable) fails the figure. A joint the rig lacks, or whose chain has a
+    // bad bone, is left out: its lines are not drawn. The chest is needed (arms and spine hang on it).
+    for (const JointIds& s_Joint : c_JointIds) {
+        for (const int32_t s_Id : s_Joint.m_Ids) {
+            int32_t s_Index = -1;
+
+            if (s_Id <= 0) {
+                continue;
+            }
+
+            if (const BoneFail s_Fail = LookUp(m_Rig.m_Map, s_Id, n, c_JointAbsent, s_Index); s_Fail == c_JointAbsent) {
+                continue;
+            }
+            else if (s_Fail != BoneFail::None) {
+                return s_Fail;
+            }
+
+            V3 s_Position {};
+            bool s_Unused = false;
+
+            if (ModelPosition(m_Pose.data(), m_Parents.data(), n, s_Index, -1, s_Position, s_Unused) == BoneFail::None) {
+                s_Set(s_Joint.m_Joint, s_Position);
+            }
+
+            break;
+        }
+    }
+
+    if (!s_Model.Has(SkeletonJoint::Chest)) {
+        return BoneFail::ChestMissing;
+    }
+
+    // Model-space figure tests. Every joint near the pelvis; the head a body length from the farther foot.
+    const V3 s_Pelvis = ToV3(s_Torso.m_Pelvis);
+    const V3 s_Head = ToV3(s_Torso.m_Head);
+    float s_HeadToFoot = -1.f;
+
+    for (size_t i = 0; i < c_SkeletonJointCount; ++i) {
+        if (!s_Model.Has(static_cast<SkeletonJoint>(i))) {
+            continue;
+        }
+
+        const V3 s_Joint = ToV3(s_Model.m_Joints[i]);
+
+        if (!(Length(Sub(s_Joint, s_Pelvis)) <= c_JointMaxFromPelvis)) {
+            return BoneFail::JointTooFar;
+        }
+
+        if (static_cast<SkeletonJoint>(i) == SkeletonJoint::LeftFoot ||
+            static_cast<SkeletonJoint>(i) == SkeletonJoint::RightFoot) {
+            s_HeadToFoot = std::max(s_HeadToFoot, Length(Sub(s_Head, s_Joint)));
+        }
+    }
+
+    if (s_HeadToFoot >= 0.f && (!(s_HeadToFoot >= c_FigureMin) || !(s_HeadToFoot <= c_FigureMax))) {
+        return BoneFail::ImplausibleFigure;
+    }
+
+    SkeletonPose s_World;
+
+    if (const BoneFail s_Fail = PlaceSkeleton(s_Model, p_World, s_World); s_Fail != BoneFail::None) {
+        return s_Fail;
+    }
+
+    // Torn guard: the whole pose copied again must be byte-equal to the first copy (its pages were checked by Load, so
+    // no new page query), then the probe's check. Stronger than re-reading the 16 chains, and one memcpy.
+    const size_t s_Bytes = static_cast<size_t>(n) * sizeof(Entry);
+
+    if (!Copy(m_Rig.m_Begin, m_PoseAgain.data(), s_Bytes) || std::memcmp(m_PoseAgain.data(), m_Pose.data(), s_Bytes) != 0) {
+        return BoneFail::Torn;
+    }
+
+    if (const BoneFail s_Fail = CheckStillWhole(); s_Fail != BoneFail::None) {
+        return s_Fail;
+    }
+
+    p_Model = s_Model;
+    p_WorldPose = s_World;
+    return BoneFail::None;
+}
+
+// MSVC SEH: plain data only (C2712), as ReadGuarded.
+BoneFail BoneReader::ReadSkeletonGuarded(
+    uintptr_t p_Actor, const SMatrix43* p_World, bool p_Reuse, SkeletonPose* p_Model, SkeletonPose* p_WorldPose
+) {
+    __try {
+        return ReadSkeleton(p_Actor, *p_World, p_Reuse, *p_Model, *p_WorldPose);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) {
+        return BoneFail::Fault;
+    }
+}
+
+bool BoneReader::TryGetSkeleton(
+    uintptr_t p_Actor, const SMatrix43& p_World, SkeletonPose& p_Model, SkeletonPose& p_WorldPose, BoneFail& p_Why
+) {
+    ++m_Frame.m_SkeletonCalls;
+
+    const bool s_Reuse = p_Actor != 0 && ReusableActor() == p_Actor;
+    SkeletonPose s_Model;
+    SkeletonPose s_World;
+    p_Why = ReadSkeletonGuarded(p_Actor, &p_World, s_Reuse, &s_Model, &s_World);
+
+    // The reused copy is older than this call: a write since then reads as torn. One fresh read decides.
+    if (p_Why == BoneFail::Torn && s_Reuse) {
+        p_Why = ReadSkeletonGuarded(p_Actor, &p_World, false, &s_Model, &s_World);
+    }
+
+    if (p_Why != BoneFail::None) {
+        return false;
+    }
+
+    p_Model = s_Model;
+    p_WorldPose = s_World;
+    return true;
+}
+
+BoneFail PlaceSkeleton(const SkeletonPose& p_Model, const SMatrix43& p_World, SkeletonPose& p_Out) {
+    constexpr uint32_t c_Needed = 1u << static_cast<uint32_t>(SkeletonJoint::Pelvis) |
+        1u << static_cast<uint32_t>(SkeletonJoint::Chest) | 1u << static_cast<uint32_t>(SkeletonJoint::Head);
+
+    if ((p_Model.m_Present & c_Needed) != c_Needed) {
+        return BoneFail::ChestMissing;
+    }
+
+    SkeletonPose s_Out;
+    V3 s_Head {};
+
+    // The head read's own world tests, so a figure never draws a head the aimbot would reject.
+    if (const BoneFail s_Fail = PlaceHead(p_World, ToV3(p_Model.m_Joints[static_cast<size_t>(SkeletonJoint::Head)]), s_Head);
+        s_Fail != BoneFail::None) {
+        return s_Fail;
+    }
+
+    const V3 s_Foot = ToV3(p_World.Trans);
+
+    for (size_t i = 0; i < c_SkeletonJointCount; ++i) {
+        if (!p_Model.Has(static_cast<SkeletonJoint>(i))) {
+            continue;
+        }
+
+        const V3 s_Joint = ToWorld(p_World, ToV3(p_Model.m_Joints[i]));
+
+        if (!IsFinite(s_Joint)) {
+            return BoneFail::NotFinite;
+        }
+
+        if (!(Length(Sub(s_Joint, s_Foot)) <= c_JointMaxFromFoot)) {
+            return BoneFail::JointTooFar;
+        }
+
+        s_Out.m_Joints[i] = ToSVector3(s_Joint);
+    }
+
+    s_Out.m_Present = p_Model.m_Present;
+    p_Out = s_Out;
+    return BoneFail::None;
 }

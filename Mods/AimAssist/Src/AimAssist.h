@@ -16,6 +16,7 @@
 #include "Glacier/ZMath.h"
 
 #include "BoneRead.h"
+#include "SkeletonEsp.h"
 
 struct ProbeActorRow {
     std::string m_Name;
@@ -633,6 +634,10 @@ private:
     void UpdateEspFrame(float p_MaxDistance);
     void DrawEspWindow();
     void DrawEspBoxes(IRenderer* p_Renderer);
+    void UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared);
+    void DrawSkeletonControls();
+    void DrawSkeletons(IRenderer* p_Renderer);
+    void LogSkeletonEsp();
 
     DECLARE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId);
     void RecordLookInput(const ActionName& p_Name, float p_Value);
@@ -726,6 +731,20 @@ private:
     float m_EspColor[4] = { 1.f, 0.f, 0.f, 1.f }; // RGBA, guarded by m_EspMutex
     std::atomic<size_t> m_EspTargetCount = 0;
     std::atomic<size_t> m_EspDrawnCount = 0;
+
+    // Skeleton ESP: drawn with the boxes (same "ESP on" toggle, hidden with the SDK UI). Off by default, never saved.
+    std::atomic<bool> m_SkeletonEnabled = false;
+    std::atomic<float> m_SkeletonRange = 40.f;
+    std::atomic<int> m_SkeletonReads = 12;     // skeleton reads per frame
+    std::atomic<int> m_SkeletonThickness = 1;  // pixels
+    float m_SkeletonColor[4] = { 1.f, 1.f, 1.f, 1.f }; // RGBA, guarded by m_EspMutex
+    SkeletonFrame m_SkeletonFrame;                     // guarded by m_EspMutex
+    std::chrono::steady_clock::time_point m_SkeletonTime; // of m_SkeletonFrame, guarded by m_EspMutex
+    std::atomic<size_t> m_SkeletonDrawnCount = 0;
+    // Game thread only.
+    SkeletonEsp m_Skeleton;
+    SkeletonFrame m_SkeletonWork;
+    std::array<SkeletonActor, c_EspMaxTargets> m_SkeletonActors {};
 
     // Look-input finder. Slots are append-only; the chosen names are slot indices, -1 = none.
     std::atomic<bool> m_ShowNudgeWindow = false;

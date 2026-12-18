@@ -386,7 +386,7 @@ first in each frame, as it does in the game.
 
 | You see | Meaning |
 |---|---|
-| Figure offset from the body on some NPCs | The pose is not the rendered one for that NPC (section 9). Paste its dump line |
+| Figure offset from the body on some NPCs | The pose is not the rendered one for that NPC (section 10). Paste its dump line |
 | "nothing to draw" high, with fails "pose busy" or "pose torn" | Reads collide with the game's writes. Paste the fails line |
 | `VirtualQuery` above 0 often, or "largest read" over 200 µs | Pages outside the working set. Paste the cost line |
 | A seated NPC with no figure, "head to foot not a body length" | The figure bound is too tight. Paste the line |

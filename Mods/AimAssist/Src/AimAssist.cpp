@@ -969,6 +969,10 @@ namespace {
         float m_Angle = 0.f;
         float m_Distance = 0.f;
         int m_Candidates = 0;
+        // The picked actor's head joint minus its foot, when its bone read this frame worked: seeds the hold, so a
+        // failed read on the lock frame's tracking step is held instead of falling back.
+        bool m_HasBone = false;
+        SVector3 m_BoneOffset;
     };
 
     struct Prefiltered {
@@ -1031,12 +1035,15 @@ namespace {
             const ActorSample& s_Actor = p_Actors.m_Actors[s_List[k].m_Index];
             const float s_Distance = std::sqrt(s_Actor.m_PlayerDistanceSquared);
             SVector3 s_Head = HeadPosition(s_Actor.m_Foot, p_Settings.m_HeadHeight);
+            bool s_HasBone = false;
+            SVector3 s_Bone;
 
             if (k < s_ReadCount) {
-                SVector3 s_Bone;
                 BoneFail s_Why = BoneFail::None;
+                s_HasBone =
+                    ReadHeadBone(*p_Bones.m_Reader, s_Actor.m_Id, s_Actor.m_World, s_Bone, s_Why, p_Bones.m_Micros);
 
-                if (ReadHeadBone(*p_Bones.m_Reader, s_Actor.m_Id, s_Actor.m_World, s_Bone, s_Why, p_Bones.m_Micros)) {
+                if (s_HasBone) {
                     s_Head = s_Bone + SVector3(0.f, 0.f, p_Settings.m_BoneOffsetUp);
                 }
 
@@ -1067,6 +1074,8 @@ namespace {
                 s_Best.m_Actor = &s_Actor;
                 s_Best.m_Angle = s_Angle;
                 s_Best.m_Distance = s_Distance;
+                s_Best.m_HasBone = s_HasBone;
+                s_Best.m_BoneOffset = s_HasBone ? s_Bone - s_Actor.m_Foot : SVector3();
             }
         }
 
@@ -3554,7 +3563,8 @@ bool AimAssist::PickTarget(
     m_Aimbot.m_TargetFoot = s_Choice.m_Actor->m_Foot;
     m_Aimbot.m_StartForward = p_Pose.m_Forward;
     m_Aimbot.m_Lead = LeadEstimate { SVector3(), 0, p_Now };
-    m_Aimbot.m_HasBoneOffset = false;
+    m_Aimbot.m_HasBoneOffset = s_Choice.m_HasBone;
+    m_Aimbot.m_BoneOffset = s_Choice.m_BoneOffset;
     m_Aimbot.m_BoneHeldFrames = 0;
     m_Aimbot.m_InFallback = false;
     m_Aimbot.m_GoodReads = 0;

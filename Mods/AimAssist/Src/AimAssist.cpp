@@ -242,6 +242,8 @@ namespace {
     constexpr float c_CameraJumpFactor = 3.f;
     constexpr float c_TurnedAwayDeg = 0.01f;
     constexpr float c_DegreesPerRadian = 180.f / std::numbers::pi_v<float>;
+    // Reactivity readout: a lock is "on target" from the first frame both errors are within this.
+    constexpr float c_OnTargetDeg = 1.f;
     const SVector4 c_TargetMarkerColor(0.f, 1.f, 1.f, 1.f);
 
     // Any thread. Reads at most 48 bytes through the game's pointer, stopping at the first NUL (no strlen on it).
@@ -1385,6 +1387,47 @@ namespace {
         return std::format(
             "at {:.3f} s ({:.3f} s after the loss)", p_Switch.m_NextLockSeconds,
             p_Switch.m_NextLockSeconds - p_Switch.m_LostSeconds
+        );
+    }
+
+    // Render thread and dump, reactivity readout. "+183 ms", or "-" when not reached.
+    std::string FormatMs(float p_Ms) {
+        return std::isnan(p_Ms) ? std::string("-") : std::format("+{:.0f} ms", p_Ms);
+    }
+
+    const char* ReactSourceName(HeadSource p_Source) {
+        switch (p_Source) {
+            case HeadSource::Bone:
+                return "bone";
+            case HeadSource::BoneHeld:
+                return "bone held";
+            case HeadSource::Fallback:
+                return "fallback";
+            default:
+                return "-";
+        }
+    }
+
+    // One lock: "press, target 1, cached, 12.3 deg off, last shot 340 ms before: lock +0 ms, within 1 deg +183 ms
+    // (31 frames, bone), on the head +260 ms, soft start over +210 ms, 1 deg cap cut 12 frames; ended: target died".
+    std::string DescribeReactEntry(const ReactEntry& p_Entry) {
+        const std::string s_Shot = std::isnan(p_Entry.m_SinceShotMs)
+                                       ? std::string("no shot seen")
+                                       : std::format("last shot {:.0f} ms before", p_Entry.m_SinceShotMs);
+        const std::string s_OnTarget = p_Entry.m_OnTargetFrames < 0
+                                           ? std::string("never")
+                                           : std::format(
+                                                 "{} ({} frames, {})", FormatMs(p_Entry.m_OnTargetMs),
+                                                 p_Entry.m_OnTargetFrames, ReactSourceName(p_Entry.m_OnTargetSource)
+                                             );
+
+        return std::format(
+            "{}, target {}, {}, {:.1f} deg off, {}: lock {}, within {:.0f} deg {}, on the head {}, soft start over {}, "
+            "1 deg cap cut {} frames; {}{}",
+            p_Entry.m_Relock ? "re-lock" : "press", p_Entry.m_LockIndex, p_Entry.m_GainSource, p_Entry.m_LockAngle,
+            s_Shot, FormatMs(p_Entry.m_LockMs), c_OnTargetDeg, s_OnTarget, FormatMs(p_Entry.m_OnHeadMs),
+            FormatMs(p_Entry.m_SoftStartMs), p_Entry.m_CappedFrames, *p_Entry.m_End ? "ended: " : "running",
+            p_Entry.m_End
         );
     }
 
@@ -3342,6 +3385,7 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
 
     m_Aimbot = AimbotRun {};
     m_Aimbot.m_PressTime = p_Now;
+    m_Aimbot.m_ReactStart = p_Now;
     m_Aimbot.m_ShootPressesAtStart = m_ShootPressCount;
 
     {
@@ -3458,6 +3502,14 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
         s_Result.m_OneDegSeconds = std::chrono::duration<float>(p_Frame.m_Now - m_Aimbot.m_PressTime).count();
     }
 
+    if (ReactEntry* s_React = CurrentReactEntry(); s_React && s_React->m_OnTargetFrames < 0 &&
+        s_LargerError <= c_OnTargetDeg) {
+        s_React->m_OnTargetFrames = m_Aimbot.m_PressFrames - m_Aimbot.m_ReactStartFrame;
+        s_React->m_OnTargetMs =
+            std::chrono::duration<float, std::milli>(p_Frame.m_Now - m_Aimbot.m_ReactStart).count();
+        s_React->m_OnTargetSource = s_Result.m_HeadSource;
+    }
+
     s_Result.m_TotalTurn = AngleBetweenDeg(m_Aimbot.m_StartForward, s_Pose->m_Forward);
 
     if (!(s_Result.m_TotalTurn <= c_AimbotTurnFovFactor * s_Result.m_Settings.m_FovDeg + c_AimbotTurnMarginDeg)) {
@@ -3572,6 +3624,8 @@ bool AimAssist::PickTarget(
     m_Aimbot.m_Blending = false;
     s_Result.m_FailBits = 0;
     s_Result.m_FailBitsFrames = 0;
+
+    OpenReactEntry(s_Choice.m_Angle, p_Now);
 
     if (s_Result.m_Locks == 0) {
         s_Result.m_LockFrame = m_Aimbot.m_PressFrames;
@@ -3755,6 +3809,9 @@ void AimAssist::LoseTarget(
     }
 
     ClearLookOutput();
+    CloseReactEntry(p_Reason);
+    s_Run.m_ReactStart = p_Now;
+    s_Run.m_ReactStartFrame = s_Run.m_PressFrames;
 
     if (p_StillAlive) {
         ++s_Result.m_LostAlive;
@@ -3906,6 +3963,11 @@ bool AimAssist::StepSoftStart(const CameraPose& p_Pose, const FrameInput& p_Fram
                 if (std::isnan(s_Result.m_SoftStartSeconds)) {
                     s_Result.m_SoftStartSeconds =
                         std::chrono::duration<float>(p_Frame.m_Now - s_Run.m_PressTime).count();
+                }
+
+                if (ReactEntry* s_React = CurrentReactEntry()) {
+                    s_React->m_SoftStartMs =
+                        std::chrono::duration<float, std::milli>(p_Frame.m_Now - s_Run.m_ReactStart).count();
                 }
 
                 return true;
@@ -4204,6 +4266,11 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
             s_Result.m_OnHeadFrame = m_Aimbot.m_PressFrames;
             s_Result.m_OnHeadSeconds = std::chrono::duration<float>(p_Frame.m_Now - m_Aimbot.m_PressTime).count();
         }
+
+        if (ReactEntry* s_React = CurrentReactEntry(); s_React && std::isnan(s_React->m_OnHeadMs)) {
+            s_React->m_OnHeadMs =
+                std::chrono::duration<float, std::milli>(p_Frame.m_Now - m_Aimbot.m_ReactStart).count();
+        }
     }
 
     if (!std::isnan(s_Result.m_FirstOnTargetSeconds)) {
@@ -4274,6 +4341,10 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
     const float s_SpeedTurn = s_Settings.m_LockSpeed * std::min(p_Frame.m_FrameSeconds, c_MaxSpeedFrameSeconds);
     const float s_MaxTurn = m_Aimbot.m_Verified ? s_SpeedTurn : std::min(s_SpeedTurn, c_SoftStartMaxTurnDeg);
     const float s_Scale = s_Turn > s_MaxTurn ? s_MaxTurn / s_Turn : 1.f;
+
+    if (ReactEntry* s_React = CurrentReactEntry(); s_React && s_MaxTurn < s_SpeedTurn && s_Turn > s_MaxTurn) {
+        ++s_React->m_CappedFrames;
+    }
     const float s_Horizontal = s_TurnYaw * s_Scale / s_GainYaw;
     const float s_Vertical = s_TurnPitch * s_Scale / s_GainPitch;
 
@@ -4302,6 +4373,7 @@ void AimAssist::PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::c
 // Game thread. Output to 0 first, then the numbers for the window and the dump.
 void AimAssist::StopAimbot(const char* p_Reason, const char* p_Detail) {
     ClearLookOutput();
+    CloseReactEntry(p_Reason);
 
     AimbotStatus& s_Status = m_Aimbot.m_Status;
     AimbotResult& s_Result = s_Status.m_Result;
@@ -4332,6 +4404,7 @@ void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_cloc
     std::scoped_lock s_Lock(m_AimbotMutex);
     m_AimbotStatus = m_Aimbot.m_Status;
     m_AimbotStatus.m_Cache = m_GainCache;
+    m_AimbotReact = m_ReactLog;
 
     if (p_AppendTrace) {
         const AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
@@ -4515,6 +4588,7 @@ void AimAssist::DrawAimbotControls() {
 
     ImGui::Separator();
     DrawAimbotStatus(CopyAimbotStatus());
+    DrawReactLog();
 
     if (ImGui::Button("Dump aimbot result to log")) {
         LogAimbot();
@@ -4742,8 +4816,88 @@ void AimAssist::LogAimbot() {
         Logger::Info("[AimAssist] actor type check (unconfirmed read), would pick: {}", DescribeActorTypeCheck(s_Check));
     }
 
+    LogReactLog();
+
     LogOutputLifetime();
     LogTrace(s_Trace);
+}
+
+// Game thread, at every lock (PickTarget). Opens the next reactivity entry; the start (m_ReactStart) is the press, or
+// the loss before a re-lock (LoseTarget).
+void AimAssist::OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::time_point p_Now) {
+    CloseReactEntry("replaced");
+
+    const AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
+    ReactEntry& s_Entry = m_ReactLog.m_Entries[static_cast<size_t>(m_ReactLog.m_Count) % c_ReactLogSize];
+
+    s_Entry = ReactEntry {};
+    s_Entry.m_Relock = s_Result.m_Locks > 0;
+    s_Entry.m_LockIndex = s_Result.m_Locks + 1;
+    s_Entry.m_GainSource = s_Result.m_Locks > 0 ? s_Result.m_GainSource
+                                                : (m_Aimbot.m_Cached ? "cached" : "measured this press");
+    s_Entry.m_LockAngle = p_LockAngle;
+    s_Entry.m_LockMs = std::chrono::duration<float, std::milli>(p_Now - m_Aimbot.m_ReactStart).count();
+
+    if (m_LastShotTime != std::chrono::steady_clock::time_point {}) {
+        s_Entry.m_SinceShotMs = std::chrono::duration<float, std::milli>(p_Now - m_LastShotTime).count();
+    }
+
+    ++m_ReactLog.m_Count;
+    m_Aimbot.m_ReactOpen = true;
+}
+
+// Game thread: the open entry's lock ended (stop, loss, or a new lock).
+void AimAssist::CloseReactEntry(const char* p_End) {
+    if (ReactEntry* s_Entry = CurrentReactEntry()) {
+        s_Entry->m_End = p_End;
+        m_Aimbot.m_ReactOpen = false;
+    }
+}
+
+// Game thread. The latest entry while this press's lock is open, else null. Valid until the next Open.
+ReactEntry* AimAssist::CurrentReactEntry() {
+    if (!m_Aimbot.m_ReactOpen || m_ReactLog.m_Count <= 0) {
+        return nullptr;
+    }
+
+    return &m_ReactLog.m_Entries[static_cast<size_t>(m_ReactLog.m_Count - 1) % c_ReactLogSize];
+}
+
+// Render thread. The last c_ReactLogSize locks, newest first.
+void AimAssist::DrawReactLog() {
+    ReactLog s_Log;
+
+    {
+        std::scoped_lock s_Lock(m_AimbotMutex);
+        s_Log = m_AimbotReact;
+    }
+
+    ImGui::Text(
+        "Time to on target (last %d locks, newest first; from the press, or from the loss for a re-lock):",
+        static_cast<int>(std::min<size_t>(static_cast<size_t>(s_Log.m_Count), c_ReactLogSize))
+    );
+
+    for (int i = 0; i < s_Log.m_Count && i < static_cast<int>(c_ReactLogSize); ++i) {
+        const ReactEntry& s_Entry = s_Log.m_Entries[static_cast<size_t>(s_Log.m_Count - 1 - i) % c_ReactLogSize];
+
+        ImGui::TextWrapped("  %d. %s", i + 1, DescribeReactEntry(s_Entry).c_str());
+    }
+}
+
+// Render thread, from LogAimbot.
+void AimAssist::LogReactLog() {
+    ReactLog s_Log;
+
+    {
+        std::scoped_lock s_Lock(m_AimbotMutex);
+        s_Log = m_AimbotReact;
+    }
+
+    for (int i = 0; i < s_Log.m_Count && i < static_cast<int>(c_ReactLogSize); ++i) {
+        const ReactEntry& s_Entry = s_Log.m_Entries[static_cast<size_t>(s_Log.m_Count - 1 - i) % c_ReactLogSize];
+
+        Logger::Info("[AimAssist] react {}: {}", i + 1, DescribeReactEntry(s_Entry));
+    }
 }
 
 void AimAssist::DrawAimbotMarker(IRenderer* p_Renderer) {

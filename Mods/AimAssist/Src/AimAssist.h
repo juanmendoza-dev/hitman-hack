@@ -381,6 +381,32 @@ struct AimbotSwitch {
     float m_NextLockSeconds = std::numeric_limits<float>::quiet_NaN();
 };
 
+// Reactivity readout: one entry per lock (a press's first lock, or an auto switch re-lock), the last c_ReactLogSize
+// kept across presses. Times are ms from the start: the press for a first lock, the loss for a re-lock (so the retarget
+// delay is inside). NaN / -1 = not reached. Values and string literals only.
+constexpr size_t c_ReactLogSize = 10;
+
+struct ReactEntry {
+    bool m_Relock = false; // false: the press's first lock
+    int m_LockIndex = 0; // 1 = the press's first target
+    const char* m_GainSource = ""; // "cached" / "measured this press"
+    float m_LockAngle = std::numeric_limits<float>::quiet_NaN(); // deg off the crosshair at the lock
+    float m_SinceShotMs = std::numeric_limits<float>::quiet_NaN(); // last shot before the lock, NaN = none seen
+    float m_LockMs = std::numeric_limits<float>::quiet_NaN();
+    int m_OnTargetFrames = -1; // frames to both errors within c_OnTargetDeg
+    float m_OnTargetMs = std::numeric_limits<float>::quiet_NaN();
+    HeadSource m_OnTargetSource = HeadSource::None; // where the head point came from on that frame
+    float m_OnHeadMs = std::numeric_limits<float>::quiet_NaN(); // to the first dead-zone entry
+    float m_SoftStartMs = std::numeric_limits<float>::quiet_NaN(); // to the end of the soft start
+    int m_CappedFrames = 0; // tracking frames whose turn the soft start's 1 deg cap cut
+    const char* m_End = ""; // why this lock ended, "" while it runs
+};
+
+struct ReactLog {
+    std::array<ReactEntry, c_ReactLogSize> m_Entries {};
+    int m_Count = 0; // entries written ever; the latest is m_Entries[(m_Count - 1) % c_ReactLogSize]
+};
+
 // The look gain kept between presses (spec: measured on the first press of a scene). Game thread only; a copy goes
 // out with the status. NaN gains = nothing cached.
 struct GainCache {
@@ -568,6 +594,11 @@ struct AimbotRun {
     float m_Pitch = 0.f;
     float m_OutputHorizontal = 0.f;
     float m_OutputVertical = 0.f;
+    // Reactivity readout: the latest ReactLog entry belongs to this press and is still open; its start (the press, or
+    // the loss before a re-lock) as a time and as m_PressFrames.
+    bool m_ReactOpen = false;
+    std::chrono::steady_clock::time_point m_ReactStart;
+    int m_ReactStartFrame = 0;
 };
 
 // The opt-in check of the candidate "Aim at" read on the actor the aimbot would pick now. Values only.
@@ -675,6 +706,11 @@ private:
     void DrawAimbotControls();
     void DrawAimbotStatus(const AimbotStatus& p_Status);
     void LogAimbot();
+    void OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::time_point p_Now);
+    void CloseReactEntry(const char* p_End);
+    ReactEntry* CurrentReactEntry();
+    void DrawReactLog();
+    void LogReactLog();
     void DrawAimbotMarker(IRenderer* p_Renderer);
 
     std::atomic<bool> m_ShowWindow = false;
@@ -794,6 +830,10 @@ private:
     AimbotStatus m_AimbotStatus;
     TraceBuffer m_AimbotTrace;
     ActorTypeCheck m_ActorTypeCheck; // guarded by m_AimbotMutex
+    ReactLog m_AimbotReact; // guarded by m_AimbotMutex, a copy of m_ReactLog
+
+    // Reactivity readout, game thread only.
+    ReactLog m_ReactLog;
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

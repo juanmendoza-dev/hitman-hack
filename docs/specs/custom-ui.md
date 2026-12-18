@@ -1,0 +1,75 @@
+# Custom UI: one window, tabs, no SDK menus (design draft)
+
+Status: draft by Agent 0, 2026-12-17. Not built. Build **after** the skeleton ESP and aimbot reactivity branches are
+merged (both add controls to the old panels; the new UI moves them).
+
+## What the user wants
+
+- Press Insert: see **only our window**. No SDK menu bar, no mod list, no other mods' menus, no console.
+- Plain and organized. Tabs: **Aimbot**, **ESP**, **Misc** (called Settings). Misc has the UI colour.
+- No fancy 3D or animation. Readable, same behaviour as now.
+
+## Facts from the SDK source (`ZHMModSDK/Src/ModSDK.cpp`, `UI/`)
+
+- `ModSDK::OnDrawUI(hasFocus)` draws `m_UIConsole`, `m_UIMainMenu` (the top bar, which calls every mod's
+  `OnDrawMenu`), `m_UIModSelector`, then every mod's `OnDrawUI`. Insert toggles the SDK's UI focus (`console_key` in
+  `mods.ini` = 0x52 here).
+- So hiding the SDK menus means **skipping those three `Draw` calls** while our window is the active one. That is an SDK
+  change (a small patch in our fork, built into `ZHMModSDK.dll`), not something a mod can do alone. Installing that
+  DLL is an install into the game folder: only on the user's say-so, with a backup of the current one.
+- Mods can already add their own window from `OnDrawUI` (AimAssist does today). ImGui is available, the SDK has regular
+  and black fonts.
+
+## Layout
+
+One window, centred, about 720 x 480, movable, remembers position, dark theme with one accent colour.
+
+```
++---------------------------------------------------------------+
+| HITMAN HACKS                                   fps 143   [x]  |
++-----------+---------------------------------------------------+
+| Aimbot    |  (content of the selected tab)                    |
+| ESP       |                                                   |
+| Misc      |                                                   |
+|           |                                                   |
+| End = stop|                                                   |
++-----------+---------------------------------------------------+
+| status line: aimbot state, last lock time, bone/fallback      |
++---------------------------------------------------------------+
+```
+
+- **Aimbot tab:** master toggle; Lock speed, FOV cone, Use head bone, Aim offset, Hard lock, Lead, Auto switch +
+  retarget delay; the current status and the "time to on-target" list; Dump to log button. Basic settings on top,
+  an "Advanced" collapsing header for the rest.
+- **ESP tab:** box ESP toggle, colour, range; skeleton ESP toggle, colour, thickness, range, reads per frame; the cost
+  readout under "Advanced".
+- **Misc tab:** UI accent colour (colour picker), window opacity, UI scale, hide-key reminder (Insert), reset all
+  settings, version / game build line, the BoneProbe window launcher (if the probe is still shipped).
+- Left column bottom: the panic key reminder (End).
+- A small always-on status line is optional; the aimbot already shows its state in the window.
+
+## How it is built
+
+- New files in `Mods/AimAssist`: `Ui.h/.cpp` with `DrawWindow()` and one function per tab. The existing panel code moves
+  into `DrawAimbotTab()` / `DrawEspTab()` as is (no logic changes); the state and settings structs stay where they are.
+- Accent colour is stored with the other settings (the file the mod already saves, if any) and applied by pushing
+  ImGui style colours at the start of our window only (so other windows are unaffected).
+- SDK patch (fork): a `bool` the mod sets through the SDK interface (or a `hide_sdk_menus` entry in `mods.ini`) that
+  makes `OnDrawUI` skip the console, main menu and mod selector. Default off: unchanged SDK behaviour when unset.
+  Insert still toggles focus as now. The crash-reporting prompt stays as is.
+- Our window shows only while the SDK has UI focus (same as today), so the game is unobstructed otherwise.
+
+## Risks / open points
+
+- Hiding the mod list also removes the SDK's own way to reach other mods' windows. The user only runs our mods; the
+  `mods.ini` switch lets them turn the SDK menus back on.
+- Changing `ZHMModSDK.dll` is the first time we ship a modified SDK DLL. Needs Agent 2 (it changes UI focus / input
+  handling) and a backup-then-install step.
+- Focus handling: the aimbot stops when the panel has focus (existing behaviour, keep).
+- Colour setting must not make text unreadable: clamp lightness, provide a reset.
+
+## Decisions needed from the user
+
+1. Tab names: Aimbot / ESP / Misc, as above?
+2. Keep the BoneProbe window reachable from Misc, or drop it now that head aim works?
+3. Colour choice: one accent colour (default red) or full light/dark theme?

@@ -202,6 +202,13 @@ namespace {
     constexpr size_t c_BoneReadsPerFrame = 16;
     constexpr float c_BonePrefilterMetres = 0.6f;
     constexpr int c_BoneHoldFrames = 3;
+    // Scratch model (hb_model.py): a seated NPC whose joint is 0.5 m under foot + head height, reads failing at random.
+    // A plain switch between the two points tripped the oscillation stop (it drops the cached gain) 1.7 to 4.2 times in
+    // 10 s at 50% failed reads and 12 to 41 at 80%. Going back to the joint only after 4 good reads in a row, and ramping
+    // the aimed point at 3 m/s after a switch, gave 0 in every case (3 and 10 m, 60 and 165 fps, 20 to 95% failed).
+    // Joint-to-joint motion is not ramped: a real fast move (a duck, 5 m/s) would trail by up to 20 cm.
+    constexpr int c_BoneReturnReads = 4;
+    constexpr float c_HeadBlendSpeed = 3.f;
     constexpr int c_BoneFailHistory = 32;
     constexpr float c_AimbotMinBoneOffset = -0.05f;
     constexpr float c_AimbotMaxBoneOffset = 0.2f;
@@ -1317,6 +1324,14 @@ namespace {
                     p_Result.m_BoneAboveFoot, p_Result.m_AimAboveFoot
                 );
             case HeadSource::Fallback:
+                if (p_Result.m_HeadFail == BoneFail::None) {
+                    return std::format(
+                        "fallback, back to the bone after {} good reads in a row ({} so far, joint {:.2f} m above the "
+                        "foot), aimed {:.2f} m", c_BoneReturnReads, p_Result.m_GoodReads, p_Result.m_BoneAboveFoot,
+                        p_Result.m_AimAboveFoot
+                    );
+                }
+
                 return std::format(
                     "fallback ({}), foot + head height, aimed {:.2f} m above the foot", BoneFailName(p_Result.m_HeadFail),
                     p_Result.m_AimAboveFoot
@@ -3541,6 +3556,10 @@ bool AimAssist::PickTarget(
     m_Aimbot.m_Lead = LeadEstimate { SVector3(), 0, p_Now };
     m_Aimbot.m_HasBoneOffset = false;
     m_Aimbot.m_BoneHeldFrames = 0;
+    m_Aimbot.m_InFallback = false;
+    m_Aimbot.m_GoodReads = 0;
+    m_Aimbot.m_HasAimOffset = false;
+    m_Aimbot.m_Blending = false;
     s_Result.m_FailBits = 0;
     s_Result.m_FailBitsFrames = 0;
 
@@ -3588,10 +3607,14 @@ bool AimAssist::StepWaiting(
 }
 
 // Game thread, every frame after the lock, once the target is alive this frame. The head point the tracking aims at:
-// the head joint (plus the offset up) when the read works; after a failed read the last good joint, kept as an offset
-// from the foot so it moves with the target, for up to c_BoneHoldFrames frames; then, or with no good read since the
-// lock, foot + head height. Values only: the offset is a vector, m_TargetId is only a number to BoneReader.
-SVector3 AimAssist::ResolveLockedHead(const SVector3& p_Foot, const SMatrix43& p_World) {
+// - the head joint (plus the offset up) when the read works;
+// - after a failed read, the last good joint, kept as an offset from the foot so it moves with the target, for up to
+//   c_BoneHoldFrames frames;
+// - then, or with no good read since the lock, foot + head height, until c_BoneReturnReads good reads in a row.
+// A change between the joint and foot + head height ramps the aimed point at c_HeadBlendSpeed (p_Seconds: since last
+// frame) instead of jumping; joint-to-joint motion is followed as read. Values only: the offsets are vectors, and
+// m_TargetId is only a number to BoneReader.
+SVector3 AimAssist::ResolveLockedHead(const SVector3& p_Foot, const SMatrix43& p_World, float p_Seconds) {
     AimbotRun& s_Run = m_Aimbot;
     AimbotResult& s_Result = s_Run.m_Status.m_Result;
     const AimbotSettings& s_Settings = s_Result.m_Settings;
@@ -3600,37 +3623,63 @@ SVector3 AimAssist::ResolveLockedHead(const SVector3& p_Foot, const SMatrix43& p
     BoneFail s_Why = BoneFail::Disabled;
     const bool s_Ok = s_Settings.m_UseHeadBone &&
         ReadHeadBone(m_Bones, s_Run.m_TargetId, p_World, s_Bone, s_Why, m_BoneMicros);
-    SVector3 s_Head;
+    SVector3 s_Target; // aimed point minus the foot
 
     ++s_Result.m_LockedFails[static_cast<size_t>(s_Why)];
     s_Result.m_HeadFail = s_Why;
     s_Result.m_FailBits = (s_Result.m_FailBits << 1) | (s_Ok ? 0u : 1u);
     s_Result.m_FailBitsFrames = std::min(s_Result.m_FailBitsFrames + 1, c_BoneFailHistory);
+    s_Run.m_GoodReads = s_Ok ? std::min(s_Run.m_GoodReads + 1, c_BoneReturnReads) : 0;
+    s_Result.m_BoneAboveFoot = s_Ok ? s_Bone.z - p_Foot.z : c_NotMeasured;
 
-    if (s_Ok) {
+    if (s_Ok && (!s_Run.m_InFallback || s_Run.m_GoodReads >= c_BoneReturnReads)) {
+        s_Run.m_InFallback = false;
         s_Run.m_HasBoneOffset = true;
         s_Run.m_BoneOffset = s_Bone - p_Foot;
         s_Run.m_BoneHeldFrames = 0;
         s_Result.m_HeadSource = HeadSource::Bone;
-        s_Result.m_BoneAboveFoot = s_Run.m_BoneOffset.z;
-        s_Head = s_Bone + s_Up;
+        s_Target = s_Run.m_BoneOffset + s_Up;
     }
-    else if (s_Run.m_HasBoneOffset && s_Run.m_BoneHeldFrames < c_BoneHoldFrames) {
+    else if (!s_Ok && s_Run.m_HasBoneOffset && s_Run.m_BoneHeldFrames < c_BoneHoldFrames) {
         ++s_Run.m_BoneHeldFrames;
         s_Result.m_HeadSource = HeadSource::BoneHeld;
         s_Result.m_BoneAboveFoot = s_Run.m_BoneOffset.z;
-        s_Head = p_Foot + s_Run.m_BoneOffset + s_Up;
+        s_Target = s_Run.m_BoneOffset + s_Up;
     }
     else {
+        s_Run.m_InFallback = true;
         s_Run.m_HasBoneOffset = false;
         s_Result.m_HeadSource = HeadSource::Fallback;
-        s_Result.m_BoneAboveFoot = c_NotMeasured;
-        s_Head = HeadPosition(p_Foot, s_Settings.m_HeadHeight);
+        s_Target = SVector3(0.f, 0.f, s_Settings.m_HeadHeight);
     }
 
+    const bool s_IsFallback = s_Result.m_HeadSource == HeadSource::Fallback;
+
+    if (!s_Run.m_HasAimOffset) {
+        s_Run.m_AimOffset = s_Target;
+    }
+    else {
+        s_Run.m_Blending = s_Run.m_Blending || s_IsFallback != s_Run.m_AimWasFallback;
+
+        const SVector3 s_Step = s_Target - s_Run.m_AimOffset;
+        const float s_Length = s_Step.Length();
+        const float s_Limit = c_HeadBlendSpeed * std::clamp(p_Seconds, 0.f, c_MaxSpeedFrameSeconds);
+
+        if (s_Run.m_Blending && s_Length > s_Limit) {
+            s_Run.m_AimOffset = s_Run.m_AimOffset + s_Step * (s_Limit / s_Length);
+        }
+        else {
+            s_Run.m_AimOffset = s_Target;
+            s_Run.m_Blending = false;
+        }
+    }
+
+    s_Run.m_HasAimOffset = true;
+    s_Run.m_AimWasFallback = s_IsFallback;
     s_Result.m_HeldFrames = s_Run.m_BoneHeldFrames;
-    s_Result.m_AimAboveFoot = s_Head.z - p_Foot.z;
-    return s_Head;
+    s_Result.m_GoodReads = s_Run.m_GoodReads;
+    s_Result.m_AimAboveFoot = s_Run.m_AimOffset.z;
+    return p_Foot + s_Run.m_AimOffset;
 }
 
 // Game thread, fight tracking: a new target was just picked (PickTarget) in a press that already had one. The gain the
@@ -3896,15 +3945,16 @@ bool AimAssist::UpdateLockedTarget(
     }
 
     LeadEstimate& s_Lead = m_Aimbot.m_Lead;
+    const float s_Seconds = std::chrono::duration<float>(p_Now - s_Lead.m_LastTime).count();
 
-    if (StepLeadEstimate(s_Lead, s_Step, std::chrono::duration<float>(p_Now - s_Lead.m_LastTime).count())) {
+    if (StepLeadEstimate(s_Lead, s_Step, s_Seconds)) {
         ++s_Result.m_LeadRestarts;
     }
 
     s_Lead.m_LastTime = p_Now;
     s_Result.m_TargetSpeed = s_Lead.m_Velocity.Length();
     m_Aimbot.m_TargetFoot = s_Target.m_Foot;
-    s_Status.m_Head = ResolveLockedHead(s_Target.m_Foot, s_Target.m_World);
+    s_Status.m_Head = ResolveLockedHead(s_Target.m_Foot, s_Target.m_World, s_Seconds);
 
     const SVector3 s_ToHead = s_Status.m_Head - p_Pose.m_Position;
     const float s_PlayerCameraDistance =

@@ -464,6 +464,7 @@ struct AimbotResult {
     float m_BoneAboveFoot = c_NotMeasured;
     float m_AimAboveFoot = c_NotMeasured;
     int m_HeldFrames = 0; // frames in a row on the held point, latest
+    int m_GoodReads = 0; // good reads in a row, latest (after a fallback the joint is used again from c_BoneReturnReads)
     uint32_t m_FailBits = 0; // bit n: the locked target's read n frames ago failed (held or fallback)
     int m_FailBitsFrames = 0; // reads in m_FailBits, up to 32; both reset on every lock
     BoneFailCounts m_LockedFails {}; // every locked-target read this press, by result (None = worked)
@@ -527,6 +528,15 @@ struct AimbotRun {
     bool m_HasBoneOffset = false;
     SVector3 m_BoneOffset;
     int m_BoneHeldFrames = 0;
+    // Head bone switching: on the fallback point since a failed read (back to the joint after c_BoneReturnReads good
+    // reads in a row), good reads in a row, and the aimed point minus the foot last frame, which ramps at
+    // c_HeadBlendSpeed after a change between the joint and the fallback point instead of jumping.
+    bool m_InFallback = false;
+    int m_GoodReads = 0;
+    bool m_HasAimOffset = false;
+    SVector3 m_AimOffset;
+    bool m_AimWasFallback = false;
+    bool m_Blending = false;
     SVector3 m_StartForward; // at the lock
     float m_LastYaw = c_NotMeasured; // last frame's camera and errors, for the turned-away check
     float m_LastPitch = c_NotMeasured;
@@ -643,7 +653,7 @@ private:
     bool LockTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     bool PickTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     bool StepWaiting(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
-    SVector3 ResolveLockedHead(const SVector3& p_Foot, const SMatrix43& p_World);
+    SVector3 ResolveLockedHead(const SVector3& p_Foot, const SMatrix43& p_World, float p_Seconds);
     void RelockTarget(const CameraPose& p_Pose);
     void LoseTarget(
         const char* p_Reason, const char* p_StopReason, bool p_StillAlive, std::chrono::steady_clock::time_point p_Now

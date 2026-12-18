@@ -1696,11 +1696,11 @@ What to paste back for each step (`[AimAssist]` lines of the dump):
 Date: 2026-12-17. Prompt: `docs/handoff-prompts/agent-1-head-bone-aim.md`. SDK worktree
 `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone`, branch `headbone` off `aimtune` at `8ee256b1`.
 
-- Commits `8ee256b1..9c84ac59`: 3 commits, signed, local only, not pushed, not installed.
+- Commits `8ee256b1..98b194cb`: 4 commits, signed, local only, not pushed, not installed.
 - Every commit built with `BUILD OK` and no `warning C`. The only warnings in the log are the SDK's own Rust
   `binrw` future-incompatibility notes.
 - Diff: `Mods/AimAssist/Src/` only. Two new files: `BoneRead.h` (98 lines) and `BoneRead.cpp` (632). Changes to
-  `AimAssist.cpp` (+324 −12) and `AimAssist.h` (+51).
+  `AimAssist.cpp` (+322 −12) and `AimAssist.h` (+51).
 - DLL: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone\_build\x64-Release\Mods\AimAssist\AimAssist.dll`.
 - `dumpbin /imports`: `ZHMModSDK.dll` and `kernel32.dll` only, the same set as the `aimtune` build. The new kernel32
   functions are `K32QueryWorkingSetEx` and `GetModuleHandleW`.
@@ -1738,6 +1738,23 @@ Left out:
 - lines 9b and 10;
 - the overlay, the dump and the timing UI.
 
+**Probe review findings checked** (`docs/reviews/bone-probe-v2.md`):
+
+- V1 (the world tests can't see a wrong yaw or translation of `m_mTransform`): still true of the box test here. What
+  covers it is the user's skeleton overlay on bonememprobe3 lining up in game, not a check in the code.
+- V2 (a chest or neck bone passing as the head): the torso test (pelvis to head 0.40 to 0.90 m) rejects spine and
+  chest bones. A neck bone, about 0.1 m short of the head, would still pass.
+- V4 (an identity rig passing line 6): rig2global is not used. The identity test and the chain-reaches-pelvis test
+  stand in for it.
+- V8 (`m_mTransform` can be a frame stale when the dirty bit is set): not handled. The reader takes the same raw
+  matrix as the probe, so on a moving NPC the joint can trail by one frame of motion (about 2.5 cm at 1.5 m/s, 60 fps).
+  Listed in 15.9.
+- V3, V5, V6, V7, V9, V10, V11: probe-only (line grading, GetBoneID, the overlay and UI cost). Nothing carried over.
+
+**Busy and torn in game:** the probe log (`docs/logs/2026-12-17-boneprobe-ZHMModLoader.log`) shows busy 0 and torn 0
+over 1,340 and 203 frames on two NPCs, and two 3 s records with 92 and 80 good frames and 0 failed. So the 50% and
+80% failure rows in 15.4 are stress cases, not the expected case.
+
 **What changed from the probe, for cost.** The probe reads field by field, which is about 30 or more page checks per
 NPC, each one a syscall. `BoneReader::Read` instead copies each object once as a block and picks the fields out of the
 copy:
@@ -1763,7 +1780,7 @@ read.**
 `BoneRead.cpp`, `BoneReader::Read` (`:388`), inside `ReadGuarded` (`__try/__except` at `:613`). Every failure returns
 a `BoneFail` reason, which is counted.
 
-1. **Build gate:** `Init` reads the PE timestamp once through a checked read (`OnEngineInitialized`, `AimAssist.cpp:1873`).
+1. **Build gate:** `Init` reads the PE timestamp once through a checked read (`OnEngineInitialized`, `AimAssist.cpp:1882`).
    Any value but `0x6B128685` means every read returns `wrong game build`. The log line at init says which build was
    found.
 2. Actor address 0: `null pointer`. Any address outside the user range, or a page not committed and readable:
@@ -1839,7 +1856,7 @@ the conjugate result exact to 1e-7. The plain rotation would put the head 0.14 m
 
 ### 15.4 How the fallback and the held frames work
 
-**Candidates** (`ChooseTarget`, `AimAssist.cpp:987`). Runs at the press's lock and on every search frame while waiting:
+**Candidates** (`ChooseTarget`, `AimAssist.cpp:991`). Runs at the press's lock and on every search frame while waiting:
 
 1. **Prefilter:** the old rule on foot + head height (range, too close, cone), widened by 0.6 m:
    - the "too close" margin drops by 0.6 m;
@@ -1855,7 +1872,7 @@ With "Use head bone" off, the slack is 0, no read happens, and the array order i
 rule. With every read failing, every point is the old point and the old rule runs on it. The wider prefilter then
 only lets through actors that the exact check rejects.
 
-**Locked target** (`ResolveLockedHead`, `AimAssist.cpp:3617`). Called every frame by `UpdateLockedTarget` after the
+**Locked target** (`ResolveLockedHead`, `AimAssist.cpp:3627`). Called every frame by `UpdateLockedTarget` after the
 alive check, the 2 m step check and the lead:
 
 - **Read works:** aim at joint + offset up. The joint minus the foot is stored as a vector (values only).
@@ -1866,7 +1883,9 @@ alive check, the 2 m step check and the lead:
   back to the bone after 4 good reads in a row (n so far)".
 - **Ramp:** a change between the joint and foot + head height moves the aimed point at most **3 m/s**, with the frame
   time capped at 1/30 s, instead of jumping. Joint-to-joint motion is followed as read.
-- Every lock and re-lock (`PickTarget`) clears all of this, and the fail history.
+- Every lock and re-lock (`PickTarget`) clears all of this, and the fail history. The one exception: if the picked
+  candidate's bone read in `ChooseTarget` worked, that joint seeds the hold. A failed read on the same frame's tracking
+  step then reads "bone (held)" rather than starting on the fallback point and needing 4 good reads.
 
 Why the last two items: in the model, a seated NPC with the joint 0.5 m under foot + head height, and reads failing
 at random, switched between the two points every few frames with a plain switch. That tripped the oscillation stop,
@@ -1906,15 +1925,15 @@ sway of ±2 cm and lean of ±3 cm:
 
 | Site | Before | Now |
 |---|---|---|
-| `ChooseTarget` `:987`, NPC heads `:1006`, `:1033` | `HeadPosition(foot, h)` | Prefilter on `HeadPosition`, then bone reads for up to 16, then the old rule on each head point |
-| `ChooseTarget` `:992`, 47's own head | `HeadPosition(PlayerFoot, h)` | unchanged |
-| `UpdateLockedTarget` `:3957` | `HeadPosition(target foot, h)` | `ResolveLockedHead(foot, world, seconds)` |
-| `CheckCamera` `:3779`, `UpdateLockedTarget` `:3961`, 47's own head | `HeadPosition(PlayerFoot, h)` | unchanged |
-| `UpdateActorTypeCheck` `:2473` (opt-in, every frame while the window is open) | `ChooseTarget` | `ChooseTarget` with no reader: foot + head height, as before. It can name a different actor than a bone-based pick |
-| `CollectActors` `:1488`, `ReadLockedTarget` `:1121` | foot | foot and the whole `m_mTransform` (a copy, values only) |
-| `PickTarget` `:3527` | — | the bone pass, its fail counts, and clearing the hold, ramp and history on every lock |
-| `UpdateAimbot` `:3255`, `:3314` | — | `BeginFrame` (counters, `VirtualQuery` budget), then reads, page queries and µs per frame into the result |
-| `StartAimbot` `:3382` | 9 settings | plus "Use head bone" and "Aim offset up", and the build gate state for the window |
+| `ChooseTarget` `:991`, NPC heads `:1010`, `:1037` | `HeadPosition(foot, h)` | Prefilter on `HeadPosition`, then bone reads for up to 16, then the old rule on each head point |
+| `ChooseTarget` `:996`, 47's own head | `HeadPosition(PlayerFoot, h)` | unchanged |
+| `UpdateLockedTarget` `:3967` | `HeadPosition(target foot, h)` | `ResolveLockedHead(foot, world, seconds)` |
+| `CheckCamera` `:3789`, `UpdateLockedTarget` `:3971`, 47's own head | `HeadPosition(PlayerFoot, h)` | unchanged |
+| `UpdateActorTypeCheck` `:2482` (opt-in, every frame while the window is open) | `ChooseTarget` | `ChooseTarget` with no reader: foot + head height, as before. It can name a different actor than a bone-based pick |
+| `CollectActors` `:1497`, `ReadLockedTarget` `:1130` | foot | foot and the whole `m_mTransform` (a copy, values only) |
+| `PickTarget` `:3536` | — | the bone pass, its fail counts, and clearing the hold, ramp and history on every lock. The picked candidate's good joint (from `ChooseTarget`, same frame) seeds the hold |
+| `UpdateAimbot` `:3264`, `:3323` | — | `BeginFrame` (counters, `VirtualQuery` budget), then reads, page queries and µs per frame into the result |
+| `StartAimbot` `:3391` | 9 settings | plus "Use head bone" and "Aim offset up", and the build gate state for the window |
 | `OnEngineInitialized` `:1873` | — | `BoneReader::Init` and one log line |
 | Lead (`StepLeadEstimate`), the 2 m step, the stops, `DrawAimbotMarker` | — | unchanged. The x follows `m_Status.m_Head`, which is now the resolved point |
 
@@ -2016,6 +2035,7 @@ so no pages are shared.
 - The `fault (caught)` path. It can't be provoked off-game without a race; the harness covers reserved, freed, guard
   and kernel addresses (all `unreadable memory`, no fault, guard flag left set).
 - The 0.06 m offset, and whether the "head" joint sits at the base of the skull.
+- `m_mTransform` read raw (probe review V8): one frame stale when the game has it marked dirty.
 - Whether the bone switching rules (15.4) feel right. The model assumed independent random failures, while real
   failures may come in bursts.
 
@@ -2027,6 +2047,9 @@ seated NPC.
 - The overlay was confirmed on one NPC. If a seated NPC's `m_mTransform` is not at the floor below it (for example at
   the chair, or rotated with it), the world height or horizontal test rejects the joint. The NPC then falls back to
   foot + 1.65 m, and the x sits too high exactly as before.
+- Second: if reads fail far more often in game than the probe log showed (0 busy, 0 torn), the "back after 4 good
+  reads" rule keeps the x on the old point most of the time (51% at 50% failed reads, 99% at 80%). The dump's fail
+  counts show it.
 - **Test H2** answers it: the window names the reason (`implausible offset` / `implausible height`), with the joint's
   height above the foot.
 
@@ -2088,6 +2111,7 @@ What to paste back (the `[AimAssist]` lines of each dump):
 | "pose busy" or "pose torn" on most reads | The game writes the pose during our frame update. Paste the counts |
 | `VirtualQuery` above 0 often, or µs largest over 500 | Pages outside the working set. Paste the reads line |
 | "stopped: view shaking around the head" with many held or fallback frames | The switching rules are not enough for real failures. Paste the dump and trace |
+| The x keeps gliding between the head and the old height on a still NPC | Reads failing about half the time. Paste the fail counts |
 | The x is a little low on every NPC | Raise Aim offset up. Report the value |
 
 **Pass:** H0 with no fps change; H1 and H2 with the x on the head; H3 with no jumping; no crash anywhere; dumps returned.

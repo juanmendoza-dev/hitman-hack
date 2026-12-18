@@ -2333,7 +2333,20 @@ void AimAssist::DrawSkeletonControls() {
         "Time: pass %.1f us (largest %.1f), largest read %.1f us (largest %.1f)", s_Stats.m_PassMicros, s_PassMax,
         s_Stats.m_ReadMicrosMax, s_ReadMax
     );
-    ImGui::TextWrapped("Failed reads since on: %s", DescribeFails(s_Fails).c_str());
+    // One line per reason, no string building: this runs every frame the window is open.
+    bool s_AnyFail = false;
+
+    for (size_t i = 0; i < s_Fails.size(); ++i) {
+        if (s_Fails[i] != 0) {
+            ImGui::Text("%s %s: %d", s_AnyFail ? "                     " : "Failed reads since on:",
+                        BoneFailName(static_cast<BoneFail>(i)), s_Fails[i]);
+            s_AnyFail = true;
+        }
+    }
+
+    if (!s_AnyFail) {
+        ImGui::Text("Failed reads since on: none");
+    }
 
     if (ImGui::Button("Dump skeleton ESP to log")) {
         LogSkeletonEsp();

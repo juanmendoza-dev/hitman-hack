@@ -5,10 +5,11 @@ own file so that it can't conflict with the sibling agent's edits to `aimbot-imp
 
 SDK worktree: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-aimtune`, branch `espskel` off `headbone` (`98b194cb`).
 
-- **Commits** `98b194cb..475f1fda`: 3 commits, signed, local only. Not pushed, not installed.
+- **Commits** `98b194cb..8274f737`: 4 commits, all signed (`%G?` = `G`), local only. Not pushed, not installed.
   - `402d59e3`: bone read. The shared load step, `TryGetSkeleton`, `PlaceSkeleton`.
   - `a5ce347b`: the skeleton ESP pass (`SkeletonEsp.h/.cpp`).
   - `475f1fda`: the hook-up in `AimAssist.cpp/.h`: controls, drawing, readout, dump.
+  - `8274f737`: the window's fail counts drawn as one line per reason, so nothing is formatted every frame.
 - **Build:** `BUILD OK`, no `warning C` in the log. The off-game harness builds `BoneRead.cpp` and `SkeletonEsp.cpp` at `/W4`
   with no warnings.
 - **DLL:** `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-aimtune\_build\x64-Release\Mods\AimAssist\AimAssist.dll`.
@@ -18,7 +19,7 @@ SDK worktree: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-aimtune`, bran
 
   | File | Change |
   |---|---|
-  | `AimAssist.cpp` | +303 |
+  | `AimAssist.cpp` | +316 |
   | `AimAssist.h` | +19 |
   | `BoneRead.cpp` | +341 / −24 |
   | `BoneRead.h` | +89 |
@@ -205,7 +206,10 @@ spreads the reads evenly.
 - Cleared on a scene change (`m_SceneCleared`) and whenever either toggle is off.
 - An actor that leaves the kept list loses its slot.
 
-Fresh at 3 frames needs the visible NPCs within range to be at most 4 × budget, which is 48 at the default. Harness:
+Fresh at 3 frames needs the visible NPCs within range to be at most 4 × budget, which is 48 at the default. While the
+aimbot tracks a target in view, that target is the reused actor and is read every frame, so everyone else shares
+budget − 1: the limit is then about 4 × 11 = 44. The harness rotates the aimbot's actor each frame, so it does not show
+that case. Harness:
 
 | NPCs within range | Budget | Reads per frame | Oldest pose drawn | Figure-frames not drawn |
 |---|---|---|---|---|
@@ -215,7 +219,8 @@ Fresh at 3 frames needs the visible NPCs within range to be at most 4 × budget,
 | 40 | 12 | 12 | 3 frames | 0 |
 | 44 (of 64) | 12 | 12 | 3 frames | 0 |
 
-Past 48, the figures read least recently blink one frame in five or more. Raising the budget fixes it.
+Past 48 (44 while the aimbot tracks), the figures read least recently blink one frame in five or more. Raising the
+budget fixes it.
 
 ## 5. Cost per frame
 
@@ -264,8 +269,9 @@ first in each frame, as it does in the game.
 6. **`BoneRead.cpp` is not additions only.** `Read` was split into `Load`, `CheckTorso`, `CheckStillWhole` and
    `PlaceHead` so that both reads share them. Behaviour is identical, as section 2's regression proof shows.
 7. **The dump is new.** The box ESP had none. "Dump skeleton ESP to log" sits in the BOX ESP window.
-8. **No separate ESP hide key exists in this code.** The skeletons follow the box ESP's gates: "ESP on", and F11, which
-   hides the SDK UI and stops `OnDraw3D`.
+8. **The ESP hide key is F11** (`docs/specs/box-esp.md`, changed 2026-12-16: the SDK stops all mod drawing while F11
+   hides the UI). The skeletons follow the box ESP's gates exactly: "ESP on", and `OnDraw3D`, which F11 stops. The End
+   panic key unticks the aimbot only, for the boxes and the skeletons alike.
 
 ## 7. Self-check
 
@@ -274,7 +280,7 @@ first in each frame, as it does in the game.
 | Null check on every pointer | `Load` is unchanged from the head read: actor, interface, bd, network, X, begin, parent table, buckets and nodes are each checked against 0 and read through `CheckPages`. The skeleton adds only map lookups through `LookUp` and walks on the local copies. `__try/__except` is the backstop (`ReadSkeletonGuarded`). The render thread dereferences only our own copied frame and `Globals::RenderManager`, through the existing `ReadRenderCameraAxes` |
 | Loops bounded | Joint table 14 × at most 2 IDs; map chain ≤ 64; parent walk ≤ n ≤ 400; actor pass ≤ 512; slot match 64 × 64; read loop ≤ 32; figures ≤ 64 × 15 lines × 4 copies |
 | No pointers kept across frames | Slots hold an actor id (a number, compared only, as the aimbot does), a model pose, frame numbers and the last reason. `BoneReader`'s memo is an id and a frame serial, valid only while the buffers hold that actor, in the same frame |
-| No allocation in per-frame code | Every buffer is a fixed member or on the stack: the second pose buffer (12.8 KB), 64 slots × 2, the 500-entry actor array, the frames, 512 candidates on the stack. `std::format` runs only in the dump (button) and in the window's fail text, on the render thread |
+| No allocation in per-frame code | Every buffer is a fixed member or on the stack: the second pose buffer (12.8 KB), 64 slots × 2, the 500-entry actor array, the frames, 512 candidates on the stack. The window draws the fail counts as one `ImGui::Text` per reason (`8274f737`), with no string building. `std::format` runs only in the dump, on the button |
 | No `VirtualQuery` per read | Only through `CheckPages`'s existing budget: 1 per frame in total. Harness: 0 in every pass |
 | No writes to game memory | None. Reads are `memcpy` out of game memory into our own buffers |
 | No new hooks or game calls | None. New calls: `SDK()->WorldToScreen` and `IRenderer::DrawLine3D` on the render thread (the boxes use both), and `ReadCameraPose` (the existing `GetCurrentCamera` read) |
@@ -283,7 +289,16 @@ first in each frame, as it does in the game.
 | Files touched | `Mods/AimAssist/Src/{AimAssist.cpp, AimAssist.h, BoneRead.cpp, BoneRead.h, SkeletonEsp.cpp, SkeletonEsp.h}`. Notes: this file, `tools/headbone/{bone_read_test.cpp, skeleton_tests.inc, build_test.bat, bone_read_test_output.txt}` |
 | Offline | Nothing touches network or online features |
 
-## 8. Untested
+## 8. Merge check
+
+- The skeleton pass relies on `UpdateAimbot` calling `m_Bones.BeginFrame()` **every frame, unconditionally, before**
+  `UpdateSkeletonEsp` (`AimAssist.cpp:3264` on `headbone`). The sibling branch edits `UpdateAimbot`.
+- If that call moves behind a condition after the merge, two things break:
+  - the `VirtualQuery` budget never resets, so skeleton reads decay to `unreadable memory`;
+  - the frame serial stops, so the reuse memo can outlive its frame.
+- The fix would be one `BeginFrame` call at the top of `OnFrameUpdate`, with the one in `UpdateAimbot` removed.
+
+## 9. Untested
 
 - **Nothing ran in the game.**
 - Seated, crouched and lying NPCs against the figure bounds. Only the harness rigs passed. Real rigs may place the foot
@@ -296,7 +311,7 @@ first in each frame, as it does in the game.
 - Ragdoll, knocked-out and cutscene NPCs. Dead NPCs are not in the box ESP list, so they get no figure.
 - Whether the user notices a 3-frame-old pose at the budget limit.
 
-## 9. Least sure
+## 10. Least sure
 
 **Whether the pose array matches the drawn body on every NPC.**
 
@@ -306,7 +321,7 @@ first in each frame, as it does in the game.
 - The bounds stop garbage, not a plausible wrong pose.
 - Test S2 and S3 answer it.
 
-## 10. In-game test script: skeleton ESP
+## 11. In-game test script: skeleton ESP
 
 - Offline, single-player, a Hitman 1 mission. Paris or Sapienza: crowds, seated and walking NPCs.
 - **Install is not part of this.** The user copies the DLL as in `aimbot-impl.md` section 9, from

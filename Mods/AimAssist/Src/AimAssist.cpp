@@ -193,6 +193,12 @@ namespace {
     constexpr float c_LeadJumpSlack = 0.02f;
     constexpr int c_LeadMinSamples = 4;
     constexpr float c_LeadMaxOrbitFactor = 2.f;
+    // Reactivity: the first c_LeadMinSamples steps after a lock or a restart are averaged (weight 1 / (n + 1), never less
+    // than the filter's own) instead of filtering up from 0, so the lead is at full speed when it is switched on; the
+    // filter after that is unchanged. Scratch model (tools/aimreact): the filter had reached 25% (165 fps) to 53%
+    // (60 fps) of the speed at 4 samples; averaging puts a crossing runner at 10 m on the head 33 ms (165 fps) to 75 ms
+    // (60 fps) sooner at 2 frames of lag, no stop with 1 to 3 cm of foot noise. false = the old filter.
+    constexpr bool c_LeadAverageFirstSamples = true;
     constexpr float c_AimbotMinLead = 0.f;
     constexpr float c_AimbotMaxLead = 1.f;
     // Head bone. At most this many candidate reads a frame (lock and search frames; the locked target is read on top),
@@ -922,8 +928,13 @@ namespace {
             return false;
         }
 
-        const SVector3 s_Velocity =
-            p_Lead.m_Velocity + (p_Step / p_Seconds - p_Lead.m_Velocity) * (p_Seconds / (c_LeadFilterSeconds + p_Seconds));
+        float s_Weight = p_Seconds / (c_LeadFilterSeconds + p_Seconds);
+
+        if (c_LeadAverageFirstSamples && p_Lead.m_Samples < c_LeadMinSamples) {
+            s_Weight = std::max(s_Weight, 1.f / static_cast<float>(p_Lead.m_Samples + 1));
+        }
+
+        const SVector3 s_Velocity = p_Lead.m_Velocity + (p_Step / p_Seconds - p_Lead.m_Velocity) * s_Weight;
         const float s_Speed = s_Velocity.Length();
 
         if (!(p_Step.Length() <= c_LeadMaxSpeed * p_Seconds + c_LeadJumpSlack) || !std::isfinite(s_Speed)) {

@@ -1,0 +1,56 @@
+Cases:
+  standing, yaw 30                           -> ok, head (10.241 20.081 4.488), 1.488 m above the foot, err 0.0e+00
+  standing, yaw 200                          -> ok, head (9.749 19.962 4.488), 1.488 m above the foot, err 0.0e+00
+  seated                                     -> ok, head (10.241 20.081 4.048), 1.048 m above the foot, err 0.0e+00
+  lying flat                                 -> ok, head (9.514 19.742 3.220), 0.220 m above the foot, err 0.0e+00
+  convention check                           -> plain vs conj head differ by 0.140 m
+  iface null                                 -> null pointer
+  bd null                                    -> null pointer
+  network null                               -> null pointer
+  pose begin null                            -> null pointer
+  parent table null                          -> null pointer
+  map buckets null                           -> bone map empty or bad
+  map empty                                  -> bone map empty or bad
+  entity vtable wrong                        -> vtable mismatch
+  iface vtable wrong                         -> vtable mismatch
+  bd vtable wrong                            -> vtable mismatch
+  bd count != network count                  -> bone count mismatch
+  n = 10 (under 20)                          -> bone count mismatch
+  busy flag                                  -> pose busy
+  parent table 200 < n                       -> parent table too small
+  head ID 7 not in map                       -> head ID missing
+  head value out of range                    -> head ID missing
+  pelvis ID 1 not in map                     -> pelvis ID missing
+  map chain cycle                            -> bone map empty or bad
+  parent cycle 3->5->4->3                    -> bad bone on the chain
+  parent index >= n                          -> bad bone on the chain
+  chain skips the pelvis                     -> chain does not reach pelvis
+  non-unit quaternion on chain               -> bad bone on the chain
+  NaN head position                          -> bad bone on the chain
+  identity rig (all bones at origin)         -> identity or empty rig
+  head below pelvis (flipped)                -> implausible height
+  torso 0.25 m (spine bone as head)          -> implausible height
+  pelvis 50 m up                             -> implausible offset
+  world matrix scaled x3                     -> implausible offset
+  head 1.5 m beside the foot                 -> implausible offset
+  world matrix NaN                           -> not finite
+  actor address 0                            -> null pointer
+  bd in reserved memory                      -> unreadable memory
+  parent table in freed memory               -> unreadable memory
+  network on a guard page                    -> unreadable memory
+  iface kernel address                       -> unreadable memory
+  entity in reserved memory                  -> unreadable memory
+  budget: two cold pages in one frame        -> unreadable memory / unreadable memory, VirtualQuery calls 1
+  wrong build                                -> wrong game build (PE 0x6B128686)
+  torn stress, gap 200 us, always busy flag, 2 s: 487225 exact, 0 MIXED, 3875 torn, 1632 busy, 0 other (9951 writes); A-B head 0.394 m
+  torn stress, gap 200 us, 1 in 4 unflagged, 2 s: 517455 exact, 2 MIXED, 3808 torn, 1101 busy, 0 other (9965 writes); A-B head 0.394 m
+  torn stress, gap  20 us, 1 in 4 unflagged, 2 s: 458032 exact, 3 MIXED, 33923 torn, 10516 busy, 0 other (97205 writes); A-B head 0.394 m
+  torn stress, gap   0 us, 1 in 4 unflagged, 2 s: 875 exact, 1598 MIXED, 437922 torn, 152348 busy, 0 other (68397242 writes); A-B head 0.394 m
+
+Cost (this machine, all pages resident):
+  10 NPCs, search frame  : 11 bone reads/frame, 43.6 us/frame avg, 176.8 worst, 4.0 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
+  10 NPCs, tracking frame:  1 bone reads/frame, 3.9 us/frame avg, 20.5 worst, 3.9 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
+  30 NPCs, search frame  : 17 bone reads/frame, 68.4 us/frame avg, 171.5 worst, 4.0 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
+  30 NPCs, tracking frame:  1 bone reads/frame, 3.9 us/frame avg, 16.6 worst, 3.9 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
+
+46 checks passed, 0 failed

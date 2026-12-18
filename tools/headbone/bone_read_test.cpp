@@ -1,9 +1,11 @@
 // Off-game test of Mods/AimAssist/Src/BoneRead.cpp: synthetic game memory with the research layout, fake vtables at
 // base + RVA, a fake PE header. Not shipped.
 #include "BoneRead.h"
+#include "SkeletonEsp.h"
 
 #include <Windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -81,6 +83,36 @@ struct Npc {
     V m_ExpectedModel {};
     SMatrix43 m_World;
 
+    // Global ID -> rig index in the map: identity, except head 7 <-> 40, l_foot 13 <-> 120, r_hand 58 <-> 130.
+    int RigOf(int k) const {
+        const int s_Pairs[][2] = { { 7, m_HeadIdx }, { 13, 120 }, { 58, 130 } };
+        for (const auto& pr : s_Pairs) {
+            if (k == pr[0]) return pr[1];
+            if (k == pr[1]) return pr[0];
+        }
+        return k;
+    }
+
+    // Textbook model position of rig index i (independent of BoneRead.cpp).
+    V ModelOf(int i) {
+        BoneReader::Entry* p = Pose();
+        int32_t* par = Parents();
+        V e { p[i].m_Pos[0], p[i].m_Pos[1], p[i].m_Pos[2] };
+        for (int c = i; par[c] > 0; c = par[c]) {
+            const auto& a = p[par[c]];
+            V r = Rotate(Conj({ a.m_Rot[0], a.m_Rot[1], a.m_Rot[2], a.m_Rot[3] }), e);
+            e = { r.x + a.m_Pos[0], r.y + a.m_Pos[1], r.z + a.m_Pos[2] };
+        }
+        return e;
+    }
+
+    V WorldOf(V e) const {
+        const SMatrix43& w = m_World;
+        return { e.x * w.XAxis.x + e.y * w.YAxis.x + e.z * w.ZAxis.x + w.Trans.x,
+                 e.x * w.XAxis.y + e.y * w.YAxis.y + e.z * w.ZAxis.y + w.Trans.y,
+                 e.x * w.XAxis.z + e.y * w.YAxis.z + e.z * w.ZAxis.z + w.Trans.z };
+    }
+
     void Build(Posture p_Posture, float p_Yaw = 30.f) {
         if (!m_Mem) m_Mem = (uint8_t*)VirtualAlloc(nullptr, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         std::memset(m_Mem, 0, 0x10000);
@@ -118,6 +150,20 @@ struct Npc {
         for (int i = 2; i <= 6; ++i) set(i, i - 1, p_Posture == Posture::Lying ? id : AxisAngle(1, 0, 0, 8.f), { 0.01f, 0, 0.1f });
         for (int i = 7; i < n; ++i) set(i, 1, id, { 0.002f * (i % 13), 0.003f * (i % 7), 0.004f * (i % 5) });
         set(m_HeadIdx, 6, id, { 0.02f, 0, 0.1f });
+        // Limbs for the skeleton, at rig index = global ID except the swapped ones (RigOf). Lengths of an adult: thigh
+        // 0.43, shin 0.42, upper arm 0.28, forearm 0.25. Seated: the knee bends forward 90 deg. Lying: the pelvis is
+        // turned 90 deg about y, so the same local "down" lies flat.
+        for (int side = 0; side < 2; ++side) {
+            const float y = side == 0 ? 0.1f : -0.1f;
+            const int thigh = side == 0 ? 8 : 16, calf = side == 0 ? 12 : 20, foot = RigOf(side == 0 ? 13 : 21);
+            set(thigh, 1, id, { 0, y, -0.05f });
+            set(calf, thigh, id, p_Posture == Posture::Seated ? V { 0.43f, 0, 0 } : V { 0, 0, -0.43f });
+            set(foot, calf, id, { 0, 0, -0.42f });
+            const int upper = side == 0 ? 25 : 50, fore = side == 0 ? 29 : 54, hand = RigOf(side == 0 ? 33 : 58);
+            set(upper, 4, id, { 0, 2 * y, 0.15f });
+            set(fore, upper, id, { 0, 0, -0.28f });
+            set(hand, fore, id, { 0, 0, -0.25f });
+        }
         par[n] = 1; // the extra table entry, never read
 
         // Expected model head, textbook: p = rotate(conj(q_a), p) + pos_a up the chain.
@@ -135,7 +181,7 @@ struct Npc {
         const uint32_t nb = 64;
         for (uint32_t b = 0; b < nb; ++b) buckets[b] = 0xFFFFFFFF;
         for (int k = 0; k < n; ++k) {
-            int v = k == 7 ? m_HeadIdx : k == m_HeadIdx ? 7 : k;
+            int v = RigOf(k);
             uint32_t b = Fnv(k) % nb;
             uint32_t* node = (uint32_t*)(nodes + 12 * k);
             node[0] = buckets[b];
@@ -194,6 +240,8 @@ void ExpectHead(const char* p_Name, Npc& p_Npc) {
     printf("  %-42s -> %s, head (%.3f %.3f %.3f), %.3f m above the foot, err %.1e\n", p_Name, BoneFailName(why), h.x,
            h.y, h.z, h.z - p_Npc.m_World.Trans.z, err);
 }
+
+#include "skeleton_tests.inc"
 
 int main() {
     SetupModule(0x6B128685);
@@ -423,6 +471,9 @@ int main() {
                    (unsigned long long)vq);
         }
     }
+
+    SkeletonTests();
+    SchedulerTests();
 
     printf("\n%d checks passed, %d failed\n", g_Pass, g_Fail);
     return g_Fail == 0 ? 0 : 1;

@@ -42,15 +42,54 @@ Cases:
   entity in reserved memory                  -> unreadable memory
   budget: two cold pages in one frame        -> unreadable memory / unreadable memory, VirtualQuery calls 1
   wrong build                                -> wrong game build (PE 0x6B128686)
-  torn stress, gap 200 us, always busy flag, 2 s: 487225 exact, 0 MIXED, 3875 torn, 1632 busy, 0 other (9951 writes); A-B head 0.394 m
-  torn stress, gap 200 us, 1 in 4 unflagged, 2 s: 517455 exact, 2 MIXED, 3808 torn, 1101 busy, 0 other (9965 writes); A-B head 0.394 m
-  torn stress, gap  20 us, 1 in 4 unflagged, 2 s: 458032 exact, 3 MIXED, 33923 torn, 10516 busy, 0 other (97205 writes); A-B head 0.394 m
-  torn stress, gap   0 us, 1 in 4 unflagged, 2 s: 875 exact, 1598 MIXED, 437922 torn, 152348 busy, 0 other (68397242 writes); A-B head 0.394 m
+  torn stress, gap 200 us, always busy flag, 2 s: 496692 exact, 0 MIXED, 4049 torn, 1472 busy, 0 other (9955 writes); A-B head 0.394 m
+  torn stress, gap 200 us, 1 in 4 unflagged, 2 s: 496929 exact, 0 MIXED, 4050 torn, 965 busy, 0 other (9945 writes); A-B head 0.394 m
+  torn stress, gap  20 us, 1 in 4 unflagged, 2 s: 428828 exact, 3 MIXED, 28785 torn, 12452 busy, 0 other (96284 writes); A-B head 0.394 m
+  torn stress, gap   0 us, 1 in 4 unflagged, 2 s: 1090 exact, 872 MIXED, 377802 torn, 188982 busy, 0 other (56815769 writes); A-B head 0.394 m
 
 Cost (this machine, all pages resident):
-  10 NPCs, search frame  : 11 bone reads/frame, 43.6 us/frame avg, 176.8 worst, 4.0 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
-  10 NPCs, tracking frame:  1 bone reads/frame, 3.9 us/frame avg, 20.5 worst, 3.9 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
-  30 NPCs, search frame  : 17 bone reads/frame, 68.4 us/frame avg, 171.5 worst, 4.0 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
-  30 NPCs, tracking frame:  1 bone reads/frame, 3.9 us/frame avg, 16.6 worst, 3.9 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
+  10 NPCs, search frame  : 11 bone reads/frame, 43.8 us/frame avg, 115.1 worst, 4.0 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
+  10 NPCs, tracking frame:  1 bone reads/frame, 3.9 us/frame avg, 26.2 worst, 3.9 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
+  30 NPCs, search frame  : 17 bone reads/frame, 74.3 us/frame avg, 2954.1 worst, 4.4 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
+  30 NPCs, tracking frame:  1 bone reads/frame, 4.2 us/frame avg, 20.7 worst, 4.2 us/read; per read 26.0 copies, 9.0 page queries; VirtualQuery 0 total
 
-46 checks passed, 0 failed
+Skeleton (TryGetSkeleton):
+  standing, yaw 30                           -> ok, 16 joints, head 1.488 m above the foot, head to farther foot 1.480 m, lowest foot +0.040 m, err 9.5e-07
+  standing, yaw 200                          -> ok, 16 joints, head 1.488 m above the foot, head to farther foot 1.480 m, lowest foot +0.040 m, err 1.9e-06
+  seated                                     -> ok, 16 joints, head 1.048 m above the foot, head to farther foot 1.120 m, lowest foot +0.030 m, err 9.5e-07
+  lying flat                                 -> ok, 16 joints, head 0.220 m above the foot, head to farther foot 1.505 m, lowest foot +0.150 m, err 2.4e-07
+  l_hand ID 33 not in map (drop the joint)   -> ok, 15 joints, head 1.488 m above the foot, head to farther foot 1.480 m, lowest foot +0.040 m, err 9.5e-07
+  bad quaternion on l_forearm (drop 2 joints) -> ok, 14 joints, head 1.488 m above the foot, head to farther foot 1.480 m, lowest foot +0.040 m, err 9.5e-07
+  neck ID 5 missing, neck1 6 used            -> ok, 16 joints, head 1.488 m above the foot, head to farther foot 1.480 m, lowest foot +0.040 m, err 9.5e-07
+  neck 5 and 6 missing                       -> ok, 15 joints, head 1.488 m above the foot, head to farther foot 1.480 m, lowest foot +0.040 m, err 9.5e-07
+  chest ID 4 missing, spine1 3 used          -> ok, 16 joints, head 1.488 m above the foot, head to farther foot 1.480 m, lowest foot +0.040 m, err 9.5e-07
+  chest 4 and 3 missing                      -> chest ID missing
+  r_hand flung 3 m                           -> joint over 2.5 m out
+  shins 1.5 m (figure 2.6 m)                 -> head to foot not a body length
+  feet folded up to the chest (0.3 m)        -> head to foot not a body length
+  world matrix scaled x3                     -> implausible offset
+  busy flag                                  -> pose busy
+  bd vtable wrong                            -> vtable mismatch
+  identity rig                               -> identity or empty rig
+  head ID 7 not in map                       -> head ID missing
+  actor address 0                            -> null pointer
+  stored pose on a turned, moved matrix      -> ok, err 1.9e-06
+  stored pose on a NaN matrix                -> not finite
+  head then skeleton, same actor and frame   -> ok, pose copies 1 after head, 1 after skeleton, page queries +0
+  head a, head b, skeleton a                 -> ok, pose copies 3 (3 = no reuse)
+  head read last frame, skeleton now         -> ok, pose copies 1
+  pose written between head and skeleton     -> ok, err 9.5e-07, pose copies 2 (reused, torn, read again)
+  skeleton torn stress, gap 200 us, always busy flag, 2 s: 336920 exact, 0 MIXED, 5837 torn, 1137 busy, 0 other (9962 writes)
+  skeleton torn stress, gap 200 us, 1 in 4 unflagged, 2 s: 336582 exact, 0 MIXED, 5750 torn, 730 busy, 0 other (9949 writes)
+
+Skeleton ESP pass (SkeletonEsp::Update), all pages resident:
+  10 NPCs (10 within 40 m), budget 12: 10.0 reads/frame, pass 61.6 us avg, 121.9 worst, largest read 24.1 us; per read 0.90 pose copies, 8.1 page queries; VirtualQuery 0; drawn 10 to 10, oldest pose drawn 0 frames, figure-frames not drawn 0
+  30 NPCs (30 within 40 m), budget 12: 12.0 reads/frame, pass 97.7 us avg, 438.8 worst, largest read 337.8 us; per read 0.92 pose copies, 8.2 page queries; VirtualQuery 0; drawn 30 to 30, oldest pose drawn 2 frames, figure-frames not drawn 0
+  30 NPCs (30 within 40 m), budget 32: 30.0 reads/frame, pass 198.3 us avg, 380.3 worst, largest read 43.1 us; per read 0.97 pose copies, 8.7 page queries; VirtualQuery 0; drawn 30 to 30, oldest pose drawn 0 frames, figure-frames not drawn 0
+  40 NPCs (40 within 40 m), budget 12: 12.0 reads/frame, pass 95.6 us avg, 161.2 worst, largest read 60.5 us; per read 0.92 pose copies, 8.2 page queries; VirtualQuery 0; drawn 40 to 40, oldest pose drawn 3 frames, figure-frames not drawn 0
+  64 NPCs (44 within 40 m), budget 12: 12.0 reads/frame, pass 76.7 us avg, 128.6 worst, largest read 26.9 us; per read 0.94 pose copies, 8.5 page queries; VirtualQuery 0; drawn 44 to 44, oldest pose drawn 3 frames, figure-frames not drawn 0
+  cone: ahead, behind, 90 deg to the side    -> 1 figure, 1 read
+  range 5 m (all 10 m or more out)           -> 0 figures, 0 reads
+  held pose, reads busy from frame 2: [drawn, age 1, pose busy] [drawn, age 2, pose busy] [drawn, age 3, pose busy] [not drawn, age 0, pose busy] [not drawn, age 0, pose busy]
+
+287 checks passed, 0 failed

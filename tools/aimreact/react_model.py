@@ -70,7 +70,9 @@ class Npc:
 
 def track(fps, lag, npc, cam0, build, t0=0.0, since_shot=None, relock=False, aim_in=True, real_gain=1.0,
           trusted=False, fov=15.0, seconds=2.0, k=0.4, lock_speed=720.0, lead=1.0, start_frame=0, noise=0.0, seed=0,
-          trust_cap=None):
+          trust_cap=None, snaps=()):
+    """snaps: (frame, metres, glitch) root steps along +y (the walk direction of heading 90). glitch: the foot is off on
+    that frame only (the head isn't); else the whole NPC moves and stays moved."""
     """One lock. Frame 0 of the lock is at time t0 (seconds since the start: the press, or the loss). since_shot: seconds
     from the last shot to time 0, None = none. Returns a dict of results (times in ms from the start)."""
     dt = 1 / fps
@@ -112,7 +114,9 @@ def track(fps, lag, npc, cam0, build, t0=0.0, since_shot=None, relock=False, aim
         shot_age = None if since_shot is None else since_shot + t
         recoil = shot_age is not None and shot_age <= 0.3
         recoil_long = shot_age is not None and shot_age <= 1.0
+        moved = sum(m for (fs, m, g) in snaps if not g and f >= fs)
         head = npc.head(t)
+        head = (head[0], head[1] + moved, head[2])
         dist = math.sqrt(sum(c * c for c in head))
         ay, ap = angles(head)
         e = [wrap(ay - cam[0]), ap - cam[1]]
@@ -142,6 +146,8 @@ def track(fps, lag, npc, cam0, build, t0=0.0, since_shot=None, relock=False, aim
             break
         # lead estimate (foot)
         foot = npc.foot(t)
+        glitch = sum(m for (fs, m, g) in snaps if g and f == fs)
+        foot = (foot[0], foot[1] + moved + glitch, foot[2])
         if noise:
             foot = tuple(foot[i] + (rng.uniform(-noise, noise) if i < 2 else 0.0) for i in range(3))
         if last_foot is not None:
@@ -149,8 +155,16 @@ def track(fps, lag, npc, cam0, build, t0=0.0, since_shot=None, relock=False, aim
             w = dt / (0.08 + dt)
             if warm and samples < 4:
                 w = max(w, 1.0 / (samples + 1))
-            vel = [vel[i] + (step[i] / dt - vel[i]) * w for i in range(3)]
-            samples = min(samples + 1, 4)
+            if math.sqrt(sum(c * c for c in step)) > 10 * dt + 0.02:
+                vel = [0.0, 0.0, 0.0]
+                samples = 0
+                stats['restarts'] = stats.get('restarts', 0) + 1
+            else:
+                vel = [vel[i] + (step[i] / dt - vel[i]) * w for i in range(3)]
+                sp = math.sqrt(sum(c * c for c in vel))
+                if sp > 10:
+                    vel = [c * 10 / sp for c in vel]
+                samples = min(samples + 1, 4)
         last_foot = foot
         # StepTracking: re-lock hold, soft start
         if hold > 0:
@@ -201,6 +215,7 @@ def track(fps, lag, npc, cam0, build, t0=0.0, since_shot=None, relock=False, aim
                 signs[a] = s
         stats['worst_sc'] = max(stats['worst_sc'], bin(changes[0]).count('1'), bin(changes[1]).count('1'))
         stats['worst_away'] = max(stats['worst_away'], away)
+        stats.setdefault('all_miss', []).append(math.hypot(*e) / DEG * dist * 100)
         if t - t0 >= 0.5:
             stats['misses'].append(math.hypot(*e) / DEG * dist * 100)
         if max(bin(changes[0]).count('1'), bin(changes[1]).count('1')) >= 4:
@@ -405,6 +420,31 @@ if __name__ == '__main__':
                         stops[key] = stops.get(key, 0) + 1
                         worst = max(worst, r['swing'])
             P(f'   r {r_gain:>5} {b:6}: worst swing {worst:5.1f} deg, stops {dict(sorted(stops.items()))}')
+
+    P('')
+    P('F. Lead warm-up against a root snap: a walker (1.5 m/s, 10 m) starts 1 deg off; on frame 1 after the lock (or right')
+    P('   after a restart forced by a 0.4 m step on frame 1, then the snap on frame 2) the root steps 0.10 or 0.15 m')
+    P('   along the walk: "snap" = the NPC stays moved, "glitch" = one frame only. Largest and mean miss in cm from the')
+    P('   snap to 0.5 s after the lock (the largest is the jump itself), worst turned-away run (stop at 6), worst sign changes (stop at 4), stops. A step over')
+    P('   10 m/s x frame + 2 cm restarts the estimate (0.187 m at 60 fps, 0.081 m at 165 fps).')
+    for fps in (60, 165):
+        for lag in (2, 3):
+            for where in ('lock', 'restart'):
+                for size in (0.10, 0.15):
+                    for glitch in (False, True):
+                        sn = ((1, size, glitch),) if where == 'lock' else ((1, 0.4, False), (2, size, glitch))
+                        cells = []
+                        for b in ('before', 'warm'):
+                            npc = Npc(10, 0, 1.5, 90)
+                            r = track(fps, lag, npc, cam_offset(npc, -1), b, aim_in=False, snaps=sn, seconds=1.0)
+                            first = int(0.5 * fps)
+                            win = r['all_miss'][2:first]
+                            peak = max(win)
+                            mean = sum(win) / len(win)
+                            cells.append(f"{b}: max {peak:.1f} mean {mean:.1f} cm away {r['worst_away']} sc {r['worst_sc']} "
+                                         f"stop {r['stop'] or 'none'}")
+                        P(f'   {fps:>3} fps lag {lag} after {where:7} {size:.2f} m {"glitch" if glitch else "snap  "}: '
+                          + ' | '.join(cells))
 
     P('')
     P('E. Head point at the lock (ResolveLockedHead, from the code, not simulated): a good first read aims at the joint')

@@ -2122,45 +2122,55 @@ Date: 2026-12-18. Prompt: `docs/handoff-prompts/agent-1-aimbot-reactivity.md` (a
 slow to react", for example after a kill, then a press on another NPC walking around). SDK worktree
 `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone`, branch `aimreact` off `headbone` at `98b194cb`.
 
-- Commits `98b194cb..bdb0be0a`: 2 commits, signed, local only, not pushed, not installed.
+- Commits `98b194cb..421ec58e`: 3 commits, signed, local only, not pushed, not installed.
   - `182fab87`: time to on target readout (measurement).
   - `bdb0be0a`: lead warm-up (fix).
-- Both built with `BUILD OK`, exit 0, no `warning C`.
+  - `421ec58e`: the readout also records why a first lock had no cache.
+- Every commit built with `BUILD OK`, exit 0, no `warning C`.
 - `dumpbin /imports`: `ZHMModSDK.dll` and `KERNEL32.dll` only (dumpbin lists kernel32 twice, in two cases).
 - DLL: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone\_build\x64-Release\Mods\AimAssist\AimAssist.dll`.
-- `git diff headbone --stat`: `Mods/AimAssist/Src/AimAssist.cpp` +169 −2, `AimAssist.h` +40. `BoneRead.*` untouched.
+- `git diff headbone --stat`: `Mods/AimAssist/Src/AimAssist.cpp` +171 −2, `AimAssist.h` +41. `BoneRead.*` untouched.
 - Model: `tools/aimreact/react_model.py`, its output `react_model_output.txt` (this repo). Line numbers below are at
-  `bdb0be0a`.
+  `421ec58e`.
 - Nothing ran in the game. C: had 17 GB free throughout.
 
-**Verdict in short.**
+**Verdict in short.** Two causes that only happen sometimes, both tied to the last shot; both are safety rules, so both
+are left for the user to decide (16.4):
 
-- **Found and confirmed in the model, not fixed:** the soft start's 1 deg-a-frame cap stays on for a whole second after
-  any shot, including the kill shot before a new press. In the model this makes the lock 1.3 to 3 times slower when
-  the press comes within 1 s of a shot. Removing or raising the cap would relax a safety mechanism, so it is left as
-  it is and is the user's decision (16.4).
+- **Likely the bigger one, found in the code: a calibration near a shot isn't kept.**
+  - A press without a cached gain calibrates: about 0.33 s of settle, then the pulses, so 455 to 800 ms to within 1 deg
+    (13.3 B) against 24 to 133 ms cached.
+  - If a shot was within 1 s of any calibration frame, the gain it measured is thrown away (`:4105`, `:4132`). Since
+    the calibration starts about 0.33 s after the press, any calibrating press within about 0.67 s of a shot (the kill
+    shot included) ends that way.
+  - The next press then calibrates again. The chain only breaks on a press that comes 0.7 s or more after the last
+    shot, which in a fight may be rare.
+  - It starts with any drop: the first press of a level, or a stop that drops the cache.
+- **Smaller, confirmed in the model: the soft start after a shot.** The soft start's 1 deg-a-frame cap can't come off
+  until 1 s after any shot. A press within a second of a shot is 1.3 to 3 times slower to reach 1 deg: 33 to 150 ms
+  more at 60 fps, 12 to 43 ms at 165 fps.
 - **Fixed:** the lead's warm-up. On a moving NPC, the lead was at 25 to 53% of the NPC's speed when it switched on.
-- **The rest:** ruled out from the code, or visible only in game. The readout tells them apart.
+- **The rest:** ruled out from the code. The readout tells all of these apart in game.
 
 ### 16.1 Measurement added (`182fab87`)
 
 There is one entry **per lock**: a press's first lock, or an auto switch re-lock. The last 10 are kept across presses
 in `m_ReactLog`, a game-thread member of `AimAssist`, because `StartAimbot` resets `AimbotRun`. A copy goes out under
-the existing `m_AimbotMutex` in `PublishAimbotStatus` (`:4418`). The window shows the entries under the status,
-newest first (`DrawReactLog` `:4878`). The dump writes one `[AimAssist] react N:` line each (`LogReactLog` `:4899`).
+the existing `m_AimbotMutex` in `PublishAimbotStatus` (`:4419`). The window shows the entries under the status,
+newest first (`DrawReactLog` `:4880`). The dump writes one `[AimAssist] react N:` line each (`LogReactLog` `:4901`).
 
 | Field | Set at |
 |---|---|
-| press or re-lock, target index in the press | `OpenReactEntry` (`:4838`), from `PickTarget` (`:3639`) |
-| gain source ("cached" / "measured this press") | same |
+| press or re-lock, target index in the press | `OpenReactEntry` (`:4839`), from `PickTarget` (`:3640`) |
+| gain source ("cached" / "measured this press"), and for a first lock with no cache, why: the cache's note at that moment, for example "not kept: a shot's recoil may have moved the camera during the pulses" (`421ec58e`; a kept recalibration overwrites the note, so the dump's own cache line can't show it) | same |
 | angle off the crosshair at the lock | same |
 | ms since the last shot at the lock ("no shot seen" if none) | same, from `m_LastShotTime` |
 | lock: ms from the start (the press, or the loss for a re-lock: the retarget delay is inside) | same |
-| within `c_OnTargetDeg` (1 deg, both errors): ms, frames, and bone / bone held / fallback on that frame | `StepAimbot` (`:3517`) |
-| on the head (first dead-zone entry, 3 cm): ms | `StepTracking` (`:4282`) |
-| soft start over: ms | `StepSoftStart` (`:3980`) |
-| frames whose turn the soft start's 1 deg cap cut | `StepTracking` (`:4357`) |
-| how it ended (stop reason or switch reason), "running" while it runs | `CloseReactEntry` (`:4861`), from `LoseTarget` (`:3823`) and `StopAimbot` |
+| within `c_OnTargetDeg` (1 deg, both errors): ms, frames, and bone / bone held / fallback on that frame | `StepAimbot` (`:3518`) |
+| on the head (first dead-zone entry, 3 cm): ms | `StepTracking` (`:4283`) |
+| soft start over: ms | `StepSoftStart` (`:3981`) |
+| frames whose turn the soft start's 1 deg cap cut | `StepTracking` (`:4358`) |
+| how it ended (stop reason or switch reason), "running" while it runs | `CloseReactEntry` (`:4863`), from `LoseTarget` (`:3824`) and `StopAimbot` |
 
 Example line: `re-lock, target 2, cached, 6.3 deg off, last shot 112 ms before: lock +150 ms, within 1 deg +283 ms
 (23 frames, bone), on the head +333 ms, soft start over -, 1 deg cap cut 8 frames; ended: target died`.
@@ -2168,7 +2178,9 @@ Example line: `re-lock, target 2, cached, 6.3 deg off, last shot 112 ms before: 
 How to read it:
 
 - `cap cut` above about 3 with `last shot` under 1000 ms is the soft start after a shot (16.2, suspect 3).
-- `measured this press` with `lock +330 ms` or more means a dropped cache, which costs a calibration (suspect 2).
+- `measured this press (no cache: ...)` with `lock +330 ms` or more is a calibration (suspect 2). The note in brackets
+  says why there was no cache. `not kept: a shot's recoil ...` there means the previous press's calibration came
+  within 1 s of a shot.
 - `target 2` or later, with the earlier entry ending in a switch, is a re-lock (suspects 4 and 5).
 - `fallback` on the 1-deg frame is the bone fallback (suspect 1).
 
@@ -2179,9 +2191,9 @@ for 0.3 s. Full tables in 16.5.
 
 **1. Head-bone ramp and fallback at a new lock: ruled out as the common cause.**
 
-- `PickTarget` seeds the hold from the candidate's read (`m_HasBoneOffset = s_Choice.m_HasBone`, `:3629`) and clears
-  the aimed offset (`m_HasAimOffset = false`, `:3634`).
-- So the first `ResolveLockedHead` aims at the joint as soon as the read works (`:3710`): `m_InFallback` is false and
+- `PickTarget` seeds the hold from the candidate's read (`m_HasBoneOffset = s_Choice.m_HasBone`, `:3630`) and clears
+  the aimed offset (`m_HasAimOffset = false`, `:3635`).
+- So the first `ResolveLockedHead` aims at the joint as soon as the read works (`:3711`): `m_InFallback` is false and
   there is no ramp, because a ramp needs a previous aimed offset.
 - The fallback path needs a failed first read **and** no seed: the candidate was outside the 16 read that frame, or its
   read failed too. Then the aim starts on foot + 1.65 m, waits 4 good reads, and glides at 3 m/s.
@@ -2191,34 +2203,50 @@ for 0.3 s. Full tables in 16.5.
   - seated NPC: 44 cm apart (2.5 deg at 10 m), 171 to 213 ms of glide.
 - The probe log showed 0 busy and 0 torn reads. The readout's head source on the 1-deg frame shows it if it happens.
 
-**2. Calibration cache: can't be ruled out from the code. The readout settles it.**
+**2. Calibration cache: confirmed in the code. Likely the larger cause, size unknown until the readout comes back.**
 
-- A press without a usable cache waits for the A6 settle (about 0.33 s), then calibrates. In 13.3 B that is 455 to
-  800 ms to within 1 deg, against 24 to 133 ms cached. That would read as "noticeably slower", with a small twitch.
-- What drops the cache:
-  - a new scene (`:3325`);
-  - render FOV changed at the end of the aim-in (`:3935`), which also stops the press;
-  - wrong way at the start (`:3988`);
-  - not consumed and gain no longer fits (`:4187`, `:4193`);
-  - growth stop (`:4230`);
-  - oscillation (`:4244`);
-  - a calibration with the mouse moving or a shot is not kept (`:4128`, `:4131`).
-- None of these should fire in the user's case (a kill, then a press):
-  - a death goes through `LoseTarget` (`:4019`), which switches or stops without dropping the cache;
-  - within 0.3 s of a shot the growth and oscillation checks are off, and within 1 s the progress check is.
-  - A frame gap (pause, menu) stops the press but keeps the cache.
-- Only the game can tell. Look for "measured this press" in the readout and the cache note in the dump.
+- **Cost:** a press without a usable cache waits for the A6 settle (`StepAimbotSettleCheck`, at least 0.3 s, about
+  0.33 s), then calibrates. That is 455 to 800 ms to within 1 deg (13.3 B), against 24 to 133 ms cached, with a small
+  twitch.
+- **What drops the cache:**
+  - a new scene (`:3326`);
+  - render FOV changed at the end of the aim-in (`:3936`), which also stops the press;
+  - wrong way at the start (`:3989`);
+  - not consumed and gain no longer fits (`:4188`, `:4194`);
+  - growth stop (`:4231`);
+  - oscillation (`:4245`);
+  - **a calibration that saw a shot isn't kept** (`:4132`), or one during which the mouse moved (`:4129`).
+- **The last one makes a chain after any drop:**
+  - `StepAimbotCalibration` ORs `ShotWithin(now, c_RecoilProgressGrace)` (1 s) into `m_ShotDuringCalibration` on every
+    calibration frame (`:4105`).
+  - `m_LastShotTime` (`:2597`) belongs to `AimAssist`, not to the press, so the shot can come before the press.
+  - The calibration starts about 0.33 s after the press and runs 11 to 13 frames (13.2). So a calibrating press that
+    starts within about 0.67 s of the last shot, or one where the user fires in its first ~0.4 s, measures a gain,
+    tracks with it, and then **doesn't keep it**.
+  - The next press calibrates again. In a fight, where the user shoots, lets go and presses again quickly, this can
+    repeat until a press comes at least about 0.7 s after the last shot.
+  - The chain starts at the first press of a level (nothing cached yet), or after any drop above.
+- **The user's case fits it:** a kill, then a press on the next NPC, about 0.5 to 0.8 s slower "sometimes" (when the
+  cache happens to be empty), and the lock still lands on the head.
+- A death itself doesn't drop the cache: `LoseTarget` (`:4020`) switches or stops. Within 0.3 s of a shot the growth
+  and oscillation checks are off, and within 1 s the progress check is. A frame gap (pause, menu) stops the press but
+  keeps the cache.
+- **Not changed.** The rule keeps a recoil-spoiled gain out of the cache: a wrong cached gain is what the soft start and
+  the stops have to catch later. The scratch model has no recoil camera motion, so it can't show a shorter window is
+  safe. This is question 2 in 16.4.
+- **How the readout shows it:** `measured this press (no cache: not kept: a shot's recoil ...)` with `last shot` under
+  about 700 ms.
 
-**3. Lock speed, soft start and stops: confirmed. This is the main cause the code shows.**
+**3. Lock speed, soft start and stops: the soft start after a shot is confirmed in the model.**
 
-- **Lock speed:** `s_SpeedTurn` (`:4352`) is 720 deg/s × min(frame, 1/30 s), which is 12 deg a frame at 60 fps and
+- **Lock speed:** `s_SpeedTurn` (`:4353`) is 720 deg/s × min(frame, 1/30 s), which is 12 deg a frame at 60 fps and
   4.4 at 165. At 10 deg off, the loop (k = 0.4 of the remaining error) is the limit, not this cap. Ruled out.
-- **Soft start (`StepSoftStart` `:3951`):**
-  - On every cached lock (`:3565`) and every re-lock (`:3772`), the turn is capped at 1 deg a frame (`:4353`) until the
+- **Soft start (`StepSoftStart` `:3952`):**
+  - On every cached lock (`:3566`) and every re-lock (`:3773`), the turn is capped at 1 deg a frame (`:4354`) until the
     camera has turned 0.5 to 2 times what was sent.
-  - **Within 1 s of a shot, the check starts over every frame (`:3955`)**, so the cap can't come off until a second
+  - **Within 1 s of a shot, the check starts over every frame (`:3956`)**, so the cap can't come off until a second
     after the last shot.
-  - `m_LastShotTime` (`:2596`) is an `AimAssist` member, so a shot before the press counts.
+  - `m_LastShotTime` (`:2597`) is an `AimAssist` member, so a shot before the press counts.
   - So a press right after a kill (the user's case) runs capped. A press long after the last shot runs capped for
     only about 2 frames.
 
@@ -2232,7 +2260,7 @@ for 0.3 s. Full tables in 16.5.
 
 - **It grows with the start angle:** walking at 60 fps with a shot 0.4 s before, 14 deg off takes 217 ms against
   67 ms without the cap (A2).
-- **Re-locks:** the soft start is re-armed with the same recoil reset, and the 3-frame re-lock hold (`:3792`) resets it
+- **Re-locks:** the soft start is re-armed with the same recoil reset, and the 3-frame re-lock hold (`:3793`) resets it
   too. A re-lock after a kill with one NPC left: 300 ms from the loss at 60 fps against 250 without the cap; at
   165 fps, 206 against 188 (T).
 - **This fits "sometimes": it depends on how soon after the last shot the press comes.**
@@ -2243,8 +2271,8 @@ for 0.3 s. Full tables in 16.5.
 
 **4. Candidate choice at the press: ruled out for "lands on the right head, late".**
 
-- `PickTarget` → `ChooseTarget` (`:3600`) takes the smallest angle to the head inside the cone, alive only:
-  `CollectActors` drops actors with `IsAlive()` false (`:1545`), so a corpse is never picked unless `IsAlive` stays
+- `PickTarget` → `ChooseTarget` (`:3601`) takes the smallest angle to the head inside the cone, alive only:
+  `CollectActors` drops actors with `IsAlive()` false (`:1546`), so a corpse is never picked unless `IsAlive` stays
   true.
 - A live target is never replaced by another (14.3). If the first pick were the wrong NPC, the aim would stay on it,
   not move on to the walking one, unless it was lost (left the cone and so on). Then the switch is a re-lock after the
@@ -2260,7 +2288,7 @@ for 0.3 s. Full tables in 16.5.
     95%.
   - A mover trailed the head for that time.
 - **Retarget delay: confirmed as a fixed cost, kept.**
-  - The default is 0.15 s (`m_RetargetDelaySeconds`, used at `:3671`). It is half of a re-lock (B: median 176 to
+  - The default is 0.15 s (`m_RetargetDelaySeconds`, used at `:3672`). It is half of a re-lock (B: median 176 to
     300 ms from the loss).
   - It is the same every time, so it isn't "sometimes", and it doesn't apply to a fresh press, which is the user's
     case.
@@ -2279,6 +2307,7 @@ for 0.3 s. Full tables in 16.5.
 | Commit | Change | Old | New |
 |---|---|---|---|
 | `182fab87` | Time to on target readout (16.1) | press-level times only, first target only | per lock, last 10, in the window and the dump |
+| `421ec58e` | Readout: a first lock with no usable cache records the cache's note (why) | — | `(no cache: ...)` after the gain source |
 | `bdb0be0a` | Lead warm-up: `StepLeadEstimate` (`:926`, weight at `:933`). While fewer than 4 samples are in, the weight is max(filter weight, 1 / (n + 1)), so the first 4 steps are averaged; from the 4th sample on the filter is unchanged. `c_LeadAverageFirstSamples` = false gives the old filter | lead at 25% (165 fps) / 53% (60 fps) of the speed when it switches on | at the measured speed (average of 4 steps) |
 
 What the warm-up does, in the model (C: 10 seeds × start 1 and 10 deg per cell, no shot):
@@ -2298,9 +2327,30 @@ What the warm-up does, in the model (C: 10 seeds × start 1 and 10 deg per cell,
 - At 165 fps and lag 3 it is better or equal on runners, and up to 9 ms later on walkers.
 - The measured lag is 2, 3 at worst. See 16.10.
 
-### 16.4 Not changed, for the user to decide: the soft start after a shot
+**Root snaps (model F).** The case uniform noise can't show is a single odd step right after the lock or a restart: the
+first sample now carries its full weight, where the old filter gave it 7 to 17%. Tested with a walker at 10 m and a
+0.10 or 0.15 m root step on the frame after the lock, or right after a restart. The step either persists ("snap") or
+lasts one frame ("glitch"). Mean miss from the step to 0.5 s, all 8 cases per row:
 
-Making the press after a kill faster means letting a gain the camera has already confirmed start without the 1 deg cap,
+| | Before: mean / worst case, worst turned-away run | After |
+|---|---|---|
+| 60 fps, lag 2 | 6.1 / 8.4 cm, 0 | 6.1 / 10.0 cm, 0 |
+| 60 fps, lag 3 | 7.6 / 12.0 cm, 2 | 8.0 / 14.1 cm, 4 |
+| 165 fps, lag 2 | 3.6 / 4.6 cm, 0 | 1.7 / 2.8 cm, 0 |
+| 165 fps, lag 3 | 3.6 / 5.6 cm, 0 | 2.3 / 3.9 cm, 1 |
+
+- At 60 fps a persistent snap is worse by 1 to 2 cm, and a glitch is better. No stop in any case; the worst
+  turned-away run is 4 (the stop is at 6).
+- **A variant was also tried and not shipped:** the first sample's weight capped at 0.5. At 60 fps and lag 3 its worst
+  case is 12.5 cm (run 3), but it is worse in every other row (165 fps lag 2: 2.7 cm against 1.7) and slower onto a
+  mover at 60 fps (238 against 225 ms).
+
+### 16.4 Not changed, for the user to decide
+
+Both causes found are safety rules tied to the last shot. Both are left exactly as they were, because changing either
+one relaxes a safety mechanism (the prompt's stop-and-ask rule).
+
+**Question 1: the soft start after a shot.** Making the press after a kill faster means letting a gain the camera has already confirmed start without the 1 deg cap,
 or with a higher one. The condition I modelled: the soft start passed, or the calibration measured the gain, with no
 frame gap, scene change or drop since. The soft start's wrong-way stop would still run.
 
@@ -2327,6 +2377,17 @@ Modelled options:
 - `cap2` is the only option that is never slower than now and swings least. It is not built. If the user wants it, it
   is a small change: a "confirmed" flag on `GainCache`, cleared by `DropCachedGain`, a scene change and a frame gap,
   plus a named constant for the cap.
+**Question 2: a calibration near a shot isn't kept (16.2, suspect 2).**
+
+- Options, none built:
+  - (a) keep it as it is;
+  - (b) only count shots fired during the pulses, not shots before the press;
+  - (c) keep the gain anyway when the calibration's own checks passed.
+- Each lets a gain measured during a recoil recovery into the cache. 13.3 G modelled recoil recovery as lasting up to
+  1 s, which is why the window is 1 s.
+- The readout first: if the slow presses show `no cache: not kept: a shot's recoil`, this is the cause and worth
+  deciding. If they don't, it isn't.
+
 - Not touched either: **the 1 s recoil reset itself.** 13.3 G records that it was added because a recoil recovery
   tripped "wrong way at the start", and that stop drops the cache, which makes the next press a calibration. The
   scratch model has no recoil camera motion, so it can't show that shortening the reset is safe.
@@ -2350,7 +2411,7 @@ Modelled options:
 - Re-lock: auto switch, the dead NPC shot 0.1 s before the loss, retarget delay 0.15 s, N NPCs at 8 to 25 m within
   ±15 deg (40% standing, 40% walking, 20% running), 300 fights per row, median from the loss.
 
-| fps | Case | Last shot | before (`98b194cb`) | **after (`bdb0be0a`)** | cap2 (not built) | nocap (not built) |
+| fps | Case | Last shot | before (`98b194cb`) | **after (`421ec58e`)** | cap2 (not built) | nocap (not built) |
 |---|---|---|---|---|---|---|
 | 60 | standing 10 m | none | 100/150 | **100/150** | 83/133 | 67/117 |
 | 60 | standing 10 m | 0.4 s | 133/200 | **133/200** | 83/150 | 67/117 |
@@ -2375,8 +2436,8 @@ Modelled options:
 
 ### 16.6 Every code path where the game gets a value other than the user's
 
-- **Unchanged:** the detour (`ZInputAction_Analog`, `:2216`), `FindLookDelta`, `PublishLookOutput` and
-  `ClearLookOutput` (`:3181`). The replace and add paths, the clear race and the waiting state are as in 13.6 and 14.6.
+- **Unchanged:** the detour (`ZInputAction_Analog`, `:2217`), `FindLookDelta`, `PublishLookOutput` and
+  `ClearLookOutput` (`:3182`). The replace and add paths, the clear race and the waiting state are as in 13.6 and 14.6.
 - **What changed is one published value.** In tracking, during the first frames after a lock or a lead restart, the
   lead turn w is computed from a warmer estimate. From the 4th sample on, the estimate starts near the measured speed
   instead of at 25 to 53% of it. So w in those frames is up to 2 to 4 times larger than before. It is still clamped
@@ -2407,29 +2468,29 @@ Modelled options:
 | `BoneRead.*` | Not edited |
 | Files touched | `Mods/AimAssist/Src/AimAssist.cpp`, `AimAssist.h` (SDK). `tools/aimreact/`, this section (notes) |
 
-**Every safety stop, still in place and unchanged** (lines at `bdb0be0a`):
+**Every safety stop, still in place and unchanged** (lines at `421ec58e`):
 
 | Stop | Where |
 |---|---|
-| Right mouse released, Aimbot unticked, scene clear, frame gap, SDK panel focus | `FindStopReason` `:1302`; release `:1324`; run from `UpdateAimbot` `:3341` |
-| Panic key End | `HandlePanicKey` `:2553` |
-| Stale output expiry, 50 ms | `c_MaxOutputAge` `:72`, checked in `FindLookDelta` `:2301` |
-| Camera far from 47 | `CheckCamera` `:3859` |
-| Camera jumped (1 m; forward over max(5 deg, 3x the expected turn)) | `:3889`, `:3900` |
-| Total turn 2x FOV + 20 deg | `StepAimbot` `:3527` |
-| Render FOV differs from the cache's | `StepAimIn` `:3935` |
-| Wrong way at the start | `StepSoftStart` `:3987` |
-| Look input not consumed (calibration, tracking) | `:4109`, `:4186` |
-| Gain no longer fits | `:4192` |
-| Growth stop (turned away 6 frames) | `:4229` |
-| Oscillation (4 sign changes in 16 frames) | `:4243` |
-| Soft start cap, 1 deg a frame | `:4353`, unchanged |
-| The user gets the mouse back at once | `StopAimbot` (`:4385`) calls `ClearLookOutput` first, before `CloseReactEntry`. `LoseTarget` too (`:3823`) |
+| Right mouse released, Aimbot unticked, scene clear, frame gap, SDK panel focus | `FindStopReason` `:1302`; release `:1324`; run from `UpdateAimbot` `:3342` |
+| Panic key End | `HandlePanicKey` `:2554` |
+| Stale output expiry, 50 ms | `c_MaxOutputAge` `:72`, checked in `FindLookDelta` `:2302` |
+| Camera far from 47 | `CheckCamera` `:3860` |
+| Camera jumped (1 m; forward over max(5 deg, 3x the expected turn)) | `:3890`, `:3901` |
+| Total turn 2x FOV + 20 deg | `StepAimbot` `:3528` |
+| Render FOV differs from the cache's | `StepAimIn` `:3936` |
+| Wrong way at the start | `StepSoftStart` `:3988` |
+| Look input not consumed (calibration, tracking) | `:4110`, `:4187` |
+| Gain no longer fits | `:4193` |
+| Growth stop (turned away 6 frames) | `:4230` |
+| Oscillation (4 sign changes in 16 frames) | `:4244` |
+| Soft start cap, 1 deg a frame | `:4354`, unchanged |
+| The user gets the mouse back at once | `StopAimbot` (`:4386`) calls `ClearLookOutput` first, before `CloseReactEntry`. `LoseTarget` too (`:3824`) |
 
 ### 16.9 Deviations
 
-- **The soft start is not changed,** although it is the cause the model confirms. Changing it relaxes a safety
-  mechanism: the stop-and-ask rule (16.4).
+- **Neither the soft start nor the "not kept after a shot" rule is changed,** although they are the two causes found.
+  Changing either relaxes a safety mechanism: the stop-and-ask rule (16.4).
 - **The retarget delay default stays at 0.15 s.** It is not "sometimes" and not the user's case, and it was a spec
   choice.
 - **Measured per lock, not per press,** so re-locks show too. The readout adds "on the head" (dead zone), the soft
@@ -2445,17 +2506,20 @@ Modelled options:
 - The real lag in a fight, and whether the warm-up's lag-3 cost at 60 fps shows up. A noisy NPC root at a run was
   modelled only as uniform ±1 to 3 cm a frame.
 - `IsAlive` timing at a kill, as in 14.11.
-- What recoil does to the camera, so whether the 1 s recoil reset could be shorter.
+- What recoil does to the camera, so whether the 1 s recoil reset or the 1 s calibration window could be shorter.
+- Root snaps were modelled as a single 0.10 to 0.15 m step (16.3). Real animation snaps, dodges and ragdolls were
+  not.
 
 ### 16.11 Least sure
 
-**Whether the soft start is what the user felt.**
+**Which of the two causes the user felt.**
 
-- The model puts it at 33 to 150 ms at 60 fps and 12 to 43 ms at 165 fps. That is noticeable at 60 fps and large
-  angles, borderline at high fps.
-- If the readout's slow entries show `measured this press` (a dropped cache, 0.45 s or more), a high `lock +` time
-  (search), or `target 2` (a re-lock), the cause is elsewhere, and the cap options in 16.4 won't help.
-- The test script below is built to tell these apart before anything else changes.
+- The not-kept calibration (0.5 to 0.8 s more) fits "noticeably slower, sometimes" best. It needs the cache to be
+  empty, and only the readout shows how often that is.
+- The soft start after a shot is certain to happen, but it is small: 33 to 150 ms at 60 fps, 12 to 43 ms at 165 fps.
+- If the slow entries show neither `no cache: not kept` nor a high `cap cut` with a recent `last shot`, the cause is
+  somewhere the code and the model don't show.
+- The test script is built to tell these apart before anything else changes.
 
 ### 16.12 In-game test script: reactivity
 
@@ -2488,8 +2552,9 @@ What to paste back:
 
 | You see on a slow entry | Meaning |
 |---|---|
-| `last shot` under 1000 ms, `cap cut` 4 or more, `soft start over -` | The soft start after a shot (16.2, 3). The cap options in 16.4 would help |
-| `measured this press`, `lock +330 ms` or more | The cache was dropped: the press calibrated. Paste the cache note: it says why |
+| `last shot` under 1000 ms, `cap cut` 4 or more, `soft start over -` | The soft start after a shot (16.2, 3). Question 1 in 16.4 |
+| `measured this press (no cache: not kept: a shot's recoil ...)`, `lock +330 ms` or more | The last calibration came within 1 s of a shot, so it wasn't kept, and this press calibrated again (16.2, 2; question 2 in 16.4) |
+| `measured this press (no cache: <another note>)` | The cache was dropped for that reason: the press calibrated |
 | `target 2` or more with a switch before it | A re-lock: the first pick was lost (16.2, 4). The 150 ms delay is in `lock +` |
 | `within 1 deg ... (fallback)` | The bone read failed at the lock (16.2, 1) |
 | `lock +` high on a press with `target 1` | No target in the cone at the press: the press waited (auto switch) |

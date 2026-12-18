@@ -96,22 +96,22 @@ C. Lead warm-up (shipped) with foot noise, no shot, gain confirmed, 10 seeds x s
     60 fps lag 3  5 m 1.5 m/s noise 3 cm: before: head 308 dz 1.1 sc 1 away 3 miss 1.0 stops 0 | warm: head 308 dz 1.0 sc 1 away 3 miss 0.9 stops 0
    165 fps lag 2 10 m 1.5 m/s noise 0 cm: before: head 76 dz 2.0 sc 0 away 0 miss 3.9 stops 0 | warm: head 76 dz 1.0 sc 0 away 0 miss 0.2 stops 0
    165 fps lag 2 10 m 1.5 m/s noise 1 cm: before: head 76 dz 2.6 sc 0 away 0 miss 2.3 stops 0 | warm: head 76 dz 1.0 sc 0 away 0 miss 1.6 stops 0
-   165 fps lag 2 10 m 1.5 m/s noise 3 cm: before: head 76 dz 2.8 sc 0 away 0 miss 2.1 stops 0 | warm: head 76 dz 1.6 sc 1 away 1 miss 2.9 stops 0
+   165 fps lag 2 10 m 1.5 m/s noise 3 cm: before: head 76 dz 2.8 sc 0 away 0 miss 2.1 stops 0 | warm: head 76 dz 1.5 sc 1 away 1 miss 3.1 stops 0
    165 fps lag 2 10 m 4.0 m/s noise 0 cm: before: head 112 dz 3.0 sc 0 away 0 miss 4.5 stops 0 | warm: head 79 dz 1.0 sc 0 away 0 miss 0.3 stops 0
    165 fps lag 2 10 m 4.0 m/s noise 1 cm: before: head 115 dz 3.0 sc 0 away 0 miss 4.4 stops 0 | warm: head 79 dz 1.0 sc 0 away 0 miss 1.4 stops 0
-   165 fps lag 2 10 m 4.0 m/s noise 3 cm: before: head 118 dz 3.4 sc 0 away 0 miss 2.8 stops 0 | warm: head 82 dz 1.7 sc 1 away 1 miss 2.6 stops 0
+   165 fps lag 2 10 m 4.0 m/s noise 3 cm: before: head 118 dz 13.4 sc 0 away 0 miss 3.7 stops 0 | warm: head 82 dz 10.8 sc 1 away 1 miss 3.8 stops 0
    165 fps lag 2  5 m 1.5 m/s noise 0 cm: before: head 88 dz 3.0 sc 0 away 0 miss 1.8 stops 0 | warm: head 79 dz 1.0 sc 0 away 0 miss 0.1 stops 0
    165 fps lag 2  5 m 1.5 m/s noise 1 cm: before: head 91 dz 3.0 sc 0 away 0 miss 1.8 stops 0 | warm: head 76 dz 1.1 sc 0 away 0 miss 1.4 stops 0
-   165 fps lag 2  5 m 1.5 m/s noise 3 cm: before: head 97 dz 3.2 sc 0 away 0 miss 1.5 stops 0 | warm: head 85 dz 2.6 sc 1 away 1 miss 1.4 stops 0
+   165 fps lag 2  5 m 1.5 m/s noise 3 cm: before: head 97 dz 3.2 sc 0 away 0 miss 1.5 stops 0 | warm: head 85 dz 2.5 sc 1 away 1 miss 1.5 stops 0
    165 fps lag 3 10 m 1.5 m/s noise 0 cm: before: head 94 dz 2.0 sc 1 away 1 miss 1.7 stops 0 | warm: head 103 dz 1.0 sc 1 away 1 miss 0.3 stops 0
    165 fps lag 3 10 m 1.5 m/s noise 1 cm: before: head 94 dz 2.0 sc 1 away 1 miss 1.8 stops 0 | warm: head 103 dz 1.0 sc 1 away 1 miss 1.1 stops 0
-   165 fps lag 3 10 m 1.5 m/s noise 3 cm: before: head 88 dz 2.0 sc 1 away 1 miss 2.3 stops 0 | warm: head 103 dz 1.4 sc 1 away 1 miss 2.3 stops 0
+   165 fps lag 3 10 m 1.5 m/s noise 3 cm: before: head 88 dz 2.0 sc 1 away 1 miss 2.3 stops 0 | warm: head 103 dz 1.3 sc 1 away 1 miss 2.5 stops 0
    165 fps lag 3 10 m 4.0 m/s noise 0 cm: before: head 124 dz 3.0 sc 2 away 1 miss 1.4 stops 0 | warm: head 100 dz 1.0 sc 1 away 1 miss 2.1 stops 0
    165 fps lag 3 10 m 4.0 m/s noise 1 cm: before: head 130 dz 3.0 sc 2 away 1 miss 1.2 stops 0 | warm: head 118 dz 1.1 sc 1 away 2 miss 1.6 stops 0
-   165 fps lag 3 10 m 4.0 m/s noise 3 cm: before: head 130 dz 3.0 sc 2 away 1 miss 1.1 stops 0 | warm: head 112 dz 1.4 sc 1 away 2 miss 1.8 stops 0
+   165 fps lag 3 10 m 4.0 m/s noise 3 cm: before: head 130 dz 13.2 sc 2 away 1 miss 3.2 stops 0 | warm: head 112 dz 9.5 sc 1 away 2 miss 3.0 stops 0
    165 fps lag 3  5 m 1.5 m/s noise 0 cm: before: head 100 dz 2.0 sc 1 away 1 miss 2.5 stops 0 | warm: head 100 dz 1.0 sc 1 away 1 miss 0.6 stops 0
    165 fps lag 3  5 m 1.5 m/s noise 1 cm: before: head 103 dz 2.0 sc 1 away 1 miss 2.5 stops 0 | warm: head 94 dz 1.1 sc 1 away 1 miss 1.0 stops 0
-   165 fps lag 3  5 m 1.5 m/s noise 3 cm: before: head 115 dz 2.9 sc 1 away 1 miss 1.1 stops 0 | warm: head 118 dz 2.0 sc 1 away 2 miss 1.4 stops 0
+   165 fps lag 3  5 m 1.5 m/s noise 3 cm: before: head 115 dz 2.9 sc 1 away 1 miss 1.1 stops 0 | warm: head 118 dz 2.0 sc 1 away 2 miss 1.3 stops 0
 
 D. Safety: a cached gain that is wrong by r (real / cached) although it was confirmed before (a scope or another
    FOV, a setting changed without a frame gap). Press 10 deg off, standing NPC at 10 m; 8 runs per row: 60/165 fps,
@@ -137,6 +137,44 @@ D. Safety: a cached gain that is wrong by r (real / cached) although it was conf
    r   4.0 cap2  : worst swing   6.4 deg, stops {'camera jumped': 8}
    r   4.0 cap3  : worst swing  15.3 deg, stops {'camera jumped': 8}
    r   4.0 nocap : worst swing  32.6 deg, stops {'camera jumped': 7, 'left the cone': 1}
+
+F. Lead warm-up against a root snap: a walker (1.5 m/s, 10 m) starts 1 deg off; on frame 1 after the lock (or right
+   after a restart forced by a 0.4 m step on frame 1, then the snap on frame 2) the root steps 0.10 or 0.15 m
+   along the walk: "snap" = the NPC stays moved, "glitch" = one frame only. Largest and mean miss in cm from the
+   snap to 0.5 s after the lock (the largest is the jump itself), worst turned-away run (stop at 6), worst sign changes (stop at 4), stops. A step over
+   10 m/s x frame + 2 cm restarts the estimate (0.187 m at 60 fps, 0.081 m at 165 fps).
+    60 fps lag 2 after lock    0.10 m snap  : before: max 25.5 mean 3.7 cm away 0 sc 0 stop none | warm: max 25.5 mean 4.8 cm away 0 sc 0 stop none
+    60 fps lag 2 after lock    0.10 m glitch: before: max 15.5 mean 4.1 cm away 0 sc 0 stop none | warm: max 15.5 mean 2.5 cm away 0 sc 0 stop none
+    60 fps lag 2 after lock    0.15 m snap  : before: max 30.5 mean 3.8 cm away 0 sc 0 stop none | warm: max 30.5 mean 5.4 cm away 0 sc 0 stop none
+    60 fps lag 2 after lock    0.15 m glitch: before: max 15.5 mean 4.1 cm away 0 sc 0 stop none | warm: max 15.5 mean 2.8 cm away 0 sc 0 stop none
+    60 fps lag 2 after restart 0.10 m snap  : before: max 65.5 mean 8.1 cm away 0 sc 0 stop none | warm: max 65.5 mean 10.0 cm away 0 sc 0 stop none
+    60 fps lag 2 after restart 0.10 m glitch: before: max 55.5 mean 8.1 cm away 0 sc 0 stop none | warm: max 55.5 mean 6.7 cm away 0 sc 0 stop none
+    60 fps lag 2 after restart 0.15 m snap  : before: max 70.5 mean 8.4 cm away 0 sc 0 stop none | warm: max 70.5 mean 9.7 cm away 0 sc 0 stop none
+    60 fps lag 2 after restart 0.15 m glitch: before: max 55.5 mean 8.2 cm away 0 sc 0 stop none | warm: max 55.5 mean 7.0 cm away 0 sc 0 stop none
+    60 fps lag 3 after lock    0.10 m snap  : before: max 32.5 mean 4.8 cm away 0 sc 0 stop none | warm: max 32.5 mean 6.1 cm away 4 sc 1 stop none
+    60 fps lag 3 after lock    0.10 m glitch: before: max 22.5 mean 4.7 cm away 0 sc 0 stop none | warm: max 22.5 mean 3.3 cm away 0 sc 0 stop none
+    60 fps lag 3 after lock    0.15 m snap  : before: max 37.5 mean 5.2 cm away 0 sc 0 stop none | warm: max 37.5 mean 7.5 cm away 3 sc 1 stop none
+    60 fps lag 3 after lock    0.15 m glitch: before: max 22.5 mean 4.9 cm away 0 sc 0 stop none | warm: max 22.5 mean 3.2 cm away 0 sc 0 stop none
+    60 fps lag 3 after restart 0.10 m snap  : before: max 72.5 mean 10.7 cm away 1 sc 1 stop none | warm: max 72.5 mean 12.3 cm away 3 sc 1 stop none
+    60 fps lag 3 after restart 0.10 m glitch: before: max 62.5 mean 9.1 cm away 0 sc 0 stop none | warm: max 62.5 mean 8.7 cm away 0 sc 0 stop none
+    60 fps lag 3 after restart 0.15 m snap  : before: max 77.5 mean 12.0 cm away 2 sc 1 stop none | warm: max 77.5 mean 14.1 cm away 3 sc 1 stop none
+    60 fps lag 3 after restart 0.15 m glitch: before: max 62.5 mean 9.1 cm away 0 sc 0 stop none | warm: max 62.5 mean 8.6 cm away 0 sc 0 stop none
+   165 fps lag 2 after lock    0.10 m snap  : before: max 22.3 mean 2.9 cm away 0 sc 0 stop none | warm: max 22.3 mean 1.1 cm away 0 sc 0 stop none
+   165 fps lag 2 after lock    0.10 m glitch: before: max 12.3 mean 3.1 cm away 0 sc 0 stop none | warm: max 12.3 mean 0.8 cm away 0 sc 0 stop none
+   165 fps lag 2 after lock    0.15 m snap  : before: max 27.3 mean 3.1 cm away 0 sc 0 stop none | warm: max 27.3 mean 1.3 cm away 0 sc 0 stop none
+   165 fps lag 2 after lock    0.15 m glitch: before: max 12.3 mean 3.1 cm away 0 sc 0 stop none | warm: max 12.3 mean 0.8 cm away 0 sc 0 stop none
+   165 fps lag 2 after restart 0.10 m snap  : before: max 62.3 mean 4.4 cm away 0 sc 0 stop none | warm: max 62.3 mean 2.6 cm away 0 sc 0 stop none
+   165 fps lag 2 after restart 0.10 m glitch: before: max 52.3 mean 4.0 cm away 0 sc 0 stop none | warm: max 52.3 mean 2.2 cm away 0 sc 0 stop none
+   165 fps lag 2 after restart 0.15 m snap  : before: max 67.3 mean 4.6 cm away 0 sc 0 stop none | warm: max 67.3 mean 2.8 cm away 0 sc 0 stop none
+   165 fps lag 2 after restart 0.15 m glitch: before: max 52.3 mean 4.0 cm away 0 sc 0 stop none | warm: max 52.3 mean 2.2 cm away 0 sc 0 stop none
+   165 fps lag 3 after lock    0.10 m snap  : before: max 29.3 mean 2.5 cm away 0 sc 0 stop none | warm: max 29.3 mean 1.9 cm away 0 sc 0 stop none
+   165 fps lag 3 after lock    0.10 m glitch: before: max 19.3 mean 2.4 cm away 0 sc 0 stop none | warm: max 19.3 mean 0.7 cm away 0 sc 0 stop none
+   165 fps lag 3 after lock    0.15 m snap  : before: max 34.3 mean 2.7 cm away 0 sc 0 stop none | warm: max 34.3 mean 2.2 cm away 0 sc 0 stop none
+   165 fps lag 3 after lock    0.15 m glitch: before: max 19.3 mean 2.4 cm away 0 sc 0 stop none | warm: max 19.3 mean 0.7 cm away 0 sc 0 stop none
+   165 fps lag 3 after restart 0.10 m snap  : before: max 69.3 mean 5.4 cm away 0 sc 0 stop none | warm: max 69.3 mean 3.7 cm away 1 sc 1 stop none
+   165 fps lag 3 after restart 0.10 m glitch: before: max 59.3 mean 4.0 cm away 0 sc 0 stop none | warm: max 59.3 mean 2.7 cm away 0 sc 0 stop none
+   165 fps lag 3 after restart 0.15 m snap  : before: max 74.3 mean 5.6 cm away 0 sc 0 stop none | warm: max 74.3 mean 3.9 cm away 1 sc 1 stop none
+   165 fps lag 3 after restart 0.15 m glitch: before: max 59.3 mean 4.0 cm away 0 sc 0 stop none | warm: max 59.3 mean 2.7 cm away 0 sc 0 stop none
 
 E. Head point at the lock (ResolveLockedHead, from the code, not simulated): a good first read aims at the joint
    at once (no ramp: m_HasAimOffset is cleared by PickTarget). A failed first read with no seed from ChooseTarget

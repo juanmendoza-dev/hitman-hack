@@ -73,3 +73,16 @@ One window, centred, about 720 x 480, movable, remembers position, dark theme wi
 1. Tabs: Aimbot / ESP / Misc.
 2. BoneProbe window: dropped, no launcher in Misc.
 3. Colour: one accent colour (default red), dark theme only.
+
+## Performance rules (user, 2026-12-17)
+
+Plain ImGui, tuned for frame cost over looks.
+
+- No animations, fades, gradients, shadows, rounded-corner effects or custom draw-list art. Stock widgets only.
+- Draw the window only while the SDK has UI focus. When closed, `DrawWindow()` returns at once: no ImGui calls, no string formatting.
+- Draw only the selected tab's content. Other tabs cost nothing.
+- Status text and the "time to on-target" list are refreshed from cached values (a few times a second at most), not rebuilt per frame. Use fixed `char` buffers and `snprintf`, no `std::string` or heap allocation per frame.
+- Style (accent colour, opacity) is pushed once per frame with a fixed small set of `PushStyleColor` calls. No per-frame colour maths: derive the colour variants only when the picker changes.
+- No extra fonts or font atlas rebuilds. Use the SDK's regular font. UI scale uses `FontGlobalScale`.
+- Settings are written to disk only when changed (on widget release), never per frame.
+- Measure it: count the UI cost per frame (open and closed) in the existing cost readout and report it in the branch report.

@@ -1433,10 +1433,11 @@ namespace {
                                              );
 
         return std::format(
-            "{}, target {}, {}, {:.1f} deg off, {}: lock {}, within {:.0f} deg {}, on the head {}, soft start over {}, "
-            "1 deg cap cut {} frames; {}{}",
-            p_Entry.m_Relock ? "re-lock" : "press", p_Entry.m_LockIndex, p_Entry.m_GainSource, p_Entry.m_LockAngle,
-            s_Shot, FormatMs(p_Entry.m_LockMs), c_OnTargetDeg, s_OnTarget, FormatMs(p_Entry.m_OnHeadMs),
+            "{}, target {}, {}{}{}{}, {:.1f} deg off, {}: lock {}, within {:.0f} deg {}, on the head {}, soft start over "
+            "{}, 1 deg cap cut {} frames; {}{}",
+            p_Entry.m_Relock ? "re-lock" : "press", p_Entry.m_LockIndex, p_Entry.m_GainSource,
+            *p_Entry.m_CacheNote ? " (no cache: " : "", p_Entry.m_CacheNote, *p_Entry.m_CacheNote ? ")" : "",
+            p_Entry.m_LockAngle, s_Shot, FormatMs(p_Entry.m_LockMs), c_OnTargetDeg, s_OnTarget, FormatMs(p_Entry.m_OnHeadMs),
             FormatMs(p_Entry.m_SoftStartMs), p_Entry.m_CappedFrames, *p_Entry.m_End ? "ended: " : "running",
             p_Entry.m_End
         );
@@ -4846,6 +4847,7 @@ void AimAssist::OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::tim
     s_Entry.m_LockIndex = s_Result.m_Locks + 1;
     s_Entry.m_GainSource = s_Result.m_Locks > 0 ? s_Result.m_GainSource
                                                 : (m_Aimbot.m_Cached ? "cached" : "measured this press");
+    s_Entry.m_CacheNote = s_Result.m_Locks == 0 && !m_Aimbot.m_Cached ? m_GainCache.m_Note : "";
     s_Entry.m_LockAngle = p_LockAngle;
     s_Entry.m_LockMs = std::chrono::duration<float, std::milli>(p_Now - m_Aimbot.m_ReactStart).count();
 

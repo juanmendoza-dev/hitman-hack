@@ -68,8 +68,8 @@ One window, centred, about 720 x 480, movable, remembers position, dark theme wi
 - Focus handling: the aimbot stops when the panel has focus (existing behaviour, keep).
 - Colour setting must not make text unreadable: clamp lightness, provide a reset.
 
-## Decisions needed from the user
+## Decisions (user, 2026-12-17)
 
-1. Tab names: Aimbot / ESP / Misc, as above?
-2. Keep the BoneProbe window reachable from Misc, or drop it now that head aim works?
-3. Colour choice: one accent colour (default red) or full light/dark theme?
+1. Tabs: Aimbot / ESP / Misc.
+2. BoneProbe window: dropped, no launcher in Misc.
+3. Colour: one accent colour (default red), dark theme only.

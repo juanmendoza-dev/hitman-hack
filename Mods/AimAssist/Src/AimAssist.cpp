@@ -195,6 +195,16 @@ namespace {
     constexpr float c_LeadMaxOrbitFactor = 2.f;
     constexpr float c_AimbotMinLead = 0.f;
     constexpr float c_AimbotMaxLead = 1.f;
+    // Head bone. At most this many candidate reads a frame (lock and search frames; the locked target is read on top),
+    // nearest the crosshair first. A candidate's foot + head height point is widened by c_BonePrefilterMetres around it
+    // before the read, so a head joint that far away (a seated NPC's is about 0.5 m lower) is still considered. A failed
+    // read on the locked target reuses its last good joint for this many frames, then falls back. Offset slider range.
+    constexpr size_t c_BoneReadsPerFrame = 16;
+    constexpr float c_BonePrefilterMetres = 0.6f;
+    constexpr int c_BoneHoldFrames = 3;
+    constexpr int c_BoneFailHistory = 32;
+    constexpr float c_AimbotMinBoneOffset = -0.05f;
+    constexpr float c_AimbotMaxBoneOffset = 0.2f;
     // Review A4: the calibration pulses turn the camera 3 to 5 deg one way, so while calibrating, and until tracking
     // first brings the head back inside 2x FOV (at most 0.5 s), the cone is at least FOV + 10 deg.
     constexpr float c_CalibrationConeMarginDeg = 10.f;
@@ -918,11 +928,29 @@ namespace {
         return false;
     }
 
-    // Spec: the one place the head point comes from. v1 body: the foot position plus a fixed height. Standing NPCs only:
-    // seated, crouched and ragdolled NPCs are not handled (the x sits above or beside their head).
+    // The fixed head point: the foot position plus a fixed height. 47's own head always; an NPC's when its head bone
+    // read fails or "Use head bone" is off (wrong for seated, crouched and ragdolled NPCs: the x sits above their head).
     SVector3 HeadPosition(const SVector3& p_Foot, float p_HeadHeight) {
         return p_Foot + SVector3(0.f, 0.f, p_HeadHeight);
     }
+
+    // One head bone read, timed into p_Micros. p_Id is an actor address collected this frame; BoneReader only uses it as
+    // a number for checked reads, never as a pointer.
+    bool ReadHeadBone(
+        BoneReader& p_Bones, uintptr_t p_Id, const SMatrix43& p_World, SVector3& p_Head, BoneFail& p_Why, float& p_Micros
+    ) {
+        const auto s_Start = std::chrono::steady_clock::now();
+        const bool s_Ok = p_Bones.TryGetHeadBone(p_Id, p_World, p_Head, p_Why);
+        p_Micros += std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - s_Start).count();
+        return s_Ok;
+    }
+
+    // Head bone reads for one ChooseTarget pass. No reader: every candidate uses foot + head height (the type check).
+    struct BonePass {
+        BoneReader* m_Reader = nullptr;
+        BoneFailCounts m_Fails {};
+        float m_Micros = 0.f;
+    };
 
     // A dead-zone bound in degrees for a target this far from the camera: p_Metres of miss at the target, capped.
     float DeadZoneDeg(float p_Metres, float p_CameraDistance, float p_MaxDeg) {
@@ -936,14 +964,29 @@ namespace {
         int m_Candidates = 0;
     };
 
+    struct Prefiltered {
+        uint16_t m_Index;
+        float m_Angle;
+    };
+
     // Spec "Target selection". A candidate (alive and finite already, from CollectActors) is 1.5 m to the range from
     // 47, its head at least 1.5 m farther from the camera than 47's own (a target between the camera and 47 would make
     // the orbiting camera turn away from it as it turns toward it), and the angle between the forward and the head is
     // within the FOV half-angle. Smallest angle wins; angles within 0.1 deg are a tie and the nearer actor wins.
-    TargetChoice ChooseTarget(const ActorFrame& p_Actors, const CameraPose& p_Pose, const AimbotSettings& p_Settings) {
+    // Head bone: first a prefilter on foot + head height, widened by c_BonePrefilterMetres (the cone by the angle that
+    // distance makes at the point); then the head joint of the c_BoneReadsPerFrame prefiltered actors nearest the
+    // crosshair (the rest, and any read that fails, keep foot + head height); then the rule above on each one's head
+    // point. With the bone off, or every read failing, it is the old rule on the old points.
+    TargetChoice ChooseTarget(
+        const ActorFrame& p_Actors, const CameraPose& p_Pose, const AimbotSettings& p_Settings, BonePass& p_Bones
+    ) {
         TargetChoice s_Best;
         const float s_PlayerCameraDistance =
             (HeadPosition(p_Actors.m_PlayerFoot, p_Settings.m_HeadHeight) - p_Pose.m_Position).Length();
+        const bool s_UseBones = p_Bones.m_Reader && p_Settings.m_UseHeadBone;
+        const float s_Slack = s_UseBones ? c_BonePrefilterMetres : 0.f;
+        std::array<Prefiltered, c_EspMaxTargets> s_List;
+        size_t s_ListCount = 0;
 
         for (size_t i = 0; i < p_Actors.m_Count && i < p_Actors.m_Actors.size(); ++i) {
             const ActorSample& s_Actor = p_Actors.m_Actors[i];
@@ -954,6 +997,49 @@ namespace {
             }
 
             const SVector3 s_ToHead = HeadPosition(s_Actor.m_Foot, p_Settings.m_HeadHeight) - p_Pose.m_Position;
+            const float s_HeadDistance = s_ToHead.Length();
+
+            if (!(s_HeadDistance >= s_PlayerCameraDistance + c_AimbotMinDistance - s_Slack)) {
+                continue;
+            }
+
+            const float s_Angle = AngleBetweenDeg(p_Pose.m_Forward, s_ToHead);
+            const float s_ConeSlack = s_Slack > 0.f ? std::atan(s_Slack / s_HeadDistance) * c_DegreesPerRadian : 0.f;
+
+            if (!(s_Angle <= p_Settings.m_FovDeg + s_ConeSlack)) {
+                continue;
+            }
+
+            s_List[s_ListCount++] = Prefiltered { static_cast<uint16_t>(i), s_Angle };
+        }
+
+        const size_t s_ReadCount = s_UseBones ? std::min(s_ListCount, c_BoneReadsPerFrame) : 0;
+
+        std::partial_sort(
+            s_List.begin(), s_List.begin() + s_ReadCount, s_List.begin() + s_ListCount,
+            [](const Prefiltered& a, const Prefiltered& b) { return a.m_Angle < b.m_Angle; }
+        );
+
+        for (size_t k = 0; k < s_ListCount; ++k) {
+            const ActorSample& s_Actor = p_Actors.m_Actors[s_List[k].m_Index];
+            const float s_Distance = std::sqrt(s_Actor.m_PlayerDistanceSquared);
+            SVector3 s_Head = HeadPosition(s_Actor.m_Foot, p_Settings.m_HeadHeight);
+
+            if (k < s_ReadCount) {
+                SVector3 s_Bone;
+                BoneFail s_Why = BoneFail::None;
+
+                if (ReadHeadBone(*p_Bones.m_Reader, s_Actor.m_Id, s_Actor.m_World, s_Bone, s_Why, p_Bones.m_Micros)) {
+                    s_Head = s_Bone + SVector3(0.f, 0.f, p_Settings.m_BoneOffsetUp);
+                }
+
+                ++p_Bones.m_Fails[static_cast<size_t>(s_Why)];
+            }
+            else if (s_UseBones) {
+                ++p_Bones.m_Fails[static_cast<size_t>(BoneFail::NotRead)];
+            }
+
+            const SVector3 s_ToHead = s_Head - p_Pose.m_Position;
 
             if (!(s_ToHead.Length() >= s_PlayerCameraDistance + c_AimbotMinDistance)) {
                 continue;
@@ -989,6 +1075,7 @@ namespace {
     struct TargetRead {
         TargetState m_State = TargetState::Gone;
         SVector3 m_Foot;
+        SMatrix43 m_World; // m_Foot is its Trans
     };
 
     // Game thread. Finds the locked actor again by comparing each live entry's ZActor address with the stored number.
@@ -1024,7 +1111,7 @@ namespace {
                 return TargetRead { TargetState::Dead };
             }
 
-            return TargetRead { TargetState::Alive, s_Spatial->m_mTransform.Trans };
+            return TargetRead { TargetState::Alive, s_Spatial->m_mTransform.Trans, s_Spatial->m_mTransform };
         }
 
         return {};
@@ -1215,6 +1302,56 @@ namespace {
         return std::isnan(p_Value) ? std::string("-") : std::format("{:.4g}{}", p_Value, p_Unit);
     }
 
+    // Render thread and dump. The locked target's head point: "bone, head joint 1.52 m above the foot, aimed 1.58 m".
+    std::string DescribeHeadPoint(const AimbotResult& p_Result) {
+        switch (p_Result.m_HeadSource) {
+            case HeadSource::Bone:
+                return std::format(
+                    "bone, head joint {:.2f} m above the foot, aimed {:.2f} m", p_Result.m_BoneAboveFoot,
+                    p_Result.m_AimAboveFoot
+                );
+            case HeadSource::BoneHeld:
+                return std::format(
+                    "bone (held, frame {} of {}: {}), head joint {:.2f} m above the foot, aimed {:.2f} m",
+                    p_Result.m_HeldFrames, c_BoneHoldFrames, BoneFailName(p_Result.m_HeadFail),
+                    p_Result.m_BoneAboveFoot, p_Result.m_AimAboveFoot
+                );
+            case HeadSource::Fallback:
+                return std::format(
+                    "fallback ({}), foot + head height, aimed {:.2f} m above the foot", BoneFailName(p_Result.m_HeadFail),
+                    p_Result.m_AimAboveFoot
+                );
+            default:
+                return "no locked target yet";
+        }
+    }
+
+    // Render thread and dump. "ok 230, pose busy 2" (reasons with a count only), or "none".
+    std::string DescribeFails(const BoneFailCounts& p_Counts) {
+        std::string s_Text;
+
+        for (size_t i = 0; i < p_Counts.size(); ++i) {
+            if (p_Counts[i] != 0) {
+                s_Text += std::format(
+                    "{}{} {}", s_Text.empty() ? "" : ", ", BoneFailName(static_cast<BoneFail>(i)), p_Counts[i]
+                );
+            }
+        }
+
+        return s_Text.empty() ? "none" : s_Text;
+    }
+
+    // Render thread and dump. Head bone reads per frame, the time inside them, and the build gate.
+    std::string DescribeBoneCost(const AimbotResult& p_Result) {
+        return std::format(
+            "{} last frame ({} page queries), most {} in a frame; {:.1f} us last frame, largest {:.1f} us; VirtualQuery "
+            "{} this press; HITMAN3.exe PE 0x{:08X} {}",
+            p_Result.m_BoneReadsLastFrame, p_Result.m_BonePageQueriesLast, p_Result.m_BoneReadsMaxFrame,
+            p_Result.m_BoneMicrosLast, p_Result.m_BoneMicrosMax, p_Result.m_BoneVirtualQueries,
+            p_Result.m_BonePeTimestamp, p_Result.m_BoneRightBuild ? "(right build)" : "(WRONG build, head bone off)"
+        );
+    }
+
     // Render thread. "at 1.234 s (0.170 s after the loss)", or "none yet".
     std::string DescribeNextLock(const AimbotSwitch& p_Switch) {
         if (std::isnan(p_Switch.m_NextLockSeconds)) {
@@ -1332,7 +1469,8 @@ namespace {
             }
 
             p_Frame.m_Actors[p_Frame.m_Count++] = ActorSample {
-                s_Position, s_DistanceSquared, reinterpret_cast<uintptr_t>(s_Entry.m_pInterfaceRef)
+                s_Position, s_DistanceSquared, reinterpret_cast<uintptr_t>(s_Entry.m_pInterfaceRef),
+                s_Spatial->m_mTransform
             };
         }
     }
@@ -1716,6 +1854,13 @@ void AimAssist::Init() {
 }
 
 void AimAssist::OnEngineInitialized() {
+    // Head bone: the build gate reads HITMAN3.exe's PE timestamp once, before the frame update runs.
+    m_Bones.Init(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
+    Logger::Info(
+        "[AimAssist] head bone: HITMAN3.exe PE timestamp 0x{:08X}, {}", m_Bones.PeTimestamp(),
+        m_Bones.IsRightBuild() ? "the build the bone offsets are for" : "not 0x6B128685, head bone off (foot + height)"
+    );
+
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
 
@@ -2308,8 +2453,11 @@ void AimAssist::UpdateActorTypeCheck() {
 
         CollectActors(s_Settings.m_Range, m_ActorFrame);
 
+        // Foot + head height points only (no reader): this runs every frame while the window is open, outside the
+        // aimbot's own cost readout.
+        BonePass s_NoBones;
         const TargetChoice s_Choice =
-            m_ActorFrame.m_Valid ? ChooseTarget(m_ActorFrame, *s_Pose, s_Settings) : TargetChoice {};
+            m_ActorFrame.m_Valid ? ChooseTarget(m_ActorFrame, *s_Pose, s_Settings, s_NoBones) : TargetChoice {};
 
         if (s_Choice.m_Actor) {
             s_Check = ReadActorType(s_Choice.m_Actor->m_Id);
@@ -3089,6 +3237,8 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     const bool s_Pressed = s_Enabled && m_AimbotWasEnabled && p_Frame.m_AimKey.m_Pressed;
 
     m_AimbotWasEnabled = s_Enabled;
+    m_Bones.BeginFrame();
+    m_BoneMicros = 0.f;
     m_Aimbot.m_OutputHorizontal = 0.f;
     m_Aimbot.m_OutputVertical = 0.f;
     m_Aimbot.m_IgnoredInput = p_Frame.m_Look.m_IgnoredInput;
@@ -3145,6 +3295,14 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
         s_Result.m_MaxFrameMicros = std::max(s_Result.m_MaxFrameMicros, s_Micros);
         s_Result.m_TotalMicros += s_Micros;
         ++s_Result.m_TimedFrames;
+
+        const BoneReadStats& s_Bones = m_Bones.FrameStats();
+        s_Result.m_BoneReadsLastFrame = static_cast<int>(s_Bones.m_Calls);
+        s_Result.m_BoneReadsMaxFrame = std::max(s_Result.m_BoneReadsMaxFrame, s_Result.m_BoneReadsLastFrame);
+        s_Result.m_BoneMicrosLast = m_BoneMicros;
+        s_Result.m_BoneMicrosMax = std::max(s_Result.m_BoneMicrosMax, m_BoneMicros);
+        s_Result.m_BonePageQueriesLast = s_Bones.m_PageQueries;
+        s_Result.m_BoneVirtualQueries += s_Bones.m_VirtualQueries;
     }
 
     PublishAimbotStatus(s_InPress, p_Frame.m_Now);
@@ -3204,8 +3362,10 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     s_Result.m_Settings = AimbotSettings {
         m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load(),
         m_AimbotHardLock.load(), m_AimbotLockSpeed.load(), m_AimbotAutoSwitch.load(), m_AimbotRetargetDelay.load(),
-        m_AimbotLead.load()
+        m_AimbotLead.load(), m_AimbotHeadBone.load(), m_AimbotBoneOffset.load()
     };
+    s_Result.m_BoneRightBuild = m_Bones.IsRightBuild();
+    s_Result.m_BonePeTimestamp = m_Bones.PeTimestamp();
     m_Aimbot.m_Settle.m_PreviousForward = s_Pose->m_Forward;
     m_Aimbot.m_Yaw = s_Pose->m_Yaw;
     m_Aimbot.m_Pitch = s_Pose->m_Pitch;
@@ -3348,8 +3508,15 @@ bool AimAssist::PickTarget(
     if (m_ActorFrame.m_Valid) {
         // CollectActors read the player again; use the same position for the whole frame.
         m_ActorFrame.m_PlayerFoot = p_PlayerFoot;
-        s_Choice = ChooseTarget(m_ActorFrame, p_Pose, s_Result.m_Settings);
+
+        BonePass s_Bones { &m_Bones };
+        s_Choice = ChooseTarget(m_ActorFrame, p_Pose, s_Result.m_Settings, s_Bones);
         s_Problem = "no living NPC inside the FOV cone and range";
+        m_BoneMicros += s_Bones.m_Micros;
+
+        for (size_t i = 0; i < s_Bones.m_Fails.size(); ++i) {
+            s_Result.m_CandidateFails[i] += s_Bones.m_Fails[i];
+        }
     }
 
     s_Result.m_Candidates = s_Choice.m_Candidates;
@@ -3372,6 +3539,10 @@ bool AimAssist::PickTarget(
     m_Aimbot.m_TargetFoot = s_Choice.m_Actor->m_Foot;
     m_Aimbot.m_StartForward = p_Pose.m_Forward;
     m_Aimbot.m_Lead = LeadEstimate { SVector3(), 0, p_Now };
+    m_Aimbot.m_HasBoneOffset = false;
+    m_Aimbot.m_BoneHeldFrames = 0;
+    s_Result.m_FailBits = 0;
+    s_Result.m_FailBitsFrames = 0;
 
     if (s_Result.m_Locks == 0) {
         s_Result.m_LockFrame = m_Aimbot.m_PressFrames;
@@ -3414,6 +3585,52 @@ bool AimAssist::StepWaiting(
 
     RelockTarget(p_Pose);
     return true;
+}
+
+// Game thread, every frame after the lock, once the target is alive this frame. The head point the tracking aims at:
+// the head joint (plus the offset up) when the read works; after a failed read the last good joint, kept as an offset
+// from the foot so it moves with the target, for up to c_BoneHoldFrames frames; then, or with no good read since the
+// lock, foot + head height. Values only: the offset is a vector, m_TargetId is only a number to BoneReader.
+SVector3 AimAssist::ResolveLockedHead(const SVector3& p_Foot, const SMatrix43& p_World) {
+    AimbotRun& s_Run = m_Aimbot;
+    AimbotResult& s_Result = s_Run.m_Status.m_Result;
+    const AimbotSettings& s_Settings = s_Result.m_Settings;
+    const SVector3 s_Up(0.f, 0.f, s_Settings.m_BoneOffsetUp);
+    SVector3 s_Bone;
+    BoneFail s_Why = BoneFail::Disabled;
+    const bool s_Ok = s_Settings.m_UseHeadBone &&
+        ReadHeadBone(m_Bones, s_Run.m_TargetId, p_World, s_Bone, s_Why, m_BoneMicros);
+    SVector3 s_Head;
+
+    ++s_Result.m_LockedFails[static_cast<size_t>(s_Why)];
+    s_Result.m_HeadFail = s_Why;
+    s_Result.m_FailBits = (s_Result.m_FailBits << 1) | (s_Ok ? 0u : 1u);
+    s_Result.m_FailBitsFrames = std::min(s_Result.m_FailBitsFrames + 1, c_BoneFailHistory);
+
+    if (s_Ok) {
+        s_Run.m_HasBoneOffset = true;
+        s_Run.m_BoneOffset = s_Bone - p_Foot;
+        s_Run.m_BoneHeldFrames = 0;
+        s_Result.m_HeadSource = HeadSource::Bone;
+        s_Result.m_BoneAboveFoot = s_Run.m_BoneOffset.z;
+        s_Head = s_Bone + s_Up;
+    }
+    else if (s_Run.m_HasBoneOffset && s_Run.m_BoneHeldFrames < c_BoneHoldFrames) {
+        ++s_Run.m_BoneHeldFrames;
+        s_Result.m_HeadSource = HeadSource::BoneHeld;
+        s_Result.m_BoneAboveFoot = s_Run.m_BoneOffset.z;
+        s_Head = p_Foot + s_Run.m_BoneOffset + s_Up;
+    }
+    else {
+        s_Run.m_HasBoneOffset = false;
+        s_Result.m_HeadSource = HeadSource::Fallback;
+        s_Result.m_BoneAboveFoot = c_NotMeasured;
+        s_Head = HeadPosition(p_Foot, s_Settings.m_HeadHeight);
+    }
+
+    s_Result.m_HeldFrames = s_Run.m_BoneHeldFrames;
+    s_Result.m_AimAboveFoot = s_Head.z - p_Foot.z;
+    return s_Head;
 }
 
 // Game thread, fight tracking: a new target was just picked (PickTarget) in a press that already had one. The gain the
@@ -3687,7 +3904,7 @@ bool AimAssist::UpdateLockedTarget(
     s_Lead.m_LastTime = p_Now;
     s_Result.m_TargetSpeed = s_Lead.m_Velocity.Length();
     m_Aimbot.m_TargetFoot = s_Target.m_Foot;
-    s_Status.m_Head = HeadPosition(s_Target.m_Foot, s_Settings.m_HeadHeight);
+    s_Status.m_Head = ResolveLockedHead(s_Target.m_Foot, s_Target.m_World);
 
     const SVector3 s_ToHead = s_Status.m_Head - p_Pose.m_Position;
     const float s_PlayerCameraDistance =
@@ -4167,6 +4384,22 @@ void AimAssist::DrawAimbotControls() {
     DrawClampedSlider("Lock speed (deg/s)", m_AimbotLockSpeed, c_AimbotMinLockSpeed, c_AimbotMaxLockSpeed, "%.0f");
     DrawClampedSlider("Head height (m)", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f");
 
+    bool s_HeadBone = m_AimbotHeadBone.load();
+
+    if (ImGui::Checkbox("Use head bone", &s_HeadBone)) {
+        m_AimbotHeadBone.store(s_HeadBone);
+    }
+
+    DrawClampedSlider(
+        "Aim offset up (m)", m_AimbotBoneOffset, c_AimbotMinBoneOffset, c_AimbotMaxBoneOffset, "%.2f"
+    );
+    ImGui::TextUnformatted(
+        s_HeadBone ? "Ticked: aims at each NPC's head joint from its skeleton (seated, crouched and leaning NPCs too), "
+                     "raised by the offset. A read that fails uses foot + Head height for that NPC. The 0.06 m offset "
+                     "is a guess (the joint is probably below the middle of the head): tune it on a seated NPC."
+                   : "Unticked: foot + Head height for every NPC (the old behaviour)."
+    );
+
     bool s_HardLock = m_AimbotHardLock.load();
 
     if (ImGui::Checkbox("Hard lock (ignore my mouse while locked)", &s_HardLock)) {
@@ -4275,6 +4508,14 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         FormatMeasured(s_Result.m_SoftStartSeconds, " s").c_str()
     );
     ImGui::Text("Largest look value sent in one frame: %.4g units", s_Result.m_MaxOutput);
+    ImGui::TextWrapped("Head point: %s", DescribeHeadPoint(s_Result).c_str());
+    ImGui::TextWrapped(
+        "Head bone reads that failed: %d of the last %d frames on this target. This press, locked target: %s. "
+        "Candidates: %s",
+        std::popcount(s_Result.m_FailBits), s_Result.m_FailBitsFrames, DescribeFails(s_Result.m_LockedFails).c_str(),
+        DescribeFails(s_Result.m_CandidateFails).c_str()
+    );
+    ImGui::TextWrapped("Head bone reads: %s", DescribeBoneCost(s_Result).c_str());
     ImGui::Text(
         "Lead: target speed %s, lead turn %.3f deg last frame, estimate restarted %d times (jumps)",
         FormatMeasured(s_Result.m_TargetSpeed, " m/s").c_str(), s_Result.m_LeadTurn, s_Result.m_LeadRestarts
@@ -4334,10 +4575,19 @@ void AimAssist::LogAimbot() {
     );
     Logger::Info(
         "[AimAssist] settings: FOV {:.1f} deg, range {:.0f} m, strength {:.2f}, head height {:.2f} m, hard lock {}, "
-        "lock speed {:.0f} deg/s, lead {:.2f}",
+        "lock speed {:.0f} deg/s, lead {:.2f}, head bone {}, aim offset up {:.2f} m",
         s_Settings.m_FovDeg, s_Settings.m_Range, s_Settings.m_Strength, s_Settings.m_HeadHeight,
-        s_Settings.m_HardLock ? "on" : "off", s_Settings.m_LockSpeed, s_Settings.m_Lead
+        s_Settings.m_HardLock ? "on" : "off", s_Settings.m_LockSpeed, s_Settings.m_Lead,
+        s_Settings.m_UseHeadBone ? "on" : "off", s_Settings.m_BoneOffsetUp
     );
+    Logger::Info("[AimAssist] head point: {}", DescribeHeadPoint(s_Result));
+    Logger::Info(
+        "[AimAssist] head bone fails: {} of the last {} frames on this target; this press, locked target: {}; "
+        "candidates: {}",
+        std::popcount(s_Result.m_FailBits), s_Result.m_FailBitsFrames, DescribeFails(s_Result.m_LockedFails),
+        DescribeFails(s_Result.m_CandidateFails)
+    );
+    Logger::Info("[AimAssist] head bone reads: {}", DescribeBoneCost(s_Result));
     Logger::Info(
         "[AimAssist] lead: target speed {}, lead turn {:.3f} deg last frame, estimate restarted {} times (jumps)",
         FormatMeasured(s_Result.m_TargetSpeed, " m/s"), s_Result.m_LeadTurn, s_Result.m_LeadRestarts

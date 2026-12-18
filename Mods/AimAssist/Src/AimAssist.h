@@ -15,6 +15,8 @@
 #include "Glacier/ZInput.h"
 #include "Glacier/ZMath.h"
 
+#include "BoneRead.h"
+
 struct ProbeActorRow {
     std::string m_Name;
     bool m_IsAlive = false;
@@ -62,6 +64,7 @@ struct ActorSample {
     SVector3 m_Foot;
     float m_PlayerDistanceSquared = 0.f;
     uintptr_t m_Id = 0;
+    SMatrix43 m_World; // the actor's m_mTransform this frame, for the head bone (m_Foot is its Trans)
 };
 
 // Game thread only. Rebuilt every frame the ESP or the aimbot needs it.
@@ -347,6 +350,16 @@ struct AimbotSettings {
     bool m_AutoSwitch = true; // fight tracking: a lost target doesn't end the press, the next one is picked
     float m_RetargetDelaySeconds = 0.15f; // from losing a target to looking for the next one
     float m_Lead = 1.f; // share of the moving target's predicted turn fed forward, 0 = off
+    bool m_UseHeadBone = true; // aim at each NPC's head joint (BoneRead), foot + m_HeadHeight when a read fails
+    float m_BoneOffsetUp = 0.06f; // metres along world Z added to the head joint, not to the fallback point
+};
+
+// Where the locked target's head point came from this frame.
+enum class HeadSource : uint8_t {
+    None,
+    Bone,     // read this frame
+    BoneHeld, // read failed, the last good head joint (as an offset from the foot) for up to 3 frames
+    Fallback, // foot + head height
 };
 
 // Lead (fight tracking): the locked target's velocity from its foot positions over the last frames. Values only, cleared
@@ -444,6 +457,25 @@ struct AimbotResult {
     int m_TimedFrames = 0;
     int m_ActorPasses = 0;
     int m_ActorsInRange = 0; // alive actors within range at the last pass
+    // Head bone. The locked target's head point, latest: where it came from, why the read failed (None = it worked),
+    // the head joint's and the aimed point's height above the foot (NaN = no joint this frame).
+    HeadSource m_HeadSource = HeadSource::None;
+    BoneFail m_HeadFail = BoneFail::None;
+    float m_BoneAboveFoot = c_NotMeasured;
+    float m_AimAboveFoot = c_NotMeasured;
+    int m_HeldFrames = 0; // frames in a row on the held point, latest
+    uint32_t m_FailBits = 0; // bit n: the locked target's read n frames ago failed (held or fallback)
+    int m_FailBitsFrames = 0; // reads in m_FailBits, up to 32; both reset on every lock
+    BoneFailCounts m_LockedFails {}; // every locked-target read this press, by result (None = worked)
+    BoneFailCounts m_CandidateFails {}; // every candidate considered at a lock or a search, by result
+    int m_BoneReadsLastFrame = 0; // TryGetHeadBone calls in the last timed frame
+    int m_BoneReadsMaxFrame = 0;
+    float m_BoneMicrosLast = 0.f; // time inside those calls, last frame
+    float m_BoneMicrosMax = 0.f;
+    uint32_t m_BonePageQueriesLast = 0;
+    uint32_t m_BoneVirtualQueries = 0; // this press
+    bool m_BoneRightBuild = false;
+    uint32_t m_BonePeTimestamp = 0;
 };
 
 struct AimbotStatus {
@@ -491,6 +523,10 @@ struct AimbotRun {
     std::chrono::steady_clock::time_point m_LostTime; // fight tracking: when the last target was lost (Waiting)
     int m_RelockHold = 0; // fight tracking: frames after a re-lock in which the user's last mouse input still lands
     LeadEstimate m_Lead;
+    // Head bone hold: the last good head joint minus the foot (values only), and frames it has been reused since.
+    bool m_HasBoneOffset = false;
+    SVector3 m_BoneOffset;
+    int m_BoneHeldFrames = 0;
     SVector3 m_StartForward; // at the lock
     float m_LastYaw = c_NotMeasured; // last frame's camera and errors, for the turned-away check
     float m_LastPitch = c_NotMeasured;
@@ -607,6 +643,7 @@ private:
     bool LockTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     bool PickTarget(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
     bool StepWaiting(const CameraPose& p_Pose, const SVector3& p_PlayerFoot, std::chrono::steady_clock::time_point p_Now);
+    SVector3 ResolveLockedHead(const SVector3& p_Foot, const SMatrix43& p_World);
     void RelockTarget(const CameraPose& p_Pose);
     void LoseTarget(
         const char* p_Reason, const char* p_StopReason, bool p_StillAlive, std::chrono::steady_clock::time_point p_Now
@@ -690,6 +727,8 @@ private:
     std::atomic<bool> m_AimbotAutoSwitch = true; // like the other toggles, never saved
     std::atomic<float> m_AimbotRetargetDelay = 0.15f;
     std::atomic<float> m_AimbotLead = 1.f;
+    std::atomic<bool> m_AimbotHeadBone = true; // like the other toggles, never saved
+    std::atomic<float> m_AimbotBoneOffset = 0.06f;
     std::atomic<bool> m_CheckActorType = false;
     std::atomic<bool> m_SceneClearRequested = false; // set by the scene-clear detour, taken once per game frame
     // The vertical render FOV, read on the render thread in OnDraw3D (as the probe reads it) for the game thread.
@@ -730,6 +769,8 @@ private:
     bool m_AimKeyWasHeld = false;
     AimbotRun m_Aimbot;
     GainCache m_GainCache;
+    BoneReader m_Bones;
+    float m_BoneMicros = 0.f; // time inside TryGetHeadBone this frame
     bool m_AimbotWasEnabled = false;
     bool m_ShootHeld = false;
     uint32_t m_ShootPressCount = 0;

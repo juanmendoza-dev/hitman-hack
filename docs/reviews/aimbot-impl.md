@@ -1690,3 +1690,404 @@ What to paste back for each step (`[AimAssist]` lines of the dump):
 - F3, F6 and F8: the mouse is yours at once.
 - F7 behaves like the old build.
 - F9 dump returned.
+
+## 15. Head bone
+
+Date: 2026-12-17. Prompt: `docs/handoff-prompts/agent-1-head-bone-aim.md`. SDK worktree
+`C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone`, branch `headbone` off `aimtune` at `8ee256b1`.
+
+- Commits `8ee256b1..9c84ac59`: 3 commits, signed, local only, not pushed, not installed.
+- Every commit built with `BUILD OK` and no `warning C`. The only warnings in the log are the SDK's own Rust
+  `binrw` future-incompatibility notes.
+- Diff: `Mods/AimAssist/Src/` only. Two new files: `BoneRead.h` (98 lines) and `BoneRead.cpp` (632). Changes to
+  `AimAssist.cpp` (+324 −12) and `AimAssist.h` (+51).
+- DLL: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone\_build\x64-Release\Mods\AimAssist\AimAssist.dll`.
+- `dumpbin /imports`: `ZHMModSDK.dll` and `kernel32.dll` only, the same set as the `aimtune` build. The new kernel32
+  functions are `K32QueryWorkingSetEx` and `GetModuleHandleW`.
+- Checked before writing code: the installed `HITMAN3.exe` SHA-256 `2856380E…4F8F` and PE timestamp `0x6B128685`
+  match the prompt. C: had 25 GB free at the start and 19 GB after the worktree's first full build.
+- Setup: the new worktree had no submodules. `git submodule update --init` fetched them from GitHub. The URLs in
+  `.gitmodules` were not touched.
+- Nothing ran in the game.
+
+Off-game evidence, committed in this repo under `tools/headbone/`:
+
+- `bone_read_test.cpp` and `build_test.bat`: compile the shipped `BoneRead.cpp` against synthetic game memory, laid out
+  as in the research, with fake vtables at base + RVA and a fake PE header. Output: `bone_read_test_output.txt`.
+- `hb_model.py` and `hb_asbuilt.py`: the tracking law of `StepTracking`, with the dead zone, the oscillation counter and
+  the turned-away counter, fed by a head point from bone reads. Outputs: `*_output.txt`.
+
+### 15.1 What was ported, and why
+
+From `Mods/BoneProbe/Src/BoneProbe.cpp` on `bonememprobe3` (`ebfcb510`), the read path the user saw line up in game:
+
+- the cheap page check (`K32QueryWorkingSetEx`, `VirtualQuery` only for a page outside the working set);
+- the chain and its four vtable checks;
+- the busy flag and torn guard;
+- the map lookup (`RigIndexOf` / `LookUpRigIndex`, FNV-1a, capped chain);
+- the parent walk on local copies, stopping at `parent <= 0` and capped at n steps;
+- the conjugate rotation (`RotConj`, with the same `static_assert`s);
+- `IsSaneEntry` (finite values, quaternion length within 0.05 of 1);
+- the actor `m_mTransform` row-vector world transform.
+
+Left out:
+
+- `GetBoneID` (head = 7 and pelvis = 1 are constants);
+- rig2global (the sanity tests replace it);
+- the plain rotation;
+- lines 9b and 10;
+- the overlay, the dump and the timing UI.
+
+**What changed from the probe, for cost.** The probe reads field by field, which is about 30 or more page checks per
+NPC, each one a syscall. `BoneReader::Read` instead copies each object once as a block and picks the fields out of the
+copy:
+
+| Read | Bytes | Gives |
+|---|---|---|
+| `[actor+0x90]` | 8 | the IMorphemeEntity interface |
+| entity `[0, 0x158)` | 344 | entity vtable `+0`, interface vtable `+0x88`, `bd` `+0xE0`, network `+0x150` |
+| network `[0, 0x20)` | 32 | vtable, `X` `+0x18` |
+| `bd` `[0, 0x148)` | 328 | vtable, parent begin/end `+0x78/+0x80`, count `+0xB0`, map header `+0x128..+0x148` |
+| `X` `[0x10C, 0x120)` | 20 | busy flag, array begin, end |
+| pose (bulk) | n × 32 | entries `[0, n)` |
+| parents (bulk) | n × 4 | `[0, n)` |
+| bucket + node(s) for ID 7 and ID 1 | 4 + 12 per step | rig indices of head and pelvis |
+| torn recheck: head chain entries, `[net+0x18]`, the X block again | 32 each, 8, 20 | see 15.2 |
+
+Pages checked earlier in the same call are remembered (up to 24), so the recheck and the second lookup cost no
+syscall. Measured in the harness: **26 checked copies and 9 page queries per NPC, 0 `VirtualQuery`, about 4 µs per
+read.**
+
+### 15.2 The chain and the checks, in order
+
+`BoneRead.cpp`, `BoneReader::Read` (`:388`), inside `ReadGuarded` (`__try/__except` at `:613`). Every failure returns
+a `BoneFail` reason, which is counted.
+
+1. **Build gate:** `Init` reads the PE timestamp once through a checked read (`OnEngineInitialized`, `AimAssist.cpp:1873`).
+   Any value but `0x6B128685` means every read returns `wrong game build`. The log line at init says which build was
+   found.
+2. Actor address 0: `null pointer`. Any address outside the user range, or a page not committed and readable:
+   `unreadable memory`. The interface pointer 0: `null pointer`.
+3. Entity vtable == base + `0x1F3EC80` **and** the vtable at entity + `0x88` == base + `0x1F3EBB8`. Then network vtable
+   == base + `0x1F37370` and `bd` vtable == base + `0x1F12268`. Otherwise `vtable mismatch`. `bd`, network or `X` 0:
+   `null pointer`.
+4. Busy flag `[X+0x10C] == 1`: `pose busy`, with no copy.
+5. Array begin 0: `null pointer`. Otherwise `bone count mismatch` unless `end > begin`, `(end − begin) % 32 == 0`,
+   `(end − begin) / 32 == [bd+0xB0]`, and n is in 20..400.
+6. Pose `[0, n)` in one copy into the fixed 400-entry member buffer.
+7. Parent begin 0: `null pointer`. Fewer than n entries, or misaligned: `parent table too small`. Then `[0, n)` in one
+   copy into a fixed 400-entry buffer.
+8. Map header (from the `bd` block): count 1..4096, buckets 1..65536, both pointers non-null, else `bone map empty or
+   bad`.
+9. Lookups:
+   - ID 7, then ID 1. The bucket is `FNV1a(id) % bucketCount`. Division by zero can't happen: the bucket count is
+     checked non-zero at `:503`, and again inside `LookUp` at `:349`.
+   - Chain at most 64 steps, node index at most 65536, else `bone map empty or bad`.
+   - Value must be in `1..n−1`, else `head ID missing` / `pelvis ID missing`. A miss gives the same reasons.
+   - The game's own lookup at `0x10FD0B0` is never called.
+10. Model positions, on the copies only (conventions in the comment above the maths, `BoneRead.cpp` "Maths"):
+    - Head: walk from `map[7]` up. Every visited bone must pass `IsSaneEntry`, have a parent `< n`, and stay within
+      n steps; otherwise `bad bone on the chain`.
+    - The walk must pass `map[1]`, else `chain does not reach pelvis`.
+    - Pelvis: the same walk from `map[1]`.
+    - Non-finite results: `not finite`.
+11. Sanity tests (15.3). Failures: `implausible offset`, `identity or empty rig`, `implausible height`, `not finite`.
+12. **Torn guard, two parts.** Both run after the maths, so the window between the copy and the recheck is as wide as
+    possible:
+    - The entries of the head's chain (which contains the pelvis's chain) are read again one by one and must be
+      byte-equal to the copy.
+    - Then the probe's check: `[net+0x18]` is still `X`, the busy flag is not 1, and begin and end are unchanged.
+    - Either failing: `pose torn`.
+    - Why the first part was added: the probe's check alone misses a complete write (flag 0, 1, 0) that happens during
+      the copy.
+13. Only then is the world head returned. Nothing is kept: the buffers are overwritten on the next call, and no
+    pointer is stored.
+
+**Torn stress (harness, 2 s each).** A second thread rewrites the head chain between two valid poses whose heads are
+0.39 m apart.
+
+| Writer | Exact | Mixed accepted | Torn | Busy |
+|---|---|---|---|---|
+| Whole pose every 200 µs, busy flag set during every write (as the game spins on it) | 487,225 | **0** | 3,875 | 1,632 |
+| Same, but 1 write in 4 without the flag | 517,455 | 2 | 3,808 | 1,101 |
+| Every 20 µs, 1 in 4 unflagged | 458,032 | 3 | 33,923 | 10,516 |
+| Back to back (68 M writes in 2 s), 1 in 4 unflagged | 875 | 1,598 | 437,922 | 152,348 |
+
+The rows with mixed heads need an **unflagged** write in which the writer thread is preempted mid-write. The copy and
+the recheck then see the same frozen mix. With the flag set, the final busy check catches it.
+
+- The game writes the pose once per frame (6 ms or more) and sets the flag (research `0xFE50C2`), so the first row is
+  the realistic one.
+- If a tear were missed in game anyway, the head would mix two consecutive animation frames, a few cm apart at a run.
+  It would not be garbage: the sanity tests run on the same copy.
+
+### 15.3 Sanity bounds and why
+
+All must pass, else the read is rejected (`BoneRead.cpp:62-78`). Model space: metres, Z up, origin at the actor's root.
+
+| Test | Bound | Why |
+|---|---|---|
+| Model head and pelvis | finite, `< 10 m` from the origin | The prompt's bound. A character is under 3 m |
+| Not identity or empty | not every bone `[1, n)` within 0.1 mm of the origin; head and pelvis at least 1 cm apart | Prompt test 5 |
+| Head vs pelvis height | `head.z > pelvis.z − 0.10 m` | **Deviation**, see 15.8. Rejects a flipped or garbage pose. A strict `>` would reject an NPC lying flat, which the prompt says must pass. The 0.10 is a guess; no lying NPC was measured |
+| Pelvis to head, 3D | 0.40 to 0.90 m | The probe's band was 0.45 to 0.85: sitting height 0.80 to 0.98, less about 0.12 to 0.18 from crown to head joint and 0.08 to 0.12 from seat to pelvis joint. The research's standing NPC had a pelvis at 0.94 and a chain of about 0.6. Widened 5 cm each side because this test rejects. It holds in any posture: a bent spine changes the direction, not much the length. A spine or chest bone (0.2 to 0.4 m) fails it. A guess for seated, crouched and lying NPCs, as none were measured |
+| World matrix | all 12 values finite | — |
+| World head vs the foot (`m_mTransform.Trans`) | horizontal `< 1.2 m`; height `0.05 to 2.2 m` | The prompt's box, but with **0.05** instead of about 0.2 at the bottom: an NPC lying flat has its head joint about 0.1 m above the floor. Standing is about 1.6 and seated about 1.2 (probe bands), crouched lower. 2.2 is a tall NPC plus margin. A bone array in another space, or a scaled or tilted matrix, lands outside (harness: matrix ×3 → `implausible offset`) |
+
+Harness values for the synthetic rigs: standing 1.49 m above the foot, seated 1.05, lying flat 0.22. All pass, with
+the conjugate result exact to 1e-7. The plain rotation would put the head 0.14 m away.
+
+### 15.4 How the fallback and the held frames work
+
+**Candidates** (`ChooseTarget`, `AimAssist.cpp:987`). Runs at the press's lock and on every search frame while waiting:
+
+1. **Prefilter:** the old rule on foot + head height (range, too close, cone), widened by 0.6 m:
+   - the "too close" margin drops by 0.6 m;
+   - the cone grows by `atan(0.6 / distance to the point)`: 3.4° at 10 m, 11.3° at 3 m, 18° at 1.8 m.
+   - So a seated NPC's joint, about 0.5 m under that point, is still considered.
+2. Partial sort by angle. The **16** nearest the crosshair get a bone read (`c_BoneReadsPerFrame`). The rest are
+   counted as `not read (over 16 bone reads this frame)` and keep foot + head height.
+3. Each candidate's head point is the joint plus the offset up, or foot + head height when its read failed.
+4. **The old rule, unchanged, on that point:** range (from the foot, as before), too close, inside the FOV cone,
+   smallest angle, a tie within 0.1° goes to the nearer.
+
+With "Use head bone" off, the slack is 0, no read happens, and the array order is kept, so it is exactly the old
+rule. With every read failing, every point is the old point and the old rule runs on it. The wider prefilter then
+only lets through actors that the exact check rejects.
+
+**Locked target** (`ResolveLockedHead`, `AimAssist.cpp:3617`). Called every frame by `UpdateLockedTarget` after the
+alive check, the 2 m step check and the lead:
+
+- **Read works:** aim at joint + offset up. The joint minus the foot is stored as a vector (values only).
+- **Read fails, after a good one:** the stored vector is added to *this* frame's foot, so a walking target keeps it
+  in place, for at most **3** frames ("bone (held)").
+- **Then, or with no good read since the lock:** foot + head height ("fallback (reason)").
+- **Back to the joint** after a fallback only after **4 good reads in a row**. Until then the status reads "fallback,
+  back to the bone after 4 good reads in a row (n so far)".
+- **Ramp:** a change between the joint and foot + head height moves the aimed point at most **3 m/s**, with the frame
+  time capped at 1/30 s, instead of jumping. Joint-to-joint motion is followed as read.
+- Every lock and re-lock (`PickTarget`) clears all of this, and the fail history.
+
+Why the last two items: in the model, a seated NPC with the joint 0.5 m under foot + head height, and reads failing
+at random, switched between the two points every few frames with a plain switch. That tripped the oscillation stop,
+which drops the cached gain:
+
+| Seated NPC, 2 frames lag | Plain switch (hold 3) | As built (hold 3, back after 4, 3 m/s ramp) |
+|---|---|---|
+| 20% of reads fail | 0 stops in 10 s | 0, at most 1 to 2 sign changes in 16 frames |
+| 50% fail | 1.7 to 4.2 stops per 10 s | **0**, at most 3 sign changes (stop at 4), turned-away run at most 1 (stop at 6); 51% of frames on the fallback point |
+| 80% fail | 12.5 to 41 stops per 10 s | **0**; 99% on the fallback point |
+| 95% fail | 2.5 to 9 stops per 10 s | **0**; 100% on the fallback point |
+
+These rows are 3 and 10 m at 60 and 165 fps, 10 seeds each. A walking NPC at 1.5 m/s gives the same picture: 0 stops,
+at most 3 sign changes, turned-away run at most 2. In the "as built" column, the % is the share of frames on the
+fallback point.
+
+The cost of the ramp on a *real* fast move is avoided by not ramping joint-to-joint motion. Had every motion been
+limited to 3 m/s, a 0.5 m duck in 0.1 s would trail by 20 cm.
+
+**Lead: kept on the foot.** The model (`hb_model.py`, part A) compared velocity from the foot against velocity from the
+head joint, with the joint as the aim point. The walker had a root at 1.5 or 4 m/s, a head bob of ±2.5 cm at 1.9 Hz,
+sway of ±2 cm and lean of ±3 cm:
+
+| Walker | Foot velocity (mean / max miss) | Head velocity |
+|---|---|---|
+| 10 m, 1.5 m/s, 60 fps, lag 2 | 2.6 / 4.7 cm | 2.0 / 3.4 cm |
+| 10 m, 1.5 m/s, 165 fps, lag 2 | 2.5 / 5.0 cm | **4.8 / 5.6 cm** |
+| 5 m, 1.5 m/s, 165 fps, lag 2 | 1.8 / 5.1 cm, 31 dead-zone changes | 2.2 / 3.3 cm, 3 changes |
+| 10 m, 4 m/s, 60 fps, lag 2 | 2.6 / 6.7 cm | 3.3 / 6.8 cm |
+
+- The differences are within about 2 cm either way, and one case is clearly worse with the head.
+- A head-based velocity would also see every bone ↔ fallback change as a jump: the lead's 10 m/s jump rule restarts it.
+- So it stays on the foot. Where the head leans without the root, the error term already aims at the joint; only the
+  feed-forward ignores the lean.
+
+### 15.5 Every call site changed
+
+| Site | Before | Now |
+|---|---|---|
+| `ChooseTarget` `:987`, NPC heads `:1006`, `:1033` | `HeadPosition(foot, h)` | Prefilter on `HeadPosition`, then bone reads for up to 16, then the old rule on each head point |
+| `ChooseTarget` `:992`, 47's own head | `HeadPosition(PlayerFoot, h)` | unchanged |
+| `UpdateLockedTarget` `:3957` | `HeadPosition(target foot, h)` | `ResolveLockedHead(foot, world, seconds)` |
+| `CheckCamera` `:3779`, `UpdateLockedTarget` `:3961`, 47's own head | `HeadPosition(PlayerFoot, h)` | unchanged |
+| `UpdateActorTypeCheck` `:2473` (opt-in, every frame while the window is open) | `ChooseTarget` | `ChooseTarget` with no reader: foot + head height, as before. It can name a different actor than a bone-based pick |
+| `CollectActors` `:1488`, `ReadLockedTarget` `:1121` | foot | foot and the whole `m_mTransform` (a copy, values only) |
+| `PickTarget` `:3527` | — | the bone pass, its fail counts, and clearing the hold, ramp and history on every lock |
+| `UpdateAimbot` `:3255`, `:3314` | — | `BeginFrame` (counters, `VirtualQuery` budget), then reads, page queries and µs per frame into the result |
+| `StartAimbot` `:3382` | 9 settings | plus "Use head bone" and "Aim offset up", and the build gate state for the window |
+| `OnEngineInitialized` `:1873` | — | `BoneReader::Init` and one log line |
+| Lead (`StepLeadEstimate`), the 2 m step, the stops, `DrawAimbotMarker` | — | unchanged. The x follows `m_Status.m_Head`, which is now the resolved point |
+
+Controls (AIMBOT window, under Head height):
+
+- **Use head bone**: on by default, never saved (nothing is).
+- **Aim offset up (m)**: −0.05 to 0.20, default 0.06. The window says the default is a guess and to tune it on a seated
+  NPC.
+- Both are read once per press, like every other setting.
+
+Status and dump add three lines:
+
+- **Head point:** source (bone / bone held / fallback with the reason / waiting for 4 good reads), the joint's and the
+  aimed point's height above the foot.
+- **Fail counts:** failed reads in the last N frames on this target (N ≤ 32), plus this press's counts by reason, for
+  the locked target and for the candidates.
+- **Bone cost:** reads and page queries last frame, most reads in a frame, µs last and largest, `VirtualQuery` calls
+  this press, and the PE timestamp with "right build" or "WRONG build".
+
+### 15.6 Cost per frame
+
+From the harness, on this machine, with synthetic memory that is all resident. Each NPC sits in its own 64 KB region,
+so no pages are shared.
+
+| NPCs in range | Search frame (lock, or waiting for a target) | Tracking frame |
+|---|---|---|
+| 10 | 11 reads (10 + the lock frame's locked read): **44 µs** average, 177 µs worst | 1 read: **4 µs**, worst 21 µs |
+| 30 | 17 reads (16 + 1): **68 µs** average, 172 µs worst | 1 read: **4 µs**, worst 17 µs |
+
+- **Per read:** 26 checked copies, 9 `K32QueryWorkingSetEx` calls, 0 `VirtualQuery`.
+- **Waiting with no target in the cone:** one search a frame, but only NPCs inside the widened cone are read (at most
+  16). Otherwise it is the old pass.
+- **`VirtualQuery`:** at most 1 per frame (`c_VirtualQueryBudget`). A second page outside the working set in the same
+  frame fails that read with `unreadable memory`, which falls back. Harness: two cold pages in one frame, 1 call.
+- **In game:** cache misses on real game memory will add to the 4 µs. The window and the dump show the real numbers
+  (15.5).
+
+### 15.7 Self-check
+
+| Check | Result |
+|---|---|
+| Null check on every pointer | Actor address, interface, `bd`, network, `X`, array begin, parent begin, map buckets and nodes: each checked against 0 before use. Every address also goes through `CheckPages` (user range, committed, readable, no guard or no-cache) before the copy. The `__try/__except` wrapper is the backstop |
+| Loops bounded | Page loop ≤ 17 pages; memo ≤ 24; map chain ≤ 64 steps; parent walk ≤ n ≤ 400 steps; torn recheck ≤ n + 1; identity scan < n; candidate prefilter ≤ 500; reads ≤ 16 per pass; fail-count formatting over the fixed enum |
+| No pointers kept across frames | `BoneReader` keeps the module base, the PE timestamp, counters, a page memo cleared at each call, and fixed buffers that are overwritten each call. The aimbot keeps vectors (the held joint offset and the aimed offset), counts and enum values. `m_TargetId` is still only a number: `BoneReader` uses it for checked reads only |
+| No allocation in per-frame code | Pose (12.8 KB) and parents (1.6 KB) are fixed members. Blocks and the prefilter list (500 × 8 bytes) are on the stack. `std::format` runs only on the render thread and in the dump |
+| Finite checks | Every quaternion and position on the chain (`IsSaneEntry`), the model head and pelvis, the world matrix, the world head. The ramp clamps the frame time to 0 to 1/30 s and divides only by a length greater than the limit |
+| Files touched | `Mods/AimAssist/Src/{AimAssist.cpp, AimAssist.h, BoneRead.cpp, BoneRead.h}`. Notes: this section, plus `tools/headbone/` in this repo |
+| No writes to game memory | None. The reader only `memcpy`s out of game memory into its own buffers |
+| No new game calls | None. New calls are Windows APIs on our own process (`K32QueryWorkingSetEx`, `VirtualQuery` within the budget, `GetModuleHandleW`, `GetCurrentProcess`) |
+| `0x10FD0B0` never called | Yes. The map lookup is our own checked reads. `GetBoneID` is not called either |
+| Division by `bucketCount` guarded | Yes. Checked in 1..65536 at `BoneRead.cpp:503`, and `LookUp` returns early on 0 at `:349` |
+| Build gate | PE timestamp read once at init. Harness: `0x6B128686` → `wrong game build` |
+| Offline | Nothing touches network or online features |
+
+### 15.8 Deviations
+
+1. **About 9 page checks and 26 copies per NPC**, not "about 6 checked reads and 2 bulk copies".
+   - Each object is read once as a block (15.1). 17 of the 26 copies land on pages already checked in that call, so
+     they cost no syscall.
+   - The remaining checks are one per distinct object: actor, entity, network, `bd`, `X`, pose, parents, buckets,
+     nodes.
+2. **Lying NPCs:**
+   - the head may be up to 0.10 m below the pelvis, not strictly above it;
+   - the world height floor is 0.05 m, not about 0.2.
+   - A literal reading would reject every NPC lying flat, which the prompt says must pass.
+3. **Torn guard extended:** the head chain's entries are read again and compared byte for byte (15.2).
+4. **The `VirtualQuery` fallback** for a page outside the working set is capped at 1 a frame. Past the cap the read
+   fails as `unreadable memory`.
+5. **Switching rules beyond the prompt's "hold 3 frames, then fall back":**
+   - the hold and the fallback are as asked;
+   - added: the joint is used again only after 4 good reads in a row, and a joint ↔ fallback change ramps at 3 m/s.
+   - The model showed the plain switch dropping the gain cache through the oscillation stop (15.4).
+6. **More fail reasons than listed:** `unreadable memory`, `bone map empty or bad`, `pelvis ID missing`, `bad bone on
+   the chain`, `identity or empty rig`, `not read (over 16 bone reads this frame)` and `head bone off`.
+7. **The opt-in actor type check stays on foot + head height**, so it adds no reads outside the timed path.
+8. **Tickbox and slider apply from the next press**, like every other setting.
+   - "Flip the tickbox mid-lock" can't be done in the game: clicking the window gives the SDK panel focus, and focus
+     stops the press.
+   - The test script flips it between presses.
+9. **Not ported:** the rig2global cross-check (probe line 6). The prompt itself calls it weak (`map[7] == 7` on some
+   rigs), and the sanity tests do its job.
+10. **A wrong build also logs one line at init**, so the build-gate result is in the log before any press.
+
+### 15.9 Untested
+
+- **Nothing ran in the game.** Every number here is from the harness or the model.
+- Whether the actor `m_mTransform` is the right frame for NPCs other than the one the probe's overlay showed: seated
+  NPCs especially, and NPCs on furniture or in scripted animations.
+- The seated, crouched and lying head heights and torso lengths against the bounds (15.3). These are guesses.
+- How often reads come back `pose busy` or `pose torn` in game, and whether the game always sets the busy flag while
+  writing.
+- Whether the pages are in the working set (the `VirtualQuery` count in the readout), and the real µs on game memory.
+- Ragdolled, knocked-out and cutscene NPCs:
+  - the network array may not hold the physics pose;
+  - the box test rejects far-off values, but a stale pose near the body would pass and be aimed at.
+- Far or culled NPCs: whether their arrays are stale. They pass if they still look like a body.
+- Other rigs and outfits (the "identity rig" the probe mentions). The map lookup handles a different index, and the
+  tests catch nonsense.
+- The `fault (caught)` path. It can't be provoked off-game without a race; the harness covers reserved, freed, guard
+  and kernel addresses (all `unreadable memory`, no fault, guard flag left set).
+- The 0.06 m offset, and whether the "head" joint sits at the base of the skull.
+- Whether the bone switching rules (15.4) feel right. The model assumed independent random failures, while real
+  failures may come in bursts.
+
+### 15.10 Least sure
+
+**The seated NPC: does its head joint pass the sanity tests in the actor's frame?** The user's main complaint is the
+seated NPC.
+
+- The overlay was confirmed on one NPC. If a seated NPC's `m_mTransform` is not at the floor below it (for example at
+  the chair, or rotated with it), the world height or horizontal test rejects the joint. The NPC then falls back to
+  foot + 1.65 m, and the x sits too high exactly as before.
+- **Test H2** answers it: the window names the reason (`implausible offset` / `implausible height`), with the joint's
+  height above the foot.
+
+### 15.11 In-game test script: head bone
+
+- Offline, single-player, a Hitman 1 mission (Paris or Sapienza: both have seated and walking NPCs). Mouse.
+- **Install is not part of this.** The user copies the DLL as in section 9, from
+  `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone\_build\x64-Release\Mods\AimAssist\AimAssist.dll`.
+- **First check the log** for `[AimAssist] head bone: HITMAN3.exe PE timestamp 0x6B128685, the build the bone offsets
+  are for`. Anything else: stop and paste it.
+- Defaults: everything from 14.13, plus **Use head bone on, Aim offset up 0.06**.
+- After every step: Insert, then **Dump aimbot result to log**.
+
+- **H0. Frame rate.** Open the AIMBOT window and note the fps standing in a crowd. Tick Aimbot, close the panel, then
+  hold right mouse on nobody and on someone for 5 s each. Reopen the window.
+  - Expect the same fps as without the mod.
+  - The "Head bone reads" line: about 1 read a frame while tracking. At most 17 on a lock or search frame. µs largest
+    under about 200. `VirtualQuery` 0.
+- **H1. Standing NPC, bone on and off.** Lock on a standing NPC about 10 m away, hold 2 s.
+  - Expect the x on the head, "Head point: bone, head joint about 1.5 to 1.7 m above the foot".
+  - Then untick Use head bone, close the panel and press again. "Head point: fallback (head bone off)", the old x
+    height.
+  - Note which x sits better on the head. Tick the box again.
+- **H2. The seated NPC (main test).** Lock on the seated NPC from your last test.
+  - Expect the x on the head, not above it. "bone, head joint about 1.0 to 1.3 m above the foot".
+  - If the x sits on the neck or the chin, raise Aim offset up between presses (0.08, 0.10, 0.12). If it sits above
+    the head, lower it. Note the value that looks centred.
+  - If it reads "fallback (reason)", paste the dump. This is the 15.10 risk.
+- **H3. Walking NPC.** Follow one walking across at about 10 m for 3 s.
+  - Expect the x to stay on the head through the walk and when it turns its head.
+  - The dump: "fails: 0 of the last 32" or close to it.
+- **H4. Crouched or lying NPC, if you can make one** (a guard searching low, a knocked-out body is not a target).
+  - Expect "bone" with a low height, or "fallback (implausible height / offset)". Either way, no crash and no shaking.
+- **H5. A group of 3 to 5.** Lock and fire through them as in F4.
+  - Expect every lock on a head. "Candidates:" lists the reasons, mostly "ok".
+  - Note the largest µs in "Head bone reads".
+- **H6. Tickbox between presses.** Lock on a seated NPC with the box on, let go. Untick it, close the panel, lock
+  again, let go. Tick it again.
+  - Expect the x to move from the head to the old height above it, and back. (It can't be flipped while locked: the
+    panel's focus stops the press.)
+- **H7. Fallback behaviour.** In any step, note whether the status ever reads "bone (held ...)" or "fallback, back to
+  the bone after 4 good reads", and whether the x jumped or glided.
+
+What to paste back (the `[AimAssist]` lines of each dump):
+
+- the init line with the PE timestamp;
+- status and settings;
+- head point;
+- head bone fails;
+- head bone reads;
+- aimbot cost;
+- the trace for H2 and H3;
+- for H2, the offset you settled on.
+
+| You see | Meaning |
+|---|---|
+| "WRONG build" in the reads line | The exe changed. Everything falls back, as before |
+| H2: "fallback (implausible offset)" with the x above the head | The seated NPC's frame isn't at the floor (15.10). Paste the dump |
+| "pose busy" or "pose torn" on most reads | The game writes the pose during our frame update. Paste the counts |
+| `VirtualQuery` above 0 often, or µs largest over 500 | Pages outside the working set. Paste the reads line |
+| "stopped: view shaking around the head" with many held or fallback frames | The switching rules are not enough for real failures. Paste the dump and trace |
+| The x is a little low on every NPC | Raise Aim offset up. Report the value |
+
+**Pass:** H0 with no fps change; H1 and H2 with the x on the head; H3 with no jumping; no crash anywhere; dumps returned.

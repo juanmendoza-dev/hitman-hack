@@ -165,6 +165,9 @@ namespace {
     constexpr auto c_URefMinWriteGap = std::chrono::seconds(60);
     // A calibrating press on a stored u_ref (the live median has no 30 frames yet) sends pulses this much smaller.
     constexpr float c_StoredURefPulseFactor = 0.5f;
+    // Combined review C3: a halved pulse from a stored u_ref normally runs its full 6 frames. If an axis hits the 2 deg
+    // stop within this many (the first pulse frame shows 2 to 3 frames later), the stored u_ref is too large.
+    constexpr int c_StoredURefEarlyStopFrames = 3;
     // Review A2: a shot kicks the camera (recoil), which the tracking checks would read as a wrong gain. For 0.3 s after
     // the last frame the game's shoot action read held, the turned-away and oscillation counts and the camera-jump
     // forward check are off; progress windows that touch the first 1 s give no verdict (scratch model: a recovery up to
@@ -4708,6 +4711,12 @@ bool AimAssist::UpdateLockedTarget(
         m_Aimbot.m_WideCone ? std::max(s_Cone, s_Settings.m_FovDeg + c_CalibrationConeMarginDeg) : s_Cone;
 
     if (!(s_Result.m_Angle <= s_ConeLimit)) {
+        // Combined review C3: pulses from a too large stored u_ref can swing the target out of the calibration cone.
+        if (s_Status.m_Phase == AimbotPhase::Calibrating && s_Result.m_URefSource == URefSource::Stored &&
+            m_Aimbot.m_Calibration.m_Yaw.m_PulseFrames > 0) {
+            DropStoredURef("deleted", "the target left the cone during calibration pulses sized from it");
+        }
+
         LoseTarget(
             "target left the cone (over twice the FOV angle from the crosshair)", "stopped: target left the cone", true,
             p_Now
@@ -4745,6 +4754,13 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
     s_Result.m_CalibrationMouseInput = s_Run.m_UserInput;
     m_Aimbot.m_ShotDuringCalibration =
         m_Aimbot.m_ShotDuringCalibration || ShotWithin(p_Frame.m_Now, c_RecoilProgressGrace);
+
+    // Combined review C3. Once per press: the drop is checked on the frame the pulses' outcome is known.
+    if (s_Step.m_Outcome != CalibrationOutcome::Running && s_Result.m_URefSource == URefSource::Stored &&
+        s_Run.m_UserInput == 0.f && !m_Aimbot.m_ShotDuringCalibration &&
+        std::min(s_Run.m_Yaw.m_PulseFrames, s_Run.m_Pitch.m_PulseFrames) <= c_StoredURefEarlyStopFrames) {
+        DropStoredURef("deleted", "calibration pulses sized from it turned the camera too far");
+    }
 
     if (s_Step.m_Outcome == CalibrationOutcome::NotConsumed) {
         // A stored u_ref whose pulse didn't turn the camera isn't trusted again: the press after it waits for the live

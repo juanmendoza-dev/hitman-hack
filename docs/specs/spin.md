@@ -44,9 +44,22 @@ Read by Agent 0 in `re-work\text.asm`, `0xe71fd0` (called from `0xe725b0`), 2026
   bone with its parent's matrix (`max(parent, 0)`).
 - Bone 0's own transform is written into output slot 0 **after** the loop. Children never see it.
 
-So rotating bone 0 would only move vertices bound to bone 0 itself. Instead, apply the yaw to **bone 0 and every
-bone whose parent is <= 0**: `rot' = qYaw * rot`, `pos' = qYaw rotating pos` (keep `pos.w`). Everything below them
-follows. `bone-data-research.md` (space row) agrees with this composition.
+So rotating bone 0 would only move vertices bound to bone 0 itself. Instead, change **bone 0 and every bone whose
+parent is <= 0**. Everything below them follows.
+
+**Goal, whatever the convention:** each changed bone's final matrix equals its original matrix followed by one shared
+yaw about model Z.
+
+**Quaternion order.** The game rotates by the **conjugate** (`bone-head-index-research.md` section 4;
+`BoneRead.cpp` `RotConj`, seen lining up in game). With `y = (0, 0, sin(a/2), cos(a/2))` and Hamilton products:
+
+- `rot' = rot * conj(y)` (not `y * rot`)
+- `pos' = rotate(y, pos)`, keeping `pos.w`
+- Scale (tail) is copied unchanged.
+
+That convention was read from other game routines, not from `0xe71fd0`. So Agent 1 must test off-game before wiring
+the hook: random non-identity quaternions, positions and scales through a copy of the `0xe71fd0` math (check the sign
+constant at `0x141d50e30`), and the new matrix must equal original times yaw.
 
 ### Pose layout
 
@@ -77,7 +90,8 @@ Agent 1 re-checks both reads in the disassembly before writing the copy.
 - Pass through when: box off, wrong game build, pattern not unique, loading stage not playing, no player, or the job
   is not for `[player+0xC0]`. Re-read the player every frame.
 - Paused needs nothing: no jobs run while paused.
-- Yaw is about Z. Z-up is inferred. A wrong axis shows at once in game (47 tumbles).
+- Yaw is about Z. Z-up is inferred. In game, a tumbling or twisted body means a wrong axis or a wrong quaternion
+  order.
 
 ## Gain fixes, same branch, first
 

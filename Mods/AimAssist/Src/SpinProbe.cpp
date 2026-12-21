@@ -679,5 +679,50 @@ namespace SpinProbe {
             g_InFlight.load());
     }
 
-    void DrawControls() {}
+    // Render thread. Not saved: the box is off on every launch.
+    void DrawControls() {
+        const Status s_Status = g_Status.load();
+        const bool s_Usable = s_Status == Status::Off || s_Status == Status::On;
+        bool s_Ticked = g_Enabled.load();
+
+        ImGui::BeginDisabled(!s_Usable);
+
+        if (ImGui::Checkbox("Spin probe (log only)", &s_Ticked)) {
+            SetEnabled(s_Ticked);
+        }
+
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+
+        switch (s_Status) {
+            case Status::NotStarted:
+                ImGui::TextDisabled("not started yet (engine not initialised)");
+                break;
+            case Status::WrongBuild:
+                ImGui::TextDisabled("unavailable: not HITMAN 3 3.300.1.0, the offsets are for that build");
+                break;
+            case Status::Off:
+                ImGui::TextDisabled("off, no hook active");
+                break;
+            case Status::On:
+                ImGui::TextDisabled("on: logging to ZHMModLoader.log, lines start with [SpinProbe]");
+                break;
+            case Status::PatternMissing:
+                ImGui::TextDisabled("unavailable: a skinning function was not found (see the log)");
+                break;
+            case Status::PatternAmbiguous:
+                ImGui::TextDisabled("unavailable: a skinning pattern matched more than once (see the log)");
+                break;
+            case Status::HookFailed:
+                ImGui::TextDisabled("unavailable: MinHook failed (see the log)");
+                break;
+        }
+
+        if (s_Status == Status::On) {
+            ImGui::Text(
+                "47 jobs seen: %u, records dropped: %u", g_JobCount.load(std::memory_order_relaxed),
+                g_Dropped.load(std::memory_order_relaxed)
+            );
+        }
+    }
 }

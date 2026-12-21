@@ -1,4 +1,5 @@
 #include "AimAssist.h"
+#include "SpinProbe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -264,6 +265,8 @@ void AimAssist::DrawEspTab() {
         DrawSkeletonStats();
         ImGui::Separator();
         DrawUiCost();
+        ImGui::Separator();
+        SpinProbe::DrawControls();
     }
 }
 

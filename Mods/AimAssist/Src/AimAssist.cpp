@@ -2683,15 +2683,18 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
 }
 
 // Runs on whatever thread calls ZInputAction::Analog (unknown). Reads only atomics, our own slot table and the
-// action's name; calls no other game function and no ImGui. With "Find look inputs" off and no look output it
-// returns at once and the game's call goes on untouched. The value only changes for the two look names while the
-// output is live (FindLookDelta): by each publish's delta at most once per axis (review A5), or, under the hard lock,
-// replaced by that delta (0 once taken). Every other call gets the original value back.
+// action's name; calls no other game function and no ImGui. With "Find look inputs" and Aimbot off and no look output
+// it returns at once and the game's call goes on untouched. With only Aimbot ticked (tick and go) every call costs a
+// name copy and up to four hash compares (FindWatchedSlot), and only the two look names are recorded. The value only
+// changes for the two look names while the output is live (FindLookDelta): by each publish's delta at most once per
+// axis (review A5), or, under the hard lock, replaced by that delta (0 once taken). Every other call gets the original
+// value back.
 DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId) {
-    const bool s_Record = m_FindLookInputs.load(std::memory_order_acquire);
+    const bool s_Find = m_FindLookInputs.load(std::memory_order_acquire);
+    const bool s_Watch = !s_Find && m_AimbotEnabled.load(std::memory_order_acquire);
     const int64_t s_OutputTicks = m_LookOutputTicks.load(std::memory_order_acquire);
 
-    if (!s_Record && s_OutputTicks == 0) {
+    if (!s_Find && !s_Watch && s_OutputTicks == 0) {
         return HookResult<float>(HookAction::Continue());
     }
 
@@ -2706,17 +2709,21 @@ DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, in
         return HookResult<float>(HookAction::Continue());
     }
 
+    const int s_WatchSlot = s_Watch ? FindWatchedSlot(s_Name) : -1;
     const std::optional<LookDelta> s_Delta = s_OutputTicks != 0 ? FindLookDelta(s_Name, s_OutputTicks) : std::nullopt;
 
-    if (!s_Record && !s_Delta) {
+    if (!s_Find && s_WatchSlot < 0 && !s_Delta) {
         return HookResult<float>(HookAction::Continue());
     }
 
     const float s_Value = p_Hook->CallOriginal(th, controllerId);
 
     // The raw value: the table and u_ref never see our own delta.
-    if (s_Record) {
+    if (s_Find) {
         RecordLookInput(s_Name, s_Value);
+    }
+    else if (s_WatchSlot >= 0) {
+        RecordSlotInput(s_WatchSlot, s_Value);
     }
 
     if (!s_Delta) {
@@ -2821,16 +2828,62 @@ DEFINE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, boo
 // Any thread. A name takes a slot on its first non-zero value, so the 64 slots go to names that ever moved. From
 // then on every call is counted. NaN never claims a slot and never becomes the peak.
 void AimAssist::RecordLookInput(const ActionName& p_Name, float p_Value) {
-    const float s_Magnitude = std::fabs(p_Value);
-    const int s_Slot = FindOrClaimLookSlot(p_Name, s_Magnitude > 0.f);
+    const int s_Slot = FindOrClaimLookSlot(p_Name, std::fabs(p_Value) > 0.f);
 
-    if (s_Slot < 0) {
-        return;
+    if (s_Slot >= 0) {
+        RecordSlotInput(s_Slot, p_Value);
+    }
+}
+
+// Any thread. p_Slot is a ready slot.
+void AimAssist::RecordSlotInput(int p_Slot, float p_Value) {
+    LookInputSlot& s_Entry = m_LookInputs[p_Slot];
+    s_Entry.m_Calls.fetch_add(1, std::memory_order_relaxed);
+    StoreMax(s_Entry.m_FramePeak, std::fabs(p_Value));
+}
+
+// Any thread, tick and go: the slot to record this call in while only Aimbot is ticked, -1 for any other name. The
+// chosen names first (a name picked in the combos wins), then the two default names. Each test is a hash and length
+// compare that fails at once for other names. A default name gets its slot on its first call, value 0 or not: the game
+// calls both every frame (the 2026-12-16 dump shows 1.0 calls per frame at a peak of 0), so they are ready on the
+// first frame after the tick, and the scan in FindOrClaimLookSlot runs only until each slot index is cached.
+int AimAssist::FindWatchedSlot(const ActionName& p_Name) {
+    const int s_Horizontal = m_HorizontalChoice.load(std::memory_order_relaxed);
+
+    if (const ActionName* s_Chosen = FindReadyName(s_Horizontal); s_Chosen && IsSameName(*s_Chosen, p_Name)) {
+        return s_Horizontal;
     }
 
-    LookInputSlot& s_Entry = m_LookInputs[s_Slot];
-    s_Entry.m_Calls.fetch_add(1, std::memory_order_relaxed);
-    StoreMax(s_Entry.m_FramePeak, s_Magnitude);
+    const int s_Vertical = m_VerticalChoice.load(std::memory_order_relaxed);
+
+    if (const ActionName* s_Chosen = FindReadyName(s_Vertical); s_Chosen && IsSameName(*s_Chosen, p_Name)) {
+        return s_Vertical;
+    }
+
+    if (IsSameName(p_Name, c_DefaultHorizontalAction)) {
+        return WatchDefaultName(m_DefaultHorizontalSlot, p_Name);
+    }
+
+    if (IsSameName(p_Name, c_DefaultVerticalAction)) {
+        return WatchDefaultName(m_DefaultVerticalSlot, p_Name);
+    }
+
+    return -1;
+}
+
+// Any thread. The default name's slot, claimed on its first call. -1 while another thread is still writing a slot.
+int AimAssist::WatchDefaultName(std::atomic<int>& p_Slot, const ActionName& p_Name) {
+    int s_Slot = p_Slot.load(std::memory_order_relaxed);
+
+    if (s_Slot < 0) {
+        s_Slot = FindOrClaimLookSlot(p_Name, true);
+
+        if (s_Slot >= 0) {
+            p_Slot.store(s_Slot, std::memory_order_relaxed);
+        }
+    }
+
+    return s_Slot;
 }
 
 // Any thread. Slots fill in order: an empty slot is claimed with one compare-exchange, and a slot another thread is

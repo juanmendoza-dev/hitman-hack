@@ -167,3 +167,5 @@ installed here:
 4. Write the result to `docs/version-check.md` and say clearly whether the SDK is usable as-is.
 
 16. 2026-12-21: user: reactivity good, skeleton ESP works with no fps drop, bone probe useless. Custom UI approved (SDK-patch route, Insert shows only our window; spec decisions 4-9 in `docs/specs/custom-ui.md`). Agent 1 prompt: `docs/handoff-prompts/agent-1-custom-ui.md` (worktree `ZHMModSDK-headbone`, branch `ui` off `aimreact`). Agent 2 needed (modified `ZHMModSDK.dll`, UI focus and input). Next after that: persistent gain cache (aimbot calibrates on every scene's first press; keep it across scenes, keyed by FOV, saved to a file; Agent 2 needed). `Retail\mods\BoneProbe.dll` to be moved to `mods-disabled\` at install time, on the user's word.
+
+17. 2026-12-21: custom UI build (`ui` 94265779) installed for a first look, before Agent 2 review. Backups in `Retail`: `ZHMModSDK.dll.bak-preui`, `AimAssist.dll.bak-preui`, `mods.ini.bak-preui`. `hide_sdk_menus = true` added to `[sdk]`. `BoneProbe.dll` moved to `Retail\mods-disabled\`. Rollback: report section 9 of `docs/reviews/custom-ui-impl.md`. Agent 2 review of the ui diff still to do.

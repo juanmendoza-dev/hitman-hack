@@ -1,6 +1,6 @@
 # Spin (spinbot): 47's body turns in place
 
-Status: draft 2026-12-21, waiting for the user's OK. Offline / single-player only. Cosmetic.
+Status: approved by the user and built 2026-12-21 (`../reviews/spin-impl.md`), not run in the game, Agent 2 review open. Offline / single-player only. Cosmetic.
 
 ## What the user gets
 
@@ -20,6 +20,7 @@ Not in scope: arm poses ("helicopter"), spinning NPCs, spinning held items, turn
 Known limits:
 
 - Held and holstered items are attached separately and will probably stay still.
+- Anything bound only to bone 0 will not spin: the game gives bone 0 an identity skinning matrix (`0xe729ff`).
 - There is no known "in a cutscene" flag, so 47 will probably spin in cutscenes too.
 
 ## Approaches
@@ -76,7 +77,7 @@ Agent 1 re-checks both reads in the disassembly before writing the copy.
 - Buffer: fixed size, 16-byte aligned, `thread_local`, for up to 512 bones. No allocation, lock or log call.
 - Header: copy as raw bytes and repoint the data. Never construct or destroy an SDK pose object.
 - Every call, before changing anything: pose and data non-null, count 1 to 512, count equals `nBoneCount`, parent
-  table length equals count, bone 0's parent is -1, no other parent below 0. Reads are inside `__try`. Any failure:
+  table at least count long, bone 0's parent is -1, no other parent below 0. Reads are inside `__try`. Any failure:
   call the original with the original arguments.
 - This per-call check replaces the probe's one-off rig check. That one never re-ran after the rig pointer changed.
 - Never write `[entity+0x228]`, `[entity+0x230]` or the entity transform.
@@ -98,7 +99,8 @@ Agent 1 re-checks both reads in the disassembly before writing the copy.
 Separate commits before any spin code, from `../reviews/combined-review.md`:
 
 - **C1** (Medium): a wrong saved aim gain is dropped when the target is lost before the gain is confirmed.
-- **C2**: a pending gain save or delete is flushed when the mod unloads.
+- **C2**: a pending gain save or delete is written on the frame the press ends. (Not on unload as first planned: the SDK
+  holds the mod loader's mutex there, so writing a setting would hang.)
 - **C3**: a stored `u_ref` that is too large gets dropped.
 
 ## Branch and build

@@ -428,6 +428,16 @@ struct GainCache {
     ActionName m_VerticalName;
     const char* m_Note = "not measured yet";
     float m_FovDeg = c_NotMeasured; // render FOV it was measured at (review A1)
+    bool m_FromFile = false; // loaded from mods\AimAssist.ini at startup, not measured this launch
+    const char* m_FileNote = "nothing stored"; // what the ini holds, string literal
+    const char* m_FileReason = ""; // why it was ignored, not saved or deleted, string literal
+};
+
+// The ini write still to do. Done once no press runs: each SetSetting / RemoveSetting rewrites the whole file.
+enum class GainFileOp {
+    None,
+    Save,
+    Remove,
 };
 
 // The last (or current) press, for the window and the dump. Angles in degrees, distances in metres, NaN = not
@@ -717,6 +727,9 @@ private:
     void PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
     void StopAimbot(const char* p_Reason, const char* p_Detail = "");
     void DropCachedGain(const char* p_Note);
+    void KeepMeasuredGain(const AimbotResult& p_Result);
+    void LoadStoredGain();
+    void FlushGainFile();
     void PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
     AimbotStatus CopyAimbotStatus();
     void DrawAimbotControls();
@@ -856,6 +869,8 @@ private:
     bool m_AimKeyWasHeld = false;
     AimbotRun m_Aimbot;
     GainCache m_GainCache;
+    GainFileOp m_GainFileOp = GainFileOp::None;
+    bool m_GainFileHasEntry = false; // the ini holds the cache's entry, or will once m_GainFileOp is done
     BoneReader m_Bones;
     float m_BoneMicros = 0.f; // time inside TryGetHeadBone this frame
     bool m_AimbotWasEnabled = false;

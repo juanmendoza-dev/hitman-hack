@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -131,6 +132,20 @@ namespace {
     // Review A1: the cached gain is only used at a render FOV within 10% of the one it was measured at (scope, precision
     // aim and the aim-in zoom change the FOV, and with it, probably, the look gain).
     constexpr float c_GainCacheFovTolerance = 0.1f;
+    // Gain persist: the cache in one ini line, [gain] stored = v1|<HITMAN3.exe PE timestamp>|<yaw>|<pitch>|<render FOV>|
+    // <horizontal name>|<vertical name>. One key, so a save or a delete is one file write and never half done. The PE
+    // timestamp stands for the build (0x6B128685 = 3.300.1.0): the file version would need version.dll.
+    constexpr char c_GainSection[] = "gain";
+    constexpr char c_GainKey[] = "stored";
+    constexpr std::string_view c_GainFormat = "v1";
+    constexpr size_t c_GainFields = 7;
+    // Load and save bounds, deg per unit and deg. The one gain on record is -0.064 / -0.058; a pulse that turns under
+    // 0.05 deg isn't accepted, so a measured gain stays well above 1e-4. Over 1 deg per unit, the user's own slow mouse
+    // (u_ref about 30) would turn 30 deg a frame.
+    constexpr float c_StoredGainMin = 1e-4f;
+    constexpr float c_StoredGainMax = 1.f;
+    constexpr float c_StoredFovMin = 1.f;
+    constexpr float c_StoredFovMax = 170.f;
     // Review A2: a shot kicks the camera (recoil), which the tracking checks would read as a wrong gain. For 0.3 s after
     // the last frame the game's shoot action read held, the turned-away and oscillation counts and the camera-jump
     // forward check are off; progress windows that touch the first 1 s give no verdict (scratch model: a recovery up to
@@ -278,6 +293,91 @@ namespace {
     bool IsSameName(const ActionName& p_Left, const ActionName& p_Right) {
         return p_Left.m_Hash == p_Right.m_Hash && p_Left.m_Length == p_Right.m_Length &&
             std::memcmp(p_Left.m_Chars, p_Right.m_Chars, p_Left.m_Length) == 0;
+    }
+
+    // Gain persist. Why a gain can't go to or come from the ini, nullptr = it can. The same bounds both ways.
+    const char* FindStoredGainProblem(float p_Yaw, float p_Pitch, float p_FovDeg) {
+        for (const float s_Gain : { p_Yaw, p_Pitch }) {
+            const float s_Size = std::fabs(s_Gain);
+
+            if (!(s_Size >= c_StoredGainMin && s_Size <= c_StoredGainMax)) {
+                return "gain not finite, zero or out of range";
+            }
+        }
+
+        if (!(p_FovDeg >= c_StoredFovMin && p_FovDeg <= c_StoredFovMax)) {
+            return "render FOV unknown or out of range";
+        }
+
+        return nullptr;
+    }
+
+    // A look name the ini line holds and gives back unchanged: letters, digits and '_', short enough not to truncate.
+    bool IsStorableName(std::string_view p_Name) {
+        return !p_Name.empty() && p_Name.size() <= c_ActionNameMaxLength &&
+            std::ranges::all_of(p_Name, [](char p_Char) {
+                return (p_Char >= 'a' && p_Char <= 'z') || (p_Char >= 'A' && p_Char <= 'Z') ||
+                    (p_Char >= '0' && p_Char <= '9') || p_Char == '_';
+            });
+    }
+
+    bool ReadWholeFloat(std::string_view p_Text, float& p_Value) {
+        const char* s_End = p_Text.data() + p_Text.size();
+        const auto [s_Stop, s_Error] = std::from_chars(p_Text.data(), s_End, p_Value);
+        return s_Error == std::errc() && s_Stop == s_End;
+    }
+
+    struct StoredGain {
+        uint32_t m_PeTimestamp = 0;
+        float m_Yaw = c_NotMeasured;
+        float m_Pitch = c_NotMeasured;
+        float m_FovDeg = c_NotMeasured;
+        std::string_view m_Horizontal;
+        std::string_view m_Vertical;
+    };
+
+    // Gain persist: the ini line into its fields (views into p_Line). Why it can't be read, nullptr = it was. Values are
+    // only read here; FindStoredGainProblem and IsStorableName check them.
+    const char* ParseStoredGain(std::string_view p_Line, StoredGain& p_Out) {
+        std::array<std::string_view, c_GainFields> s_Fields;
+        size_t s_Count = 0;
+        size_t s_Start = 0;
+
+        while (true) {
+            if (s_Count == s_Fields.size()) {
+                return "unreadable line (too many fields)";
+            }
+
+            const size_t s_Bar = p_Line.find('|', s_Start);
+            s_Fields[s_Count++] = p_Line.substr(s_Start, s_Bar == std::string_view::npos ? s_Bar : s_Bar - s_Start);
+
+            if (s_Bar == std::string_view::npos) {
+                break;
+            }
+
+            s_Start = s_Bar + 1;
+        }
+
+        if (s_Fields[0] != c_GainFormat) {
+            return "written by another version of the mod";
+        }
+
+        if (s_Count != c_GainFields) {
+            return "unreadable line (too few fields)";
+        }
+
+        const std::string_view s_Build = s_Fields[1];
+        const char* s_BuildEnd = s_Build.data() + s_Build.size();
+        const auto [s_BuildStop, s_BuildError] = std::from_chars(s_Build.data(), s_BuildEnd, p_Out.m_PeTimestamp, 16);
+
+        if (s_BuildError != std::errc() || s_BuildStop != s_BuildEnd || !ReadWholeFloat(s_Fields[2], p_Out.m_Yaw) ||
+            !ReadWholeFloat(s_Fields[3], p_Out.m_Pitch) || !ReadWholeFloat(s_Fields[4], p_Out.m_FovDeg)) {
+            return "unreadable line (a number doesn't read)";
+        }
+
+        p_Out.m_Horizontal = s_Fields[5];
+        p_Out.m_Vertical = s_Fields[6];
+        return nullptr;
     }
 
     // NaN never replaces the stored value: the comparison is false.
@@ -1941,6 +2041,7 @@ void AimAssist::OnEngineInitialized() {
         "[AimAssist] head bone: HITMAN3.exe PE timestamp 0x{:08X}, {}", m_Bones.PeTimestamp(),
         m_Bones.IsRightBuild() ? "the build the bone offsets are for" : "not 0x6B128685, head bone off (foot + height)"
     );
+    LoadStoredGain();
 
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
@@ -3649,6 +3750,11 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
 
     const bool s_InPress = s_WasActive || IsAimbotActive(m_Aimbot.m_Status.m_Phase);
 
+    // Gain persist: the ini is written at most once per accepted measurement or drop, the frame after the press.
+    if (!s_InPress && m_GainFileOp != GainFileOp::None) {
+        FlushGainFile();
+    }
+
     if (s_InPress) {
         AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
         const float s_Micros =
@@ -4419,16 +4525,8 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
     else if (m_Aimbot.m_ShotDuringCalibration) {
         DropCachedGain("not kept: a shot's recoil may have moved the camera during the pulses");
     }
-    else if (const ActionName* s_HorizontalName = FindReadyName(s_Result.m_HorizontalSlot),
-             * s_VerticalName = FindReadyName(s_Result.m_VerticalSlot);
-             s_HorizontalName && s_VerticalName) {
-        m_GainCache = GainCache {
-            s_Result.m_GainYaw, s_Result.m_GainPitch, *s_HorizontalName, *s_VerticalName,
-            "measured, kept across scenes", s_Result.m_RenderFovDeg
-        };
-    }
     else {
-        DropCachedGain("not kept: look names not ready");
+        KeepMeasuredGain(s_Result);
     }
 
     s_Status.m_Phase = AimbotPhase::Tracking;
@@ -4694,10 +4792,141 @@ void AimAssist::StopAimbot(const char* p_Reason, const char* p_Detail) {
     s_Status.m_Detail = p_Detail;
 }
 
-// Game thread.
+// Game thread. The ini follows the cache: the entry it holds, or was going to get, is deleted once no press runs
+// (FlushGainFile), so a gain a stop rejected never comes back on the next launch.
 void AimAssist::DropCachedGain(const char* p_Note) {
+    const bool s_WasFromFile = m_GainCache.m_FromFile;
+
     m_GainCache = GainCache {};
     m_GainCache.m_Note = p_Note;
+
+    if (m_GainFileHasEntry) {
+        m_GainFileHasEntry = false;
+        m_GainFileOp = GainFileOp::Remove;
+        m_GainCache.m_FileNote = s_WasFromFile ? "stored gain rejected, deleted" : "deleted";
+        m_GainCache.m_FileReason = p_Note;
+    }
+}
+
+// Game thread, at an accepted calibration. Into the cache, and into the ini once no press runs (FlushGainFile). A gain
+// that can't be stored still goes into the cache, and the ini's old entry is deleted, so the file never holds a gain
+// other than the cache's.
+void AimAssist::KeepMeasuredGain(const AimbotResult& p_Result) {
+    const ActionName* s_HorizontalName = FindReadyName(p_Result.m_HorizontalSlot);
+    const ActionName* s_VerticalName = FindReadyName(p_Result.m_VerticalSlot);
+
+    if (!s_HorizontalName || !s_VerticalName) {
+        DropCachedGain("not kept: look names not ready");
+        return;
+    }
+
+    m_GainCache = GainCache {
+        p_Result.m_GainYaw, p_Result.m_GainPitch, *s_HorizontalName, *s_VerticalName, "measured, kept across scenes",
+        p_Result.m_RenderFovDeg
+    };
+
+    const char* s_Problem = FindStoredGainProblem(p_Result.m_GainYaw, p_Result.m_GainPitch, p_Result.m_RenderFovDeg);
+
+    if (!s_Problem && !(IsStorableName(s_HorizontalName->View()) && IsStorableName(s_VerticalName->View()))) {
+        s_Problem = "a look name has characters the file can't hold";
+    }
+
+    if (!s_Problem && m_Bones.PeTimestamp() == 0) {
+        s_Problem = "game build unknown (HITMAN3.exe PE timestamp not read)";
+    }
+
+    if (s_Problem) {
+        m_GainCache.m_FileNote = "not saved";
+        m_GainCache.m_FileReason = s_Problem;
+
+        if (m_GainFileHasEntry) {
+            m_GainFileHasEntry = false;
+            m_GainFileOp = GainFileOp::Remove;
+        }
+
+        return;
+    }
+
+    m_GainFileHasEntry = true;
+    m_GainFileOp = GainFileOp::Save;
+    m_GainCache.m_FileNote = "this gain (written when the press ends)";
+}
+
+// OnEngineInitialized, once, after the PE timestamp is read and before the frame update is registered, so nothing else
+// touches the cache yet. A line that fails any check is ignored and deleted, so a bad value can't come back; one that
+// can't be checked (build unknown) is ignored and left alone.
+void AimAssist::LoadStoredGain() {
+    const ZString s_Setting = GetSetting(c_GainSection, c_GainKey, "");
+    const std::string s_Line(s_Setting.ToStringView());
+
+    if (s_Line.empty()) {
+        Logger::Info("[AimAssist] stored gain: none in the ini, the first press measures it");
+        return;
+    }
+
+    if (m_Bones.PeTimestamp() == 0) {
+        m_GainCache.m_FileNote = "ignored at startup";
+        m_GainCache.m_FileReason = "game build unknown (HITMAN3.exe PE timestamp not read)";
+        Logger::Info("[AimAssist] stored gain: ignored, game build unknown (PE timestamp not read)");
+        return;
+    }
+
+    StoredGain s_Stored;
+    const char* s_Problem = ParseStoredGain(s_Line, s_Stored);
+
+    if (!s_Problem && s_Stored.m_PeTimestamp != m_Bones.PeTimestamp()) {
+        s_Problem = "saved under another game build";
+    }
+
+    if (!s_Problem) {
+        s_Problem = FindStoredGainProblem(s_Stored.m_Yaw, s_Stored.m_Pitch, s_Stored.m_FovDeg);
+    }
+
+    if (!s_Problem && !(IsStorableName(s_Stored.m_Horizontal) && IsStorableName(s_Stored.m_Vertical))) {
+        s_Problem = "a look name is unreadable";
+    }
+
+    if (s_Problem) {
+        m_GainCache.m_FileNote = "ignored and deleted at startup";
+        m_GainCache.m_FileReason = s_Problem;
+        RemoveSetting(c_GainSection, c_GainKey);
+        Logger::Info("[AimAssist] stored gain: ignored and deleted, {} (line: {})", s_Problem, s_Line);
+        return;
+    }
+
+    // CopyActionName reads up to a NUL: the views into s_Line have none.
+    const std::string s_Horizontal(s_Stored.m_Horizontal);
+    const std::string s_Vertical(s_Stored.m_Vertical);
+
+    m_GainCache = GainCache {
+        s_Stored.m_Yaw, s_Stored.m_Pitch, CopyActionName(s_Horizontal.c_str()), CopyActionName(s_Vertical.c_str()),
+        "loaded from file", s_Stored.m_FovDeg, true, "this gain (loaded at startup)"
+    };
+    m_GainFileHasEntry = true;
+    Logger::Info(
+        "[AimAssist] stored gain: loaded, yaw {:.6g} pitch {:.6g} deg per unit at render FOV {:.4g} deg, names {} / {}",
+        s_Stored.m_Yaw, s_Stored.m_Pitch, s_Stored.m_FovDeg, s_Horizontal, s_Vertical
+    );
+}
+
+// Game thread, once no press runs and an ini write is due: one SetSetting or RemoveSetting, each a whole-file rewrite.
+void AimAssist::FlushGainFile() {
+    const GainFileOp s_Op = std::exchange(m_GainFileOp, GainFileOp::None);
+
+    if (s_Op == GainFileOp::Save) {
+        const std::string s_Line = std::format(
+            "{}|{:08X}|{:.9g}|{:.9g}|{:.9g}|{}|{}", c_GainFormat, m_Bones.PeTimestamp(), m_GainCache.m_Yaw,
+            m_GainCache.m_Pitch, m_GainCache.m_FovDeg, m_GainCache.m_HorizontalName.View(),
+            m_GainCache.m_VerticalName.View()
+        );
+
+        SetSetting(c_GainSection, c_GainKey, s_Line);
+        Logger::Info("[AimAssist] stored gain: saved, {}", s_Line);
+    }
+    else if (s_Op == GainFileOp::Remove) {
+        RemoveSetting(c_GainSection, c_GainKey);
+        Logger::Info("[AimAssist] stored gain: deleted from the ini (if it was there)");
+    }
 }
 
 // Game thread. One short lock per frame: the status copy (with the gain cache) and, while a press runs, one trace row.

@@ -11,6 +11,7 @@ Prompt: `docs/handoff-prompts/agent-1-aimbot-ready.md`. Date: 2026-12-21.
   - `3bd00bc7` Aimbot box tickable whenever the aim key is bound, a plain "what's missing" line, Look inputs moved
     under Advanced
   - `f755878e` readout wording: "N live sideways frames, 30 needed"
+  - `eca0163d` the lower bound's comment: at 0.5 a halved pulse is already under the 0.05 deg floor
 - `git diff gaincache --stat`: `AimAssist.cpp` 478 lines, `AimAssist.h` 42 lines; 2 files changed, 479 insertions,
   41 deletions. `Ui.cpp` is untouched: the checkbox and the status are drawn in `AimAssist.cpp`.
 - Build: `BUILD OK`, exit 0. No `warning C` anywhere.
@@ -66,8 +67,10 @@ Only one u_ref is on record: **30** (2026-12-16 nudge log, 128 frames, frame tim
 shows how it varies between sessions, so the bounds come from what the value does. The calibration pulse turns
 `pulse x |g|` per frame, with g = -0.0645 / -0.0582 deg per unit on record.
 
-- **Lower, 0.5:** a halved pulse on a stored value is 0.25 u_ref. Over 6 frames at |g| 0.058 that turns 0.04 deg,
-  under the 0.05 deg "not consumed" floor. A smaller value couldn't calibrate anyway.
+- **Lower, 0.5:** a halved pulse on a stored value is 0.25 u_ref. At 0.5, over 6 frames at the recorded gains, that
+  turns 0.048 deg (yaw) and 0.044 deg (pitch), under the 0.05 deg "not consumed" floor. A smaller value couldn't
+  calibrate. A stored 0.5 is loaded, but its first calibrating press stops "not consumed", which deletes it. At 0.6 the
+  halved pulse turns 0.058 / 0.052 deg, just over the floor.
 - **Upper, 120:** 4x the record, which is the same hand at about 40 fps. The halved pulse is then 30 units, 1.94 deg a
   frame at the recorded gain: twice a normal pulse, and the same as the user's own slow move at u_ref 30.
 - A live median outside the bounds is still used for that launch. It just isn't stored (section 4).
@@ -135,6 +138,10 @@ warnings.
 - **Per frame:** calls × 15.6 ns. The total number of analog calls per frame is not known, since the table only counts
   recorded names. 50 calls would be 0.8 µs, and 200 would be 3.1 µs.
 - The in-game fps comparison (R6) is the confirmation.
+- **Against the prompt's limit** ("a name copy and a compare"): I read "a compare" as integer hash-and-length compares
+  against the look names. There are up to 4: the two chosen names (so a combo pick wins), then the two defaults. Each
+  `FindReadyName` before them is one atomic load. That is why I didn't stop. If Agent 0 wants it tighter, use one
+  compare per axis: the chosen name if its slot is ready, else the default.
 
 ## 4. What u_ref does, and a wrong stored u_ref
 
@@ -353,7 +360,7 @@ bigger.**
 - If it is well above 30, the cheap fix is a fixed pulse fraction of the median for passive samples, or a lower
   percentile. That is a sampling change for Agent 0 to decide.
 
-## 12. In-game test script: aimbot ready (build at `f755878e`)
+## 12. In-game test script: aimbot ready (build at `eca0163d`)
 
 Offline, single-player, Hitman 1 missions: Paris, then Sapienza. Stand somewhere quiet with NPCs 10 to 20 m away.
 
@@ -392,8 +399,9 @@ Game folder: `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail`. Cl
 7. Press Insert again. Expect `Ready: look names eIAKBMLookHorizontal / eIAKBMLookVertical, u_ref <N> (measured live,
    <M> frames).` **Write down N.**
 8. Open Advanced, scroll to the status block. Expect `Stored u_ref (mods\AimAssist.ini): the live median (saved);
-   value N for eIAKBMLookHorizontal` (or `... (written when no press runs)` for one frame). The loader log has
-   `[AimAssist] stored u_ref: saved, u1|6B128685|N|eIAKBMLookHorizontal`.
+   value <S> for eIAKBMLookHorizontal`. The loader log has `[AimAssist] stored u_ref: saved, u1|6B128685|<S>|...`.
+   S is saved at the 30th sideways frame, so it may differ a little from N (the median keeps updating). Within a minute
+   nothing rewrites it. After that it is rewritten only if N moves more than 5% away from S.
 9. Close the panel. Face an NPC with the head near the crosshair, hands off the mouse, and hold right mouse.
    - Expect the usual short calibration twitch, then the lock.
    - Under Advanced: `Gain used ... (measured this press)` and `u_ref this press: N (measured live)`.
@@ -460,11 +468,14 @@ Each part starts with the game closed and the ini open in Notepad.
 
 **R5c: too small.**
 
-1. Delete the `stored = ...` line again. Set u_ref to `0.6`.
+1. Delete the `stored = ...` line again. Set u_ref to `0.5`, the lowest value that loads.
 2. Launch, tick, don't move the mouse, and hold right mouse on an NPC.
 3. Expect a very small turn and probably `stopped: look input not consumed`. Advanced then shows `Stored u_ref ...:
    deleted: a calibration pulse sized from it didn't turn the camera`. The next press says not ready until you move
    the mouse sideways.
+
+**R5 cleanup.** If any R5 press locked after a calibration, quit and delete the `stored = ...` line once more. That
+gain came from an odd pulse and shouldn't be kept. The next press calibrates normally.
 
 ### R6. Frame rate, ticked against unticked
 

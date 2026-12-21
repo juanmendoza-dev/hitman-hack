@@ -183,20 +183,26 @@ namespace SpinProbe {
             }
         }
 
-        // Every skinned entity, every frame. Not 47's: straight to the original.
-        uint64_t OuterDetour(void* p_Job) {
-            const uintptr_t s_Target = g_TargetEntity.load(std::memory_order_relaxed);
-
-            if (p_Job == nullptr || s_Target == 0 ||
-                *reinterpret_cast<const uintptr_t*>(static_cast<const uint8_t*>(p_Job) + c_JobEntity) != s_Target) {
-                return g_OrigOuter(p_Job);
-            }
-
+        // 47's job only. Kept out of OuterDetour so the other entities' path has no frame to unwind and ends in a
+        // tail jump to the original.
+        __declspec(noinline) uint64_t RunPlayerJob(void* p_Job, uintptr_t p_Target) {
             g_InFlight.fetch_add(1, std::memory_order_acquire);
             const uint32_t s_Serial = g_JobCount.fetch_add(1, std::memory_order_relaxed) + 1;
             const auto s_PrevEntry =
                 *reinterpret_cast<const uintptr_t*>(static_cast<const uint8_t*>(p_Job) + c_JobPrevEntry);
-            JobScope s_Scope(s_Target, s_PrevEntry, s_Serial);
+            JobScope s_Scope(p_Target, s_PrevEntry, s_Serial);
+
+            return g_OrigOuter(p_Job);
+        }
+
+        // Every skinned entity, every frame. Not 47's: straight to the original.
+        uint64_t OuterDetour(void* p_Job) {
+            const uintptr_t s_Target = g_TargetEntity.load(std::memory_order_relaxed);
+
+            if (p_Job != nullptr && s_Target != 0 &&
+                *reinterpret_cast<const uintptr_t*>(static_cast<const uint8_t*>(p_Job) + c_JobEntity) == s_Target) {
+                return RunPlayerJob(p_Job, s_Target);
+            }
 
             return g_OrigOuter(p_Job);
         }

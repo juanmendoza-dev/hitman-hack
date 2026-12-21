@@ -3,10 +3,19 @@
 #include <Windows.h>
 #include <MinHook.h>
 
+#include <chrono>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 
+#include <Globals.h>
+#include <IModSDK.h>
 #include <Logging.h>
+
+#include <Glacier/ZGameLoopManager.h>
+#include <Glacier/ZHitman5.h>
+#include <Glacier/ZModule.h>
+#include <Glacier/ZScene.h>
 
 namespace SpinProbe {
     namespace {
@@ -30,6 +39,15 @@ namespace SpinProbe {
             0x48, 0x8B, 0xC4, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x78, 0x4C,
             0x8B, 0x94, 0x24, 0xB0, 0x00, 0x00, 0x00, 0x4D, 0x8B, 0xD9, 0x45, 0x8B
         };
+        // Game thread reads (spin-part-c.md Q5 step 1, Q6): ZHitman5 + 0xC0 is a cached ZSpatialEntity* inside the SDK's
+        // PAD; + 0xD0 is m_pGeomLinkedEntityInterface.m_pInterfaceRef. The pause flag is a byte in .data.
+        constexpr uintptr_t c_PlayerLinked = 0xC0;
+        constexpr uintptr_t c_PlayerGeomLinked = 0xD0;
+        constexpr uintptr_t c_RvaPauseFlag = 0x31977D0;
+
+        constexpr size_t c_FirstRecordsLogged = 5;
+        constexpr auto c_LogInterval = std::chrono::seconds(1);
+
         constexpr uintptr_t c_OuterRva = 0x11CF7D0;
         constexpr uintptr_t c_InnerRva = 0xE72EE0;
 
@@ -368,18 +386,275 @@ namespace SpinProbe {
 
             Logger::Info("[SpinProbe] hooks {}", p_Enable ? "enabled" : "disabled");
         }
+
+        // Everything below runs on the game thread only (the eUpdateAlways frame update).
+        struct GameState {
+            uint32_t m_ThreadId = 0;
+            uint8_t m_PauseFlag = 0;
+            int32_t m_LoadingStage = -1; // -1: no scene context
+            bool m_HasPlayer = false;
+            uintptr_t m_Linked = 0;      // [player + 0xC0]
+            uintptr_t m_GeomLinked = 0;  // [player + 0xD0]
+
+            bool operator==(const GameState&) const = default;
+        };
+
+        // Record totals between two state lines.
+        struct RecordStats {
+            uint32_t m_Records = 0;
+            uint32_t m_Call0 = 0;
+            uint32_t m_Call0Curr = 0;
+            uint32_t m_Call1 = 0;
+            uint32_t m_Call1Prev = 0;
+            uint32_t m_Call1NoPrevEntry = 0;
+            uint32_t m_CallMore = 0;
+            uint32_t m_GameThread = 0;
+            uint32_t m_OtherThreadId = 0;
+            uint32_t m_PoseCountIsBones = 0;
+            uint32_t m_TailSet = 0;
+            uint32_t m_Bone0Identity = 0;
+            uint32_t m_Bone0Read = 0;
+            uint32_t m_Faults = 0;
+            uint32_t m_RigChanges = 0;
+        };
+
+        struct Drain {
+            bool m_Active = false;
+            GameState m_Last;
+            RecordStats m_Stats;
+            std::chrono::steady_clock::time_point m_NextStateLine;
+            std::chrono::steady_clock::time_point m_NextRecordLine;
+            size_t m_RecordsLogged = 0;
+            uint32_t m_JobsAtLastLine = 0;
+            uint32_t m_Frames = 0;
+            uint32_t m_DroppedReported = 0;
+            uintptr_t m_Rig = 0;
+        };
+
+        Drain g_Drain;
+
+        // Bone 0 rotation about (0, 0, 0, +-1) and a finite translation: the C3 "identity-like" test.
+        bool IsIdentityLike(const Record& p_Record) {
+            const float* q = p_Record.m_Rot;
+            return std::fabs(q[0]) < 1e-3f && std::fabs(q[1]) < 1e-3f && std::fabs(q[2]) < 1e-3f &&
+                std::fabs(std::fabs(q[3]) - 1.f) < 1e-3f;
+        }
+
+        GameState ReadGameState() {
+            GameState s_State;
+            s_State.m_ThreadId = GetCurrentThreadId();
+            s_State.m_PauseFlag = *reinterpret_cast<const volatile uint8_t*>(g_Base + c_RvaPauseFlag);
+
+            if (Globals::Hitman5Module && Globals::Hitman5Module->m_pEntitySceneContext) {
+                s_State.m_LoadingStage =
+                    static_cast<int32_t>(Globals::Hitman5Module->m_pEntitySceneContext->m_LoadingStage);
+            }
+
+            // The player is looked up only while the scene plays, so nothing is queried mid-load.
+            if (s_State.m_LoadingStage != static_cast<int32_t>(ESceneLoadingStage::eLoading_ScenePlaying)) {
+                return s_State;
+            }
+
+            const TEntityRef<ZHitman5> s_Player = SDK()->GetLocalPlayer();
+
+            if (!s_Player) {
+                return s_State;
+            }
+
+            const auto s_Base = reinterpret_cast<uintptr_t>(s_Player.m_pInterfaceRef);
+            s_State.m_HasPlayer = true;
+            s_State.m_Linked = *reinterpret_cast<const uintptr_t*>(s_Base + c_PlayerLinked);
+            s_State.m_GeomLinked = *reinterpret_cast<const uintptr_t*>(s_Base + c_PlayerGeomLinked);
+            return s_State;
+        }
+
+        void Tally(RecordStats& p_Stats, const Record& p_Record, uint32_t p_GameThread) {
+            const bool s_Curr = (p_Record.m_Flags & c_FlagPoseIsCurr) != 0;
+            const bool s_Prev = (p_Record.m_Flags & c_FlagPoseIsPrev) != 0;
+            const bool s_PrevEntry = (p_Record.m_Flags & c_FlagPrevEntry) != 0;
+
+            ++p_Stats.m_Records;
+
+            if (p_Record.m_CallIndex == 0) {
+                ++p_Stats.m_Call0;
+                p_Stats.m_Call0Curr += s_Curr;
+            }
+            else if (p_Record.m_CallIndex == 1) {
+                ++p_Stats.m_Call1;
+                p_Stats.m_Call1Prev += s_Prev;
+                p_Stats.m_Call1NoPrevEntry += !s_PrevEntry;
+            }
+            else {
+                ++p_Stats.m_CallMore;
+            }
+
+            if (p_Record.m_ThreadId == p_GameThread) {
+                ++p_Stats.m_GameThread;
+            }
+            else {
+                p_Stats.m_OtherThreadId = p_Record.m_ThreadId;
+            }
+
+            p_Stats.m_PoseCountIsBones += p_Record.m_PoseCount == p_Record.m_BoneCount;
+            p_Stats.m_TailSet += p_Record.m_HasTail != 0;
+
+            if ((p_Record.m_Flags & c_FlagBone0Read) != 0) {
+                ++p_Stats.m_Bone0Read;
+                p_Stats.m_Bone0Identity += IsIdentityLike(p_Record);
+            }
+
+            p_Stats.m_Faults += (p_Record.m_Flags & c_FlagFault) != 0;
+        }
+
+        void LogRecord(const Record& p_Record, uint32_t p_GameThread) {
+            const uint8_t f = p_Record.m_Flags;
+            Logger::Info(
+                "[SpinProbe] record: job {} call {} thread {} ({}), pose==[e+0x228] {}, pose==[e+0x230] {}, "
+                "prev entry {}, nBoneCount {}, pose m_nCount {}, m_bHasTail {}, block+0x40 {}{}, rig 0x{:X}, "
+                "bone0 rot ({:.4f}, {:.4f}, {:.4f}, {:.4f}) pos ({:.4f}, {:.4f}, {:.4f}, {:.4f}){}{}",
+                p_Record.m_JobSerial, p_Record.m_CallIndex, p_Record.m_ThreadId,
+                p_Record.m_ThreadId == p_GameThread ? "game thread" : "not the game thread",
+                (f & c_FlagPoseIsCurr) != 0, (f & c_FlagPoseIsPrev) != 0, (f & c_FlagPrevEntry) != 0,
+                p_Record.m_BoneCount, p_Record.m_PoseCount, p_Record.m_HasTail, p_Record.m_Block40,
+                (f & c_FlagBlockNull) != 0 ? " (block null)" : "", p_Record.m_Rig,
+                p_Record.m_Rot[0], p_Record.m_Rot[1], p_Record.m_Rot[2], p_Record.m_Rot[3],
+                p_Record.m_Pos[0], p_Record.m_Pos[1], p_Record.m_Pos[2], p_Record.m_Pos[3],
+                (f & c_FlagBone0Read) != 0 ? "" : " (bone 0 not read: pose null or empty)",
+                (f & c_FlagFault) != 0 ? " (a read faulted)" : ""
+            );
+        }
+
+        void LogState(const char* p_Why, const GameState& p_State, Drain& p_Drain) {
+            const uint32_t s_Jobs = g_JobCount.load(std::memory_order_relaxed);
+            const uint32_t s_Dropped = g_Dropped.load(std::memory_order_relaxed);
+            const RecordStats& s = p_Drain.m_Stats;
+
+            Logger::Info(
+                "[SpinProbe] state ({}): game thread {}, pause flag {}, loading stage {}, player {}, +0xC0 0x{:X}, "
+                "+0xD0 0x{:X}, equal {}, 47 jobs {} over {} frames",
+                p_Why, p_State.m_ThreadId, p_State.m_PauseFlag, p_State.m_LoadingStage, p_State.m_HasPlayer,
+                p_State.m_Linked, p_State.m_GeomLinked, p_State.m_Linked == p_State.m_GeomLinked,
+                s_Jobs - p_Drain.m_JobsAtLastLine, p_Drain.m_Frames
+            );
+            Logger::Info(
+                "[SpinProbe] records: {} | call 0: {} (pose==[e+0x228] {}) | call 1: {} (pose==[e+0x230] {}, without "
+                "prev entry {}) | call 2+: {} | on game thread {}, other thread id {} | m_nCount==nBoneCount {} | "
+                "tail set {} | bone 0 read {}, identity-like {} | faults {} | rig changes {} | dropped {} (new {})",
+                s.m_Records, s.m_Call0, s.m_Call0Curr, s.m_Call1, s.m_Call1Prev, s.m_Call1NoPrevEntry, s.m_CallMore,
+                s.m_GameThread, s.m_OtherThreadId, s.m_PoseCountIsBones, s.m_TailSet, s.m_Bone0Read,
+                s.m_Bone0Identity, s.m_Faults, s.m_RigChanges, s_Dropped, s_Dropped - p_Drain.m_DroppedReported
+            );
+
+            p_Drain.m_Stats = {};
+            p_Drain.m_JobsAtLastLine = s_Jobs;
+            p_Drain.m_Frames = 0;
+            p_Drain.m_DroppedReported = s_Dropped;
+        }
+
+        void DrainRecords(Drain& p_Drain, uint32_t p_GameThread, std::chrono::steady_clock::time_point p_Now) {
+            Record s_Record;
+
+            while (g_Ring.TryPop(s_Record)) {
+                Tally(p_Drain.m_Stats, s_Record, p_GameThread);
+
+                if (s_Record.m_Rig != p_Drain.m_Rig) {
+                    p_Drain.m_Stats.m_RigChanges += p_Drain.m_Rig != 0;
+                    p_Drain.m_Rig = s_Record.m_Rig;
+                }
+
+                if (p_Drain.m_RecordsLogged < c_FirstRecordsLogged) {
+                    ++p_Drain.m_RecordsLogged;
+                    LogRecord(s_Record, p_GameThread);
+                }
+                else if (p_Now >= p_Drain.m_NextRecordLine) {
+                    p_Drain.m_NextRecordLine = p_Now + c_LogInterval;
+                    LogRecord(s_Record, p_GameThread);
+                }
+            }
+        }
+
+        class FrameHook {
+        public:
+            void OnFrameUpdate(const SGameUpdateEvent&);
+        };
+
+        FrameHook g_FrameHook;
+
+        // Game thread, every frame (eUpdateAlways, so pause, menus and loading too). Box off: one atomic load.
+        void FrameHook::OnFrameUpdate(const SGameUpdateEvent&) {
+            Drain& d = g_Drain;
+            const bool s_Enabled = g_Enabled.load(std::memory_order_relaxed);
+
+            if (!s_Enabled && !d.m_Active) {
+                return;
+            }
+
+            const auto s_Now = std::chrono::steady_clock::now();
+            const GameState s_State = ReadGameState();
+
+            if (s_Enabled && !d.m_Active) {
+                d = Drain {};
+                d.m_Active = true;
+                d.m_JobsAtLastLine = g_JobCount.load(std::memory_order_relaxed);
+                d.m_DroppedReported = g_Dropped.load(std::memory_order_relaxed);
+                d.m_Last = s_State;
+                d.m_NextStateLine = s_Now + c_LogInterval;
+                g_TargetEntity.store(s_State.m_Linked);
+                LogState("ticked", s_State, d);
+                return;
+            }
+
+            if (!s_Enabled) {
+                g_TargetEntity.store(0);
+                DrainRecords(d, s_State.m_ThreadId, s_Now);
+                LogState("unticked", s_State, d);
+                d.m_Active = false;
+                return;
+            }
+
+            // Compare-only value for the outer detour, refreshed here and nowhere else.
+            g_TargetEntity.store(s_State.m_Linked);
+            ++d.m_Frames;
+            DrainRecords(d, s_State.m_ThreadId, s_Now);
+
+            if (!(s_State == d.m_Last)) {
+                const bool s_EntityChanged = s_State.m_Linked != d.m_Last.m_Linked;
+                d.m_Last = s_State;
+                d.m_NextStateLine = s_Now + c_LogInterval;
+                LogState(s_EntityChanged ? "changed, linked entity" : "changed", s_State, d);
+            }
+            else if (s_Now >= d.m_NextStateLine) {
+                d.m_NextStateLine = s_Now + c_LogInterval;
+                LogState("1 s", s_State, d);
+            }
+        }
     }
 
     void Start(uintptr_t p_ModuleBase, bool p_RightBuild) {
-        std::scoped_lock s_Lock(g_HookMutex);
+        {
+            std::scoped_lock s_Lock(g_HookMutex);
 
-        g_Base = p_ModuleBase;
-        g_RightBuild = p_RightBuild;
-        g_Stopped = false;
-        g_Status.store(p_RightBuild ? Status::Off : Status::WrongBuild);
+            g_Base = p_ModuleBase;
+            g_RightBuild = p_RightBuild;
+            g_Stopped = false;
+            g_Status.store(p_RightBuild ? Status::Off : Status::WrongBuild);
+        }
+
+        // A reload after a pinned unload keeps these statics; start the drain clean.
+        g_Drain = Drain {};
+
+        const ZMemberDelegate<FrameHook, void(const SGameUpdateEvent&)> s_Delegate(
+            &g_FrameHook, &FrameHook::OnFrameUpdate
+        );
+        Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdateAlways);
     }
 
     void Stop() {
+        const ZMemberDelegate<FrameHook, void(const SGameUpdateEvent&)> s_Delegate(
+            &g_FrameHook, &FrameHook::OnFrameUpdate
+        );
+        Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdateAlways);
+
         {
             std::scoped_lock s_Lock(g_HookMutex);
 

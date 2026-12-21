@@ -1,4 +1,5 @@
 #include "AimAssist.h"
+#include "SpinProbe.h"
 
 #include <algorithm>
 #include <bit>
@@ -2106,6 +2107,7 @@ namespace {
 AimAssist::~AimAssist() {
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
+    SpinProbe::Stop();
 
     // The SDK has already removed our detours (ModLoader::UnloadMod clears them before deleting the plugin).
     ClearLookOutput();
@@ -2128,6 +2130,7 @@ void AimAssist::OnEngineInitialized() {
     );
     LoadStoredGain();
     LoadStoredURef();
+    SpinProbe::Start(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), m_Bones.IsRightBuild());
 
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);

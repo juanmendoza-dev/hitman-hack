@@ -5502,8 +5502,8 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
     const StoredURef& s_StoredURef = p_Status.m_StoredURef;
 
     ImGui::TextWrapped(
-        "u_ref now: %s (%s; %u of %u live sideways frames, sampled while Aimbot or Find look inputs is ticked, not while "
-        "right mouse is held)", s_URefNow > 0.f ? FormatMeasured(s_URefNow, "").c_str() : "none",
+        "u_ref now: %s (%s; %u live sideways frames, %u needed, sampled while Aimbot or Find look inputs is ticked, "
+        "not while right mouse is held)", s_URefNow > 0.f ? FormatMeasured(s_URefNow, "").c_str() : "none",
         URefSourceName(m_AimbotURefSource.load()), m_URefSamplesUsed.load(), c_URefMinSamples
     );
     ImGui::TextWrapped(

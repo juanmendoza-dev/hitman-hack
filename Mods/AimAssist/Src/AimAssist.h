@@ -640,10 +640,11 @@ private:
     bool UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now);
     ProbeSnapshot CopyLiveSnapshot();
     void UpdateEspFrame(float p_MaxDistance);
-    void DrawEspWindow();
+    void DrawEspControls();
     void DrawEspBoxes(IRenderer* p_Renderer);
     void UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared);
     void DrawSkeletonControls();
+    void DrawSkeletonStats();
     void DrawSkeletons(IRenderer* p_Renderer);
     void LogSkeletonEsp();
 

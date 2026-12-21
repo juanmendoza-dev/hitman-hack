@@ -2059,76 +2059,57 @@ ProbeSnapshot AimAssist::CopyLiveSnapshot() {
 }
 
 // The settings live in atomics and behind m_EspMutex because the game and render threads read them.
-void AimAssist::DrawEspWindow() {
-    bool s_ShowWindow = true;
+void AimAssist::DrawEspControls() {
+    bool s_IsEnabled = m_EspEnabled.load();
 
-    ImGui::PushFont(SDK()->GetImGuiBlackFont());
-    const bool s_IsExpanded = ImGui::Begin(ICON_MD_CROP_FREE " BOX ESP", &s_ShowWindow);
-    ImGui::PushFont(SDK()->GetImGuiRegularFont());
-
-    if (s_IsExpanded) {
-        bool s_IsEnabled = m_EspEnabled.load();
-
-        if (ImGui::Checkbox("ESP on", &s_IsEnabled)) {
-            m_EspEnabled.store(s_IsEnabled);
-        }
-
-        if (s_IsEnabled) {
-            ImGui::SameLine();
-            ImGui::Text(
-                "Alive NPCs in range: %zu, boxes drawn: %zu", m_EspTargetCount.load(), m_EspDrawnCount.load()
-            );
-        }
-
-        float s_MaxDistance = m_EspMaxDistance.load();
-
-        // A NaN cap would make every squared-distance test false, so IsAlive would run on every actor.
-        if (ImGui::SliderFloat(
-            "Max distance", &s_MaxDistance, c_EspMinDistance, c_EspMaxDistanceLimit, "%.0f m",
-            ImGuiSliderFlags_AlwaysClamp
-        ) && std::isfinite(s_MaxDistance)) {
-            m_EspMaxDistance.store(s_MaxDistance);
-        }
-
-        float s_Color[4];
-
-        {
-            std::scoped_lock s_Lock(m_EspMutex);
-            std::ranges::copy(m_EspColor, s_Color);
-        }
-
-        if (ImGui::ColorEdit4("Box colour", s_Color)) {
-            std::scoped_lock s_Lock(m_EspMutex);
-            std::ranges::copy(s_Color, m_EspColor);
-        }
-
-        DrawSkeletonControls();
+    if (ImGui::Checkbox("ESP on", &s_IsEnabled)) {
+        m_EspEnabled.store(s_IsEnabled);
     }
 
-    ImGui::PopFont();
-    ImGui::End();
-    ImGui::PopFont();
+    if (s_IsEnabled) {
+        ImGui::SameLine();
+        ImGui::Text(
+            "Alive NPCs in range: %zu, boxes drawn: %zu", m_EspTargetCount.load(), m_EspDrawnCount.load()
+        );
+    }
 
-    if (!s_ShowWindow) {
-        m_ShowEspWindow.store(false);
+    float s_MaxDistance = m_EspMaxDistance.load();
+
+    // A NaN cap would make every squared-distance test false, so IsAlive would run on every actor.
+    if (ImGui::SliderFloat(
+        "Max distance", &s_MaxDistance, c_EspMinDistance, c_EspMaxDistanceLimit, "%.0f m",
+        ImGuiSliderFlags_AlwaysClamp
+    ) && std::isfinite(s_MaxDistance)) {
+        m_EspMaxDistance.store(s_MaxDistance);
+    }
+
+    float s_Color[4];
+
+    {
+        std::scoped_lock s_Lock(m_EspMutex);
+        std::ranges::copy(m_EspColor, s_Color);
+    }
+
+    if (ImGui::ColorEdit4("Box colour", s_Color)) {
+        std::scoped_lock s_Lock(m_EspMutex);
+        std::ranges::copy(s_Color, m_EspColor);
     }
 }
 
+// Render thread. Our window only while the SDK UI has focus (Insert). The cost is timed open and closed; closed,
+// DrawWindow returns at once.
 void AimAssist::OnDrawUI(bool p_HasFocus) {
     m_UiHasFocus.store(p_HasFocus);
+    m_ShowAimbotWindow.store(p_HasFocus && m_Ui.m_Tab == UiTab::Aimbot);
 
-    if (m_ShowEspWindow.load()) {
-        DrawEspWindow();
-    }
+    const auto s_Start = std::chrono::steady_clock::now();
+    DrawWindow(p_HasFocus);
+    const auto s_End = std::chrono::steady_clock::now();
+    const float s_Micros = std::chrono::duration<float, std::micro>(s_End - s_Start).count();
 
-    if (m_ShowNudgeWindow.load()) {
-        DrawNudgeWindow();
-    }
+    (p_HasFocus ? m_Ui.m_OpenCost : m_Ui.m_ClosedCost).Record(s_Micros, s_End);
 
-    if (m_ShowAimbotWindow.load()) {
-        DrawAimbotWindow();
-    }
-
+    // The probe window is no longer opened from the UI (m_ShowWindow stays false); its code is kept.
     if (!m_ShowWindow.load()) {
         return;
     }
@@ -2312,7 +2293,7 @@ void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
     m_SkeletonTime = std::chrono::steady_clock::now();
 }
 
-// Render thread, in the BOX ESP window below the box settings.
+// Render thread, in the ESP tab below the box settings.
 void AimAssist::DrawSkeletonControls() {
     ImGui::Separator();
 
@@ -2356,8 +2337,11 @@ void AimAssist::DrawSkeletonControls() {
     }
 
     ImGui::TextDisabled("Also limited by Max distance above. A figure not read for 3 frames is not drawn.");
+}
 
-    if (!s_Enabled || !m_EspEnabled.load()) {
+// Render thread, under the ESP tab's Advanced: the skeleton cost readout.
+void AimAssist::DrawSkeletonStats() {
+    if (!m_SkeletonEnabled.load() || !m_EspEnabled.load()) {
         return;
     }
 

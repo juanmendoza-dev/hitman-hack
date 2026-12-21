@@ -5269,29 +5269,19 @@ AimbotStatus AimAssist::CopyAimbotStatus() {
     return m_AimbotStatus;
 }
 
-// Render thread, the Aimbot tab's basic part. Same readiness rule as the nudge test: the toggle can't be ticked until
-// both names, u_ref and the binding are there, and can always be unticked.
+// Render thread, the Aimbot tab's basic part. Tick and go: the toggle can be ticked whenever the aim key is bound (and
+// always unticked). Ticked, the detour finds the look names and u_ref is sampled; until both are there a press does
+// nothing, and the line under the toggle says what is missing.
 void AimAssist::DrawAimbotControls() {
-    if (ImGui::CollapsingHeader("Look inputs (pick both names and measure u_ref once per session)")) {
-        DrawLookInputs();
-        DrawNameCombo("Horizontal look name", m_HorizontalChoice);
-        DrawNameCombo("Vertical look name", m_VerticalChoice);
-        ImGui::Separator();
-    }
-
     const bool s_IsBound = m_AimKeyBound.load();
 
     if (!s_IsBound) {
         ImGui::TextUnformatted("Aim key binding failed (see log): the aimbot can't run.");
     }
 
-    const int s_Horizontal = m_HorizontalChoice.load();
-    const int s_Vertical = m_VerticalChoice.load();
-    const bool s_IsReady = s_IsBound && FindReadyName(s_Horizontal) && FindReadyName(s_Vertical) &&
-        s_Horizontal != s_Vertical && m_URef.load() > 0.f;
     bool s_IsEnabled = m_AimbotEnabled.load();
 
-    ImGui::BeginDisabled(!s_IsEnabled && !s_IsReady);
+    ImGui::BeginDisabled(!s_IsEnabled && !s_IsBound);
 
     // The nudge test and the aimbot share the look output, so ticking one unticks the other.
     if (ImGui::Checkbox("Aimbot", &s_IsEnabled)) {
@@ -5304,8 +5294,8 @@ void AimAssist::DrawAimbotControls() {
 
     ImGui::EndDisabled();
 
-    if (!s_IsReady && !s_IsEnabled) {
-        ImGui::TextUnformatted("Needs two different look names picked and u_ref measured (Look inputs above).");
+    if (s_IsBound) {
+        DrawAimbotReadiness(s_IsEnabled);
     }
 
     ImGui::TextUnformatted("While ticked: close the panel, then hold right mouse. It locks on the head nearest the");
@@ -5367,8 +5357,74 @@ void AimAssist::DrawAimbotControls() {
     }
 }
 
-// Render thread, under the Aimbot tab's Advanced: key cross-checks, the other sliders, the full status.
+// Render thread, tick and go. Any thread could call it: atomics and ready slots only.
+bool AimAssist::IsAimbotReady() const {
+    const int s_Horizontal = m_HorizontalChoice.load();
+    const int s_Vertical = m_VerticalChoice.load();
+
+    return FindReadyName(s_Horizontal) && FindReadyName(s_Vertical) && s_Horizontal != s_Vertical &&
+        m_AimbotURef.load() > 0.f;
+}
+
+// Render thread, under the Aimbot tickbox (tick and go): what is still missing, in plain words, or where the names and
+// u_ref came from.
+void AimAssist::DrawAimbotReadiness(bool p_IsEnabled) {
+    const ActionName* s_Horizontal = FindReadyName(m_HorizontalChoice.load());
+    const ActionName* s_Vertical = FindReadyName(m_VerticalChoice.load());
+    const float s_URef = m_AimbotURef.load();
+    const uint32_t s_Samples = m_URefSamplesUsed.load();
+
+    if (IsAimbotReady() && s_Horizontal && s_Vertical) {
+        if (m_AimbotURefSource.load() == URefSource::Live) {
+            ImGui::Text(
+                "Ready: look names %s / %s, u_ref %.4g (measured live, %u frames).", s_Horizontal->m_Chars,
+                s_Vertical->m_Chars, s_URef, s_Samples
+            );
+        }
+        else {
+            ImGui::Text(
+                "Ready: look names %s / %s, u_ref %.4g (stored; the live value takes over at %u sideways frames, %u so "
+                "far).", s_Horizontal->m_Chars, s_Vertical->m_Chars, s_URef, c_URefMinSamples, s_Samples
+            );
+        }
+
+        return;
+    }
+
+    if (!p_IsEnabled) {
+        ImGui::TextUnformatted(
+            "Tick it, close the panel (Insert) and hold right mouse. The first time ever, move the mouse sideways a "
+            "little before holding right mouse."
+        );
+    }
+    else if (!s_Horizontal || !s_Vertical) {
+        ImGui::TextUnformatted(
+            "Not ready: close the panel, move the mouse sideways a little, then hold right mouse (look names not seen "
+            "yet)."
+        );
+    }
+    else if (s_Horizontal == s_Vertical) {
+        ImGui::TextUnformatted("Not ready: the two look names picked under Advanced, Look inputs are the same name.");
+    }
+    else {
+        ImGui::Text(
+            "Not ready: close the panel, move the mouse sideways a little, then hold right mouse (u_ref: %u of %u "
+            "sideways frames).", s_Samples, c_URefMinSamples
+        );
+    }
+}
+
+// Render thread, under the Aimbot tab's Advanced: the look-input finder (debugging), key cross-checks, the other
+// sliders, the full status.
 void AimAssist::DrawAimbotAdvanced() {
+    // Tick and go: the aimbot no longer needs these; kept for debugging, the nudge test and the dump.
+    if (ImGui::CollapsingHeader("Look inputs (debugging: Aimbot finds the names and u_ref by itself)")) {
+        DrawLookInputs();
+        DrawNameCombo("Horizontal look name", m_HorizontalChoice);
+        DrawNameCombo("Vertical look name", m_VerticalChoice);
+        ImGui::Separator();
+    }
+
     if (m_AimKeyBound.load()) {
         DrawAimKeyState();
     }
@@ -5442,6 +5498,21 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         s_Cache.m_FileReason
     );
 
+    const float s_URefNow = m_AimbotURef.load();
+    const StoredURef& s_StoredURef = p_Status.m_StoredURef;
+
+    ImGui::TextWrapped(
+        "u_ref now: %s (%s; %u of %u live sideways frames, sampled while Aimbot or Find look inputs is ticked, not while "
+        "right mouse is held)", s_URefNow > 0.f ? FormatMeasured(s_URefNow, "").c_str() : "none",
+        URefSourceName(m_AimbotURefSource.load()), m_URefSamplesUsed.load(), c_URefMinSamples
+    );
+    ImGui::TextWrapped(
+        "Stored u_ref (mods\\AimAssist.ini): %s%s%s; value %s for %s", s_StoredURef.m_FileNote,
+        *s_StoredURef.m_FileReason ? ": " : "", s_StoredURef.m_FileReason,
+        s_StoredURef.m_Value > 0.f ? FormatMeasured(s_StoredURef.m_Value, "").c_str() : "none",
+        s_StoredURef.m_Name.m_Length > 0 ? s_StoredURef.m_Name.m_Chars : "-"
+    );
+
     if (p_Status.m_Phase == AimbotPhase::Idle) {
         return;
     }
@@ -5460,6 +5531,11 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
     ImGui::Text(
         "Gain used: yaw %s, pitch %s deg per unit (%s)", FormatMeasured(s_Result.m_GainYaw, "").c_str(),
         FormatMeasured(s_Result.m_GainPitch, "").c_str(), s_Result.m_GainSource
+    );
+    ImGui::Text(
+        "u_ref this press: %s (%s%s)", FormatMeasured(s_Result.m_URef, "").c_str(),
+        URefSourceName(s_Result.m_URefSource),
+        s_Result.m_URefSource == URefSource::Stored ? ", calibration pulses halved" : ""
     );
     ImGui::TextWrapped(
         "Tracking: %d frames, %d on the head, %d dead-zone changes, first on the head after %s, largest error after "
@@ -5767,6 +5843,11 @@ void AimAssist::FormatStatusLine(char* p_Buffer, size_t p_Size) {
         s_Last = s_HasLast
                      ? m_AimbotReact.m_Entries[static_cast<size_t>(m_AimbotReact.m_Count - 1) % c_ReactLogSize]
                      : ReactEntry {};
+    }
+
+    // Tick and go: before the first press, say what is missing instead of "idle".
+    if (s_Phase == AimbotPhase::Idle && m_AimbotEnabled.load() && !IsAimbotReady()) {
+        s_Message = "not ready: move the mouse sideways a little, then hold right mouse";
     }
 
     char s_LastLock[96] = "no lock yet";

@@ -697,6 +697,7 @@ private:
     void DropStoredURef(const char* p_Note, const char* p_Reason);
     void LoadStoredURef();
     void FlushURefFile();
+    bool IsAimbotReady() const;
     void DrawAimbotReadiness(bool p_IsEnabled);
     bool ReadAimKey();
     AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);

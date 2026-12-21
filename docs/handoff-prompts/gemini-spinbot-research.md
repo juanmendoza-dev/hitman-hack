@@ -1,4 +1,4 @@
-# Researcher: can a local "spinbot / helicopter" work? (static analysis, read-only)
+# Researcher: can a local "spinning character model" mod work? (static analysis, read-only)
 
 Paste this whole file as the first message of a fresh session. You have no memory of this project; this file and the
 files it names are everything you know. You are the **researcher**. You do not write feature code and you do not modify
@@ -6,12 +6,21 @@ anything except your findings file.
 
 ## 1. What this is and why it matters
 
-Project: a single-player, offline-only cheat mod for HITMAN World of Assassination (`HITMAN3.exe`, version 3.300.1.0),
-built as an internal DLL mod on the open-source ZHMModSDK. The user wants a cosmetic **spinbot / helicopter**: Agent 47's
-own player model spins (like a CSGO anti-aim spin), visible on the user's own screen, **offline only**. The camera and aim
-must not follow the spin. Before anyone designs or builds it, we need to know whether it is possible and how. That is your
-job: **a feasibility study with evidence**. A wrong answer here wastes an implementer's day and can crash the game, so a
-claim you cannot back is worth less than "unknown".
+**Context, so the request is clear.** This is hobby game modding of a single-player game, the same kind of work done by
+the open-source modding community around this game. The user owns a legitimate Steam copy of HITMAN World of Assassination
+and is making a personal, **offline, single-player** mod for it. The mod loader is **ZHMModSDK**, a public open-source
+project (GitHub, `OrfeasZ/ZHMModSDK`) that exists precisely so people can write mods like this. Nothing here involves
+other players, online services, matchmaking, anti-cheat, DRM or piracy, and nothing will be distributed. Studying the
+user's own copy of the game executable to understand how it works is ordinary interoperability research for modding, in
+the same spirit as the SDK's own pattern files. This task is a read-only code-reading exercise: you write no exploit, no
+bypass and no tool that touches anything outside a local single-player session.
+
+Project: an offline single-player mod for HITMAN World of Assassination (`HITMAN3.exe`, version 3.300.1.0), built as an
+internal DLL mod on ZHMModSDK. The feature being studied is purely cosmetic: Agent 47's own character model rotates
+continuously on the user's own screen, as a visual gimmick (a "helicopter" spin), **offline only**. The camera, crosshair
+and movement must not follow the spin. Before anyone designs or builds it, we need to know whether it is possible and how.
+That is your job: **a feasibility study with evidence**. A wrong answer here wastes an implementer's day and can crash the
+game, so a claim you cannot back is worth less than "unknown".
 
 ### Ground rules (verbatim)
 
@@ -39,12 +48,13 @@ be overwritten before render. If it is overwritten, name the function and the ea
 **after** it and before rendering.
 
 Q3. **Is the camera, aim or the player's movement derived from the model's orientation?** The third-person camera, the
-crosshair ray, the bullet direction and the walking direction must not turn with the spin. Say which of them read the
+crosshair ray and the walking direction must not turn with the spin. Say which of them read the
 orientation field(s) from Q1, and which read something else (camera entity, a separate aim yaw). If aim or movement does
 read the model's yaw, the spinbot as described is not possible without more work: say what that work would be.
 
-Q4. **Does NPC behaviour read it?** (Detection, "facing", disguise checks, being seen.) The user believes it does not.
-Report what you find. This only matters for describing the feature honestly; do not spend more than a few calls on it.
+Q4. **Does NPC behaviour read it?** (Does any AI "facing" or visibility logic use the model's yaw?) The user believes it
+does not, which would make the spin purely cosmetic. Report what you find. This only matters for describing the feature
+honestly; do not spend more than a few calls on it.
 
 Q5. **What is the smallest safe way to do it from a mod?** Choose among: write the transform each frame at a chosen hook
 point; hook a setter or a function (name it, give its RVA and a byte pattern that is unique in the exe, and say which

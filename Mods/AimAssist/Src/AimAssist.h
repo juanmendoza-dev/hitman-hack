@@ -440,12 +440,33 @@ enum class GainFileOp {
     Remove,
 };
 
+// Where the u_ref the aimbot uses came from (tick and go). Live: the median of 30 or more sideways frames this launch.
+// Stored: the ini's, for the same horizontal look name, until the live median has its 30 frames.
+enum class URefSource : uint32_t {
+    None,
+    Stored,
+    Live,
+};
+
+// Tick and go: u_ref kept in mods\AimAssist.ini ([gain] uref). Game thread (loaded before the frame update starts); a
+// copy goes out with the status. Its own key, so the gain's drops leave it alone.
+struct StoredURef {
+    float m_Value = 0.f; // 0 = nothing stored, or dropped
+    ActionName m_Name; // the horizontal look name it was measured on
+    bool m_FileHasEntry = false; // the ini holds m_Value, or will once m_FileOp is done
+    GainFileOp m_FileOp = GainFileOp::None;
+    std::chrono::steady_clock::time_point m_LastWrite; // when the last write was queued, for the one-a-minute limit
+    const char* m_FileNote = "nothing stored"; // string literal
+    const char* m_FileReason = ""; // string literal
+};
+
 // The last (or current) press, for the window and the dump. Angles in degrees, distances in metres, NaN = not
 // measured.
 struct AimbotResult {
     int m_HorizontalSlot = -1;
     int m_VerticalSlot = -1;
     float m_URef = c_NotMeasured;
+    URefSource m_URefSource = URefSource::None; // a stored one halves the calibration pulses
     AimbotSettings m_Settings;
     int m_Candidates = 0; // at the lock
     float m_LockAngle = c_NotMeasured; // angle between the forward and the head at the lock
@@ -535,6 +556,7 @@ struct AimbotStatus {
     SVector3 m_Head; // the locked target's head point, for the x
     AimbotResult m_Result;
     GainCache m_Cache;
+    StoredURef m_StoredURef;
 };
 
 // One axis's error sign for the oscillation stop (review A1). Bit n of m_Changes: the sign flipped n frames ago.
@@ -662,11 +684,20 @@ private:
 
     DECLARE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId);
     void RecordLookInput(const ActionName& p_Name, float p_Value);
+    void RecordSlotInput(int p_Slot, float p_Value);
+    int FindWatchedSlot(const ActionName& p_Name);
+    int WatchDefaultName(std::atomic<int>& p_Slot, const ActionName& p_Name);
     int FindOrClaimLookSlot(const ActionName& p_Name, bool p_MayClaim);
     const ActionName* FindReadyName(int p_Slot) const;
     void HarvestLookInputs(std::chrono::steady_clock::time_point p_Now, bool p_AimKeyHeld);
     void ChooseDefaultName(int p_Slot, const ActionName& p_Name);
     void AddURefSample(float p_Value);
+    void UpdateAimbotURef(std::chrono::steady_clock::time_point p_Now);
+    void QueueURefSave(float p_Live, const ActionName& p_Name, std::chrono::steady_clock::time_point p_Now);
+    void DropStoredURef(const char* p_Note, const char* p_Reason);
+    void LoadStoredURef();
+    void FlushURefFile();
+    void DrawAimbotReadiness(bool p_IsEnabled);
     bool ReadAimKey();
     AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);
     void DrawAimKeyState();
@@ -795,9 +826,16 @@ private:
     size_t m_URefSampleCount = 0;
     size_t m_URefNextSample = 0;
 
-    // Published by the game thread. 0 = not measured yet.
+    // Published by the game thread. 0 = not measured yet. The live median only: the nudge test uses nothing else.
     std::atomic<float> m_URef = 0.f;
     std::atomic<uint32_t> m_URefSamplesUsed = 0;
+    // Tick and go. What the aimbot uses (UpdateAimbotURef): m_URef once it has 30 frames, else the stored value for the
+    // same horizontal name, else 0.
+    std::atomic<float> m_AimbotURef = 0.f;
+    std::atomic<URefSource> m_AimbotURefSource = URefSource::None;
+    // Slots of the two default look names, cached by the detour while only Aimbot is ticked, -1 = not claimed yet.
+    std::atomic<int> m_DefaultHorizontalSlot = -1;
+    std::atomic<int> m_DefaultVerticalSlot = -1;
 
     // Our own right-mouse action, added with AddBindings. Game thread only: ZInputAction::Digital updates its
     // m_pkMap and m_iSeq.
@@ -871,6 +909,7 @@ private:
     GainCache m_GainCache;
     GainFileOp m_GainFileOp = GainFileOp::None;
     bool m_GainFileHasEntry = false; // the ini holds the cache's entry, or will once m_GainFileOp is done
+    StoredURef m_StoredURef;
     BoneReader m_Bones;
     float m_BoneMicros = 0.f; // time inside TryGetHeadBone this frame
     bool m_AimbotWasEnabled = false;

@@ -146,6 +146,23 @@ namespace {
     constexpr float c_StoredGainMax = 1.f;
     constexpr float c_StoredFovMin = 1.f;
     constexpr float c_StoredFovMax = 170.f;
+    // Tick and go: u_ref in its own line, [gain] uref = u1|<HITMAN3.exe PE timestamp>|<u_ref>|<horizontal look name>.
+    // Not in the gain's line: every gain drop (the scope's FOV stop too) deletes that one, and u_ref doesn't depend on
+    // the gain.
+    constexpr char c_URefKey[] = "uref";
+    constexpr std::string_view c_URefFormat = "u1";
+    constexpr size_t c_URefFields = 4;
+    // Load and save bounds, in the look name's units per frame. The one u_ref on record is 30 (2026-12-16, about 165
+    // fps). Under 0.5, a halved pulse (0.25 u_ref for 6 frames at |g| 0.058) turns under the 0.05 deg "not consumed"
+    // floor, so it couldn't calibrate anyway. Over 120 (4x the record: the same hand at about 40 fps), a halved pulse
+    // would turn over 1.9 deg a frame at the recorded gain, twice a normal pulse.
+    constexpr float c_StoredURefMin = 0.5f;
+    constexpr float c_StoredURefMax = 120.f;
+    // The live median is written when it is more than 5% off the value last written, and at most once a minute.
+    constexpr float c_URefSaveChange = 0.05f;
+    constexpr auto c_URefMinWriteGap = std::chrono::seconds(60);
+    // A calibrating press on a stored u_ref (the live median has no 30 frames yet) sends pulses this much smaller.
+    constexpr float c_StoredURefPulseFactor = 0.5f;
     // Review A2: a shot kicks the camera (recoil), which the tracking checks would read as a wrong gain. For 0.3 s after
     // the last frame the game's shoot action read held, the turned-away and oscillation counts and the camera-jump
     // forward check are off; progress windows that touch the first 1 s give no verdict (scratch model: a recovery up to
@@ -295,6 +312,11 @@ namespace {
             std::memcmp(p_Left.m_Chars, p_Right.m_Chars, p_Left.m_Length) == 0;
     }
 
+    // Tick and go: what the detour compares a call's name with while only Aimbot is ticked. Both views are literals, so
+    // data() ends in a NUL.
+    const ActionName c_DefaultHorizontalAction = CopyActionName(c_DefaultHorizontalName.data());
+    const ActionName c_DefaultVerticalAction = CopyActionName(c_DefaultVerticalName.data());
+
     // Gain persist. Why a gain can't go to or come from the ini, nullptr = it can. The same bounds both ways.
     const char* FindStoredGainProblem(float p_Yaw, float p_Pitch, float p_FovDeg) {
         for (const float s_Gain : { p_Yaw, p_Pitch }) {
@@ -378,6 +400,68 @@ namespace {
         p_Out.m_Horizontal = s_Fields[5];
         p_Out.m_Vertical = s_Fields[6];
         return nullptr;
+    }
+
+    // Tick and go. Why a u_ref can't go to or come from the ini, nullptr = it can. The same bounds both ways.
+    const char* FindStoredURefProblem(float p_URef) {
+        return p_URef >= c_StoredURefMin && p_URef <= c_StoredURefMax ? nullptr
+                                                                       : "u_ref not finite or out of range (0.5 to 120)";
+    }
+
+    struct StoredURefLine {
+        uint32_t m_PeTimestamp = 0;
+        float m_Value = c_NotMeasured;
+        std::string_view m_Name;
+    };
+
+    // Tick and go: the ini line into its fields (views into p_Line), the way ParseStoredGain reads the gain's. Why it
+    // can't be read, nullptr = it was. FindStoredURefProblem and IsStorableName check the values.
+    const char* ParseStoredURef(std::string_view p_Line, StoredURefLine& p_Out) {
+        std::array<std::string_view, c_URefFields> s_Fields;
+        size_t s_Count = 0;
+        size_t s_Start = 0;
+
+        while (true) {
+            if (s_Count == s_Fields.size()) {
+                return "unreadable line (too many fields)";
+            }
+
+            const size_t s_Bar = p_Line.find('|', s_Start);
+            s_Fields[s_Count++] = p_Line.substr(s_Start, s_Bar == std::string_view::npos ? s_Bar : s_Bar - s_Start);
+
+            if (s_Bar == std::string_view::npos) {
+                break;
+            }
+
+            s_Start = s_Bar + 1;
+        }
+
+        if (s_Fields[0] != c_URefFormat) {
+            return "written by another version of the mod";
+        }
+
+        if (s_Count != c_URefFields) {
+            return "unreadable line (too few fields)";
+        }
+
+        const std::string_view s_Build = s_Fields[1];
+        const char* s_BuildEnd = s_Build.data() + s_Build.size();
+        const auto [s_BuildStop, s_BuildError] = std::from_chars(s_Build.data(), s_BuildEnd, p_Out.m_PeTimestamp, 16);
+
+        if (s_BuildError != std::errc() || s_BuildStop != s_BuildEnd || !ReadWholeFloat(s_Fields[2], p_Out.m_Value)) {
+            return "unreadable line (a number doesn't read)";
+        }
+
+        p_Out.m_Name = s_Fields[3];
+        return nullptr;
+    }
+
+    const char* URefSourceName(URefSource p_Source) {
+        switch (p_Source) {
+            case URefSource::Stored: return "stored";
+            case URefSource::Live: return "measured live";
+            default: return "none";
+        }
     }
 
     // NaN never replaces the stored value: the comparison is false.
@@ -2042,6 +2126,7 @@ void AimAssist::OnEngineInitialized() {
         m_Bones.IsRightBuild() ? "the build the bone offsets are for" : "not 0x6B128685, head bone off (foot + height)"
     );
     LoadStoredGain();
+    LoadStoredURef();
 
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
@@ -2804,8 +2889,9 @@ void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now, b
     const int s_HorizontalSlot = m_HorizontalChoice.load();
     const int s_VerticalSlot = m_VerticalChoice.load();
     // Frozen while the nudge test is on, so u_ref can't change under a nudge or pick up fast aiming moves, and while
-    // right mouse is held (review F1).
-    const bool s_SampleURef = m_FindLookInputs.load() && !m_NudgeEnabled.load() && !p_AimKeyHeld;
+    // right mouse is held (review F1). Tick and go: also sampled while Aimbot is ticked, from the user's own moves.
+    const bool s_SampleURef =
+        (m_FindLookInputs.load() || m_AimbotEnabled.load()) && !m_NudgeEnabled.load() && !p_AimKeyHeld;
     float s_HorizontalPeak = 0.f;
     float s_VerticalPeak = 0.f;
 
@@ -2861,6 +2947,8 @@ void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now, b
     if (s_SampleURef && s_HorizontalPeak > 0.f && s_HorizontalPeak > c_URefDominance * s_VerticalPeak) {
         AddURefSample(s_HorizontalPeak);
     }
+
+    UpdateAimbotURef(p_Now);
 }
 
 // Game thread. Picks the two eIAKBMLook* names the first time they are seen, unless a name was picked already.
@@ -2888,6 +2976,79 @@ void AimAssist::AddURefSample(float p_Value) {
 
     m_URefSamplesUsed.store(static_cast<uint32_t>(m_URefSampleCount));
     m_URef.store(m_URefSampleCount >= c_URefMinSamples ? *s_Middle : 0.f);
+}
+
+// Game thread, every frame after the harvest (tick and go). Publishes the u_ref the aimbot uses: the live median once
+// it has its 30 frames, else the stored one if it was measured on the chosen horizontal name, else none. A live median
+// is also queued for the ini when it is more than 5% off the value last written (QueueURefSave).
+void AimAssist::UpdateAimbotURef(std::chrono::steady_clock::time_point p_Now) {
+    const ActionName* s_Horizontal = FindReadyName(m_HorizontalChoice.load());
+    const float s_Live = m_URef.load();
+
+    if (s_Horizontal && s_Live > 0.f) {
+        m_AimbotURef.store(s_Live);
+        m_AimbotURefSource.store(URefSource::Live);
+        QueueURefSave(s_Live, *s_Horizontal, p_Now);
+        return;
+    }
+
+    const bool s_UseStored =
+        s_Horizontal && m_StoredURef.m_Value > 0.f && IsSameName(m_StoredURef.m_Name, *s_Horizontal);
+
+    m_AimbotURef.store(s_UseStored ? m_StoredURef.m_Value : 0.f);
+    m_AimbotURefSource.store(s_UseStored ? URefSource::Stored : URefSource::None);
+}
+
+// Game thread. Compared with the value last written, not last frame's median, so a median that wobbles by a unit
+// doesn't write; and at most one queued write a minute, so a session writes at most once a minute however it moves.
+// The write itself waits until no press runs (UpdateAimbot).
+void AimAssist::QueueURefSave(float p_Live, const ActionName& p_Name, std::chrono::steady_clock::time_point p_Now) {
+    StoredURef& s_Stored = m_StoredURef;
+
+    if (s_Stored.m_Value > 0.f && IsSameName(s_Stored.m_Name, p_Name) &&
+        std::fabs(p_Live - s_Stored.m_Value) <= c_URefSaveChange * s_Stored.m_Value) {
+        return;
+    }
+
+    if (s_Stored.m_LastWrite != std::chrono::steady_clock::time_point {} &&
+        p_Now - s_Stored.m_LastWrite < c_URefMinWriteGap) {
+        return;
+    }
+
+    s_Stored.m_LastWrite = p_Now;
+
+    const char* s_Problem = m_Bones.PeTimestamp() == 0 ? "game build unknown" : FindStoredURefProblem(p_Live);
+
+    if (!s_Problem && !IsStorableName(p_Name.View())) {
+        s_Problem = "the look name can't be stored";
+    }
+
+    // The live median is the one in use either way; a stored value it replaced must not come back next launch.
+    if (s_Problem) {
+        DropStoredURef("not saved", s_Problem);
+        return;
+    }
+
+    s_Stored.m_Value = p_Live;
+    s_Stored.m_Name = p_Name;
+    s_Stored.m_FileHasEntry = true;
+    s_Stored.m_FileOp = GainFileOp::Save;
+    s_Stored.m_FileNote = "the live median (written when no press runs)";
+    s_Stored.m_FileReason = "";
+}
+
+// Game thread. The stored value stops being used, and its line is deleted if the ini holds one.
+void AimAssist::DropStoredURef(const char* p_Note, const char* p_Reason) {
+    StoredURef& s_Stored = m_StoredURef;
+
+    s_Stored.m_Value = 0.f;
+    s_Stored.m_FileNote = p_Note;
+    s_Stored.m_FileReason = p_Reason;
+
+    if (s_Stored.m_FileHasEntry) {
+        s_Stored.m_FileHasEntry = false;
+        s_Stored.m_FileOp = GainFileOp::Remove;
+    }
 }
 
 // Game thread. Reads our right-mouse action while the nudge test or the aimbot is on, while their windows are open so
@@ -3751,8 +3912,12 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     const bool s_InPress = s_WasActive || IsAimbotActive(m_Aimbot.m_Status.m_Phase);
 
     // Gain persist: the ini is written at most once per accepted measurement or drop, the frame after the press.
+    // Tick and go: a u_ref write waits for a frame with no gain write, so one frame never rewrites the file twice.
     if (!s_InPress && m_GainFileOp != GainFileOp::None) {
         FlushGainFile();
+    }
+    else if (!s_InPress && m_StoredURef.m_FileOp != GainFileOp::None) {
+        FlushURefFile();
     }
 
     if (s_InPress) {
@@ -3781,7 +3946,8 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
 void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     const int s_Horizontal = m_HorizontalChoice.load();
     const int s_Vertical = m_VerticalChoice.load();
-    const float s_URef = m_URef.load();
+    const float s_URef = m_AimbotURef.load();
+    const URefSource s_URefSource = m_AimbotURefSource.load();
     const char* s_CameraProblem = "";
     const std::optional<CameraPose> s_Pose = ReadCameraPose(s_CameraProblem);
 
@@ -3798,18 +3964,23 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     AimbotStatus& s_Status = m_Aimbot.m_Status;
     AimbotResult& s_Result = s_Status.m_Result;
     const char* s_Problem = nullptr;
+    const char* s_Detail = "";
 
+    // Tick and go: nothing is sent until the names and u_ref are there, and the message says what to do.
     if (!FindReadyName(s_Horizontal) || !FindReadyName(s_Vertical)) {
-        s_Problem = "can't start: pick both look names";
+        s_Problem = "not ready: move the mouse sideways a little, then hold right mouse";
+        s_Detail = "look names not seen yet";
     }
     else if (s_Horizontal == s_Vertical) {
         s_Problem = "can't start: pick two different look names";
     }
     else if (!(s_URef > 0.f) || !std::isfinite(s_URef)) {
-        s_Problem = "can't start: u_ref not measured";
+        s_Problem = "not ready: move the mouse sideways a little, then hold right mouse";
+        s_Detail = "u_ref not measured yet (30 sideways frames)";
     }
     else if (!s_Pose) {
         s_Problem = "can't start: camera not usable";
+        s_Detail = s_CameraProblem;
     }
     else if (!ReadPlayerSpatial()) {
         s_Problem = "can't start: no player";
@@ -3818,7 +3989,7 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     if (s_Problem) {
         s_Status.m_Phase = AimbotPhase::Stopped;
         s_Status.m_Message = s_Problem;
-        s_Status.m_Detail = s_Pose ? "" : s_CameraProblem;
+        s_Status.m_Detail = s_Detail;
         return;
     }
 
@@ -3827,6 +3998,7 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     s_Result.m_HorizontalSlot = s_Horizontal;
     s_Result.m_VerticalSlot = s_Vertical;
     s_Result.m_URef = s_URef;
+    s_Result.m_URefSource = s_URefSource;
     // Keyed on the names, not the slot indices (GainCache). A ready slot's name never changes.
     const ActionName* s_HorizontalName = FindReadyName(s_Horizontal);
     const ActionName* s_VerticalName = FindReadyName(s_Vertical);
@@ -4909,6 +5081,78 @@ void AimAssist::LoadStoredGain() {
     );
 }
 
+// OnEngineInitialized, once, after LoadStoredGain and before the frame update is registered. Same rules as the gain: a
+// line that fails any check is ignored and deleted, one that can't be checked (build unknown) is ignored and left.
+void AimAssist::LoadStoredURef() {
+    StoredURef& s_Stored = m_StoredURef;
+    const ZString s_Setting = GetSetting(c_GainSection, c_URefKey, "");
+    const std::string s_Line(s_Setting.ToStringView());
+
+    if (s_Line.empty()) {
+        Logger::Info("[AimAssist] stored u_ref: none in the ini, measured from the first sideways mouse moves");
+        return;
+    }
+
+    if (m_Bones.PeTimestamp() == 0) {
+        s_Stored.m_FileNote = "ignored at startup";
+        s_Stored.m_FileReason = "game build unknown (HITMAN3.exe PE timestamp not read)";
+        Logger::Info("[AimAssist] stored u_ref: ignored, game build unknown (PE timestamp not read)");
+        return;
+    }
+
+    StoredURefLine s_Parsed;
+    const char* s_Problem = ParseStoredURef(s_Line, s_Parsed);
+
+    if (!s_Problem && s_Parsed.m_PeTimestamp != m_Bones.PeTimestamp()) {
+        s_Problem = "saved under another game build";
+    }
+
+    if (!s_Problem) {
+        s_Problem = FindStoredURefProblem(s_Parsed.m_Value);
+    }
+
+    if (!s_Problem && !IsStorableName(s_Parsed.m_Name)) {
+        s_Problem = "the look name is unreadable";
+    }
+
+    if (s_Problem) {
+        s_Stored.m_FileNote = "ignored and deleted at startup";
+        s_Stored.m_FileReason = s_Problem;
+        RemoveSetting(c_GainSection, c_URefKey);
+        Logger::Info("[AimAssist] stored u_ref: ignored and deleted, {} (line: {})", s_Problem, s_Line);
+        return;
+    }
+
+    // CopyActionName reads up to a NUL: the view into s_Line has none.
+    const std::string s_Name(s_Parsed.m_Name);
+
+    s_Stored.m_Value = s_Parsed.m_Value;
+    s_Stored.m_Name = CopyActionName(s_Name.c_str());
+    s_Stored.m_FileHasEntry = true;
+    s_Stored.m_FileNote = "loaded at startup";
+    Logger::Info("[AimAssist] stored u_ref: loaded, {:.6g} for {}", s_Parsed.m_Value, s_Name);
+}
+
+// Game thread, once no press runs and a u_ref write is due: one SetSetting or RemoveSetting.
+void AimAssist::FlushURefFile() {
+    StoredURef& s_Stored = m_StoredURef;
+    const GainFileOp s_Op = std::exchange(s_Stored.m_FileOp, GainFileOp::None);
+
+    if (s_Op == GainFileOp::Save) {
+        const std::string s_Line = std::format(
+            "{}|{:08X}|{:.9g}|{}", c_URefFormat, m_Bones.PeTimestamp(), s_Stored.m_Value, s_Stored.m_Name.View()
+        );
+
+        SetSetting(c_GainSection, c_URefKey, s_Line);
+        s_Stored.m_FileNote = "the live median (saved)";
+        Logger::Info("[AimAssist] stored u_ref: saved, {}", s_Line);
+    }
+    else if (s_Op == GainFileOp::Remove) {
+        RemoveSetting(c_GainSection, c_URefKey);
+        Logger::Info("[AimAssist] stored u_ref: deleted from the ini (if it was there)");
+    }
+}
+
 // Game thread, once no press runs and an ini write is due: one SetSetting or RemoveSetting, each a whole-file rewrite.
 void AimAssist::FlushGainFile() {
     const GainFileOp s_Op = std::exchange(m_GainFileOp, GainFileOp::None);
@@ -4938,6 +5182,7 @@ void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_cloc
     std::scoped_lock s_Lock(m_AimbotMutex);
     m_AimbotStatus = m_Aimbot.m_Status;
     m_AimbotStatus.m_Cache = m_GainCache;
+    m_AimbotStatus.m_StoredURef = m_StoredURef;
     m_AimbotReact = m_ReactLog;
 
     if (p_AppendTrace) {
@@ -5259,9 +5504,17 @@ void AimAssist::LogAimbot() {
         s_Result.m_ActorPasses, s_Result.m_ActorsInRange
     );
     Logger::Info(
-        "[AimAssist] names {} / {}, u_ref {}, {:.3f} s since the press",
+        "[AimAssist] names {} / {}, u_ref {} ({}), {:.3f} s since the press",
         s_Horizontal ? s_Horizontal->View() : std::string_view("-"),
-        s_Vertical ? s_Vertical->View() : std::string_view("-"), FormatMeasured(s_Result.m_URef, ""), s_Result.m_Seconds
+        s_Vertical ? s_Vertical->View() : std::string_view("-"), FormatMeasured(s_Result.m_URef, ""),
+        URefSourceName(s_Result.m_URefSource), s_Result.m_Seconds
+    );
+    Logger::Info(
+        "[AimAssist] u_ref now: {:.4g} ({}, {} live sideways frames); stored u_ref (mods\\AimAssist.ini): {}{}{}, {:.4g} "
+        "for {}",
+        m_AimbotURef.load(), URefSourceName(m_AimbotURefSource.load()), m_URefSamplesUsed.load(),
+        s_Status.m_StoredURef.m_FileNote, *s_Status.m_StoredURef.m_FileReason ? ": " : "",
+        s_Status.m_StoredURef.m_FileReason, s_Status.m_StoredURef.m_Value, s_Status.m_StoredURef.m_Name.View()
     );
     Logger::Info(
         "[AimAssist] lock: {} candidates in the cone, target {} from 47, {} off the crosshair",

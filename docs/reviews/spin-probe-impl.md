@@ -10,6 +10,7 @@ commits only, not pushed:
 | `3536ebc6` | the checkbox under ESP > Advanced |
 | `168411f3` | rig check (parent `-1`) at tick and on disguise change |
 | `3c6d9b3d` | 47's job moved into its own function so every other entity tail-jumps to the original |
+| `2e872faf` | first-tick setup timed and logged; `block+0x40` read only where the game reads it; stale records dropped on tick |
 
 Files: new `Mods/AimAssist/Src/SpinProbe.h` and `SpinProbe.cpp`. Three lines each in `AimAssist.cpp` (include, `Start`,
 `Stop`) and `Ui.cpp` (include, separator, `DrawControls`). No CMake change, because `Mods/AimAssist/CMakeLists.txt`
@@ -65,7 +66,7 @@ raw size `0x1b62800`). File SHA-256 `2856380E…DF24F8F`, PE timestamp `0x6B1286
 The pause flag RVA `0x31977d0` lies in `.data` (VA `0x22ac000`, size `0x2564b88`).
 
 In game, the first tick repeats the scan over the live `.text` and logs both counts and the RVA it found. It installs
-nothing unless both counts are exactly 1 (`CreateHooks`, SpinProbe.cpp ~line 280).
+nothing unless both counts are exactly 1 (`CreateHooks`, SpinProbe.cpp line 274).
 
 ## How it works
 
@@ -82,6 +83,10 @@ nothing unless both counts are exactly 1 (`CreateHooks`, SpinProbe.cpp ~line 280
 
   If a pattern is missing or ambiguous, or a MinHook call fails, nothing is enabled. The status line says why, and the
   checkbox is greyed out.
+  This setup is one-off work on the render thread (the UI callback that ticked the box): two byte-by-byte scans of
+  about 28 MB of `.text`, then MinHook suspending every thread to patch. Expect one short freeze on the first tick
+  only, probably tens of milliseconds. It is logged as `[SpinProbe] setup took X ms`. This is the only place the probe
+  logs or allocates on the render thread, and it is not in the detours.
 - **Untick:** `MH_QueueDisableHook` ×2 and `MH_ApplyQueued`. The target entity is cleared.
 - **Tick again:** re-enables the existing hooks. `MH_RemoveHook` and `MH_Uninitialize` are never called.
 - **Box not saved:** it is off on every launch, so a crash can't re-arm it at startup.
@@ -123,7 +128,9 @@ nothing unless both counts are exactly 1 (`CreateHooks`, SpinProbe.cpp ~line 280
   - thread id, job serial, call index, `nBoneCount` (`r8d`), and `r9` as a number;
   - whether `pPose` equals `[entity+0x228]` / `[entity+0x230]` (compared, never followed);
   - whether `[job+0x10]` was non-null;
-  - `pPose->m_nCount` (`+0x10`), `m_bHasTail` (`+0x18`), `pTransformBlock+0x40`;
+  - `pPose->m_nCount` (`+0x10`), `m_bHasTail` (`+0x18`);
+  - `pTransformBlock+0x40`, read only when `pPose` is non-null and `m_nCount > 0`. The game returns before it loads slot
+    7 when either fails (`0xe72eff`, `0xe72f0c`), so the probe reads nothing the game doesn't;
   - bone 0's rotation and translation (8 floats from `m_pTransforms[0]`), read only when `pPose`, `m_pTransforms` and
     `m_nCount > 0` all check out.
 
@@ -143,6 +150,8 @@ nothing unless both counts are exactly 1 (`CreateHooks`, SpinProbe.cpp ~line 280
   paused and in menus too. At about two records a frame the ring stays near empty. It fills only if the game thread
   stops updating while 47 keeps being skinned.
 - **Records logged:** the first 5 records after a tick, then at most one a second.
+- **Stale records:** a 47 job that ends after the untick drain can leave records in the ring. They are discarded at
+  the next tick, before the `ticked` line.
 - **State line:** once a second, and immediately whenever the pause flag, loading stage, player presence, player
   pointer, `+0xC0` or `+0xD0` changes. Each state line is followed by a records line with totals since the last line.
 - **Box off:** the frame update is one relaxed atomic load and a return.
@@ -153,7 +162,9 @@ nothing unless both counts are exactly 1 (`CreateHooks`, SpinProbe.cpp ~line 280
   The player (`SDK()->GetLocalPlayer()`) is looked up **only while the loading stage is `ScenePlaying` (8)**, so
   nothing is queried mid-load. Then `[player+0xC0]` and `[player+0xD0]` are read from the live `ZHitman5`.
 - **Rig check, claim 1** (on tick, and whenever `[player+0xC0]` changes): it uses BoneRead.cpp's NPC chain, applied to
-  the player, because `ZHitman5` is a `ZHM5BaseCharacter`:
+  the player, because `ZHitman5` is a `ZHM5BaseCharacter`. **[INFERRED] for the player.** The chain was established
+  and tested on NPCs only. `bonememprobe3`'s BoneProbe.cpp uses the same offsets (parents at `+0x78/+0x80`) and never
+  reads the player. The vtable checks at each step make a wrong guess fail safe: the check logs `skipped`.
   1. `player+0x90` → morpheme interface → `-0x88` → both vtables checked.
   2. `+0xE0` → bone data, with its vtable checked.
   3. `+0xB0` → bone count (1 to 400).
@@ -184,6 +195,8 @@ nothing unless both counts are exactly 1 (`CreateHooks`, SpinProbe.cpp ~line 280
 | Ring push + pop pair alone | 12.1 |
 | Ring full: failed push + drop count | 6.3 |
 
+- **First tick only:** a one-time freeze for the scan and hook creation, logged as `setup took X ms`. Not measured
+  off-game; the user's log will show it.
 - **Box ticked:** every skinned entity pays about +0.6 ns in the inner detour, twice, plus about 1 ns in the outer (a
   relaxed load, one compare, a tail jump; not timed separately). 47's job alone pays about 16 ns × 2 a frame.
 - **Box off:** the hooks are disabled (the game's original bytes are back), so the cost is zero.
@@ -192,15 +205,15 @@ nothing unless both counts are exactly 1 (`CreateHooks`, SpinProbe.cpp ~line 280
 
 ## Self-check
 
-Line numbers are for `SpinProbe.cpp` at `3c6d9b3d` unless marked `.h`.
+Line numbers are for `SpinProbe.cpp` at `2e872faf` unless marked `.h`.
 
 | Check | Answer | Where |
 |---|---|---|
-| Null checks on every pointer the render-side code dereferences | **Yes.** `job` checked before `[job]` (203); `[job+0x10]` only after `job` matched (192); `pPose` (130), `m_pTransforms` and `m_nCount > 0` (147), block (157); `t_Entity` is non-zero by construction before `+0x228/+0x230` (134, 138; set only from a matched non-zero target). All inside `__try` (124). | 124–167, 188–207 |
-| No pointer kept across frames except as a compare-only integer | **Yes.** `g_TargetEntity` (atomic, compared at 203, never dereferenced on the render side); `Record::m_Rig` is a number, only compared on the game thread. `t_Entity` and `t_PrevEntry` live only for one job (scope guard). Game-thread `m_Player` is re-read every frame and dropped. | 55, 188–207, `.h` 22 |
-| No allocation, lock, file or log call on the render side | **Yes.** The detours and `Capture`: stack POD, `GetCurrentThreadId`, lock-free `TryPush` (CAS only), relaxed atomics. `Logger`, `std::string` and `g_HookMutex` are used only by the UI tick handler, the game thread and `Stop`. | 171–219, `.h` 53–90 |
-| The original is called with identical arguments on every path, early-outs included | **Yes.** Outer: `g_OrigOuter(p_Job)` on both paths (195, 207). Inner: all seven slots forwarded on both paths (215, 219); the DLL's disassembly shows both as `jmp r10` with the stack slots untouched. | 195–219 |
-| Hooks disabled with the box off | **Yes.** Not created until the first tick; `MH_QueueDisableHook` + `MH_ApplyQueued` on untick and in `Stop`. | 355, 375, 803 |
+| Null checks on every pointer the render-side code dereferences | **Yes.** `job` checked before `[job]` (206); `[job+0x10]` only after `job` matched (195); `pPose` (130), `m_pTransforms` and `m_nCount > 0` (147), block only when `m_nCount > 0` and non-null (158); `t_Entity` is non-zero by construction before `+0x228/+0x230` (134, 138; set only from a matched non-zero target). All inside `__try` (125). | 124–170, 191–210 |
+| No pointer kept across frames except as a compare-only integer | **Yes.** `g_TargetEntity` (atomic, line 83, compared at 206, never dereferenced on the render side); `Record::m_Rig` is a number, only compared on the game thread. `t_Entity` and `t_PrevEntry` live only for one job (scope guard). Game-thread `m_Player` is re-read every frame and dropped. | 83, 191–210, `.h` 22 |
+| No allocation, lock, file or log call in the detours and everything they call | **Yes.** The detours and `Capture`: stack POD, `GetCurrentThreadId`, lock-free `TryPush` (CAS only), relaxed atomics. `Logger`, `std::string` and `g_HookMutex` are used only by the game thread, `Stop`, and the one-off first-tick setup in the UI callback (render thread, once, not in a detour; see "Hooks"). | 174–222, `.h` 53–90 |
+| The original is called with identical arguments on every path, early-outs included | **Yes.** Outer: `g_OrigOuter(p_Job)` on both paths (198, 210). Inner: all seven slots forwarded on both paths (218, 222); the DLL's disassembly shows both as `jmp r10` with the stack slots untouched. | 198–222 |
+| Hooks disabled with the box off | **Yes.** Not created until the first tick; `MH_QueueDisableHook` + `MH_ApplyQueued` on untick and in `Stop`. | 357, 378, 821 |
 | No writes to game memory | **Yes, none.** The only writes are to our own statics, `thread_local`s, the ring, and stack records. MinHook writes the two function prologues when enabling and restores them when disabling; that is the hook itself. | — |
 | Files touched within scope | **Yes.** `SpinProbe.cpp`/`.h` (new), `AimAssist.cpp` (+3 lines: include, Start, Stop), `Ui.cpp` (+3 lines). No CMake edit needed (glob). | `git diff --stat ready..spinprobe` |
 
@@ -210,7 +223,7 @@ Search the log for **`[SpinProbe]`**.
 
 | Claim | Lines to read | Confirmed when |
 |---|---|---|
-| **C1** player entity is the job's entity, once a frame | `state (…)`: `+0xC0`, `+0xD0`, `equal`, `47 jobs N over F frames` | `equal true`, and N about the same as F while playing. N = 0 while ticked and playing is a finding: the filter misses 47. A `changed, linked entity` line should appear on a disguise change only. |
+| **C1** player entity is the job's entity, once a frame | `state (…)`: `+0xC0`, `+0xD0`, `equal`, `47 jobs N over F frames` | `equal true`, and N about the same as F while playing. F counts `eUpdateAlways` ticks, which keep running while paused and in menus, so compare N with F only on lines logged during play. N = 0 while ticked and playing is a finding: the filter misses 47. A `changed, linked entity` line should appear on a disguise change only. |
 | **C2** at most two calls per job: call 0 current, call 1 previous | `records:` line: `call 0: a (pose==[e+0x228] b)`, `call 1: c (pose==[e+0x230] d, without prev entry e)`, `call 2+: f` | a = b, c = d, e = 0, f = 0 |
 | **C3** bone 0 identity-like, the only parent `-1` | `records:` line: `bone 0 read X, identity-like Y`; `record:` lines: rot/pos values; `rig check:` line | Y = X; rot about (0,0,0,±1); pos in metres; `1 with parent -1 at [0]`; and `same` on the state line |
 | **C4** tail flag and count | `records:` line: `tail set`, `m_nCount==nBoneCount`; `record:` lines: `m_bHasTail`, `m_nCount` | values reported only; the tail size cannot be checked from outside |
@@ -234,16 +247,18 @@ Agent 0 handles the install. Once AimAssist with the probe is in place:
 1. Start HITMAN 3 offline and load any single-player mission (for example Paris from the start). Wait until you can
    move 47.
 2. Press **Insert** to open the AimAssist window. Go to the **ESP** tab, open **Advanced**, and tick
-   **Spin probe (log only)**. The text next to it should say "on: logging…". If it says "unavailable…", stop and send
-   the log.
+   **Spin probe (log only)**. The game may freeze for a moment the first time you tick it. That is the one-time setup
+   and expected; it should not happen again. The text next to it should then say "on: logging…". If it says
+   "unavailable…", stop and send the log.
 3. Press **Insert** to close the window. Play normally for **30 seconds**: walk, run, crouch, turn the camera.
    Nothing should look or feel different. Note any stutter or frame drop, and when.
 4. Pause with **Esc**, wait 5 seconds, then resume.
 5. From the pause menu, go to the **main menu** (exit the mission), wait 5 seconds, then load the mission again.
    Wait until you can move 47.
 6. **Change disguise**: knock out or find a disguise and take it. Play 10 seconds.
-7. If it's easy: trigger a short cutscene, or hold **Instinct** (Ctrl by default) for a few seconds.
-8. **Quick save** (F5 by default), play 5 seconds, **quick load** (F9 by default), play 10 seconds.
+7. If it's easy: trigger a short cutscene, or hold your **Instinct** key for a few seconds.
+8. **Save** (your quick-save key, or Esc > Save), play 5 seconds, then **load** that save (your quick-load key, or
+   Esc > Load), and play 10 seconds.
 9. Open the AimAssist window again and untick **Spin probe (log only)**.
 10. Close the game normally.
 11. Open `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\ZHMModLoader.log`. Copy every line containing

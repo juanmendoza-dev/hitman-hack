@@ -4191,7 +4191,12 @@ bool AimAssist::LockTarget(
     s_Status.m_Phase = AimbotPhase::Calibrating;
     s_Status.m_Message = "measuring the look gain";
     m_Aimbot.m_WideCone = true;
-    BeginCalibrationRun(m_Aimbot.m_Calibration, p_Pose, s_Result.m_URef);
+    // Tick and go guard: a stored u_ref no live median has confirmed yet (another fps, mouse or sensitivity, or an
+    // edited file) may be too big, and before the gain is known nothing bounds a pulse in degrees; the 2 deg pulse stop
+    // sees a turn only after the lag. Half-size pulses halve that overshoot. Tracking doesn't use u_ref.
+    const float s_PulseURef =
+        s_Result.m_URefSource == URefSource::Stored ? c_StoredURefPulseFactor * s_Result.m_URef : s_Result.m_URef;
+    BeginCalibrationRun(m_Aimbot.m_Calibration, p_Pose, s_PulseURef);
     RestartCalibrationStage(m_Aimbot.m_Calibration, CalibrationStage::Quiet, p_Pose);
     return true;
 }
@@ -4725,6 +4730,12 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
         m_Aimbot.m_ShotDuringCalibration || ShotWithin(p_Frame.m_Now, c_RecoilProgressGrace);
 
     if (s_Step.m_Outcome == CalibrationOutcome::NotConsumed) {
+        // A stored u_ref whose pulse didn't turn the camera isn't trusted again: the press after it waits for the live
+        // median.
+        if (s_Result.m_URefSource == URefSource::Stored) {
+            DropStoredURef("deleted", "a calibration pulse sized from it didn't turn the camera");
+        }
+
         StopAimbot(
             "stopped: look input not consumed",
             std::isnan(s_Run.m_Yaw.m_Gain)

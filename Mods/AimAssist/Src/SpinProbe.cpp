@@ -152,13 +152,16 @@ namespace SpinProbe {
                         );
                         p_Record.m_Flags |= c_FlagBone0Read;
                     }
-                }
 
-                if (p_Block == 0) {
-                    p_Record.m_Flags |= c_FlagBlockNull;
-                }
-                else {
-                    p_Record.m_Block40 = *reinterpret_cast<const uint8_t*>(p_Block + c_BlockByte);
+                    // The game loads slot 7 only past its own pose-null and count-0 early outs (0xe72eff, 0xe72f0c).
+                    if (p_Record.m_PoseCount > 0) {
+                        if (p_Block == 0) {
+                            p_Record.m_Flags |= c_FlagBlockNull;
+                        }
+                        else {
+                            p_Record.m_Block40 = *reinterpret_cast<const uint8_t*>(p_Block + c_BlockByte);
+                        }
+                    }
                 }
             }
             __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
@@ -379,8 +382,18 @@ namespace SpinProbe {
                 return;
             }
 
-            if (p_Enable && !g_Created && !CreateHooks()) {
-                return;
+            if (p_Enable && !g_Created) {
+                // One-off, on the thread that ticked the box: two scans of .text and creating the hooks.
+                const auto s_SetupStart = std::chrono::steady_clock::now();
+                const bool s_Created = CreateHooks();
+                Logger::Info(
+                    "[SpinProbe] setup took {:.1f} ms (one time, first tick only)",
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s_SetupStart).count()
+                );
+
+                if (!s_Created) {
+                    return;
+                }
             }
 
             if (!g_Created) {
@@ -738,6 +751,11 @@ namespace SpinProbe {
             const GameState s_State = ReadGameState();
 
             if (s_Enabled && !d.m_Active) {
+                // A 47 job that ended after the last untick's drain may have left records; they belong to no session.
+                Record s_Stale;
+
+                while (g_Ring.TryPop(s_Stale)) {}
+
                 d = Drain {};
                 d.m_Active = true;
                 d.m_JobsAtLastLine = g_JobCount.load(std::memory_order_relaxed);

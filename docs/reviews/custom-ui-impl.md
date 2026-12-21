@@ -6,13 +6,14 @@ Spec: `docs/specs/custom-ui.md`. Prompt: `docs/handoff-prompts/agent-1-custom-ui
 - Branch: `ui`, off `aimreact` (`b9167162`). Local only, not pushed.
 - Commits (all signed):
   - `39d2d7a8` sdk patch
-  - `20aa19d8` aimbot panel split
-  - `ded8bc96` esp panel split
-  - `7fa7a21f` the window, wiring and saved settings
+  - `56744d40` aimbot panel split
+  - `3ac35fe5` esp panel split, plus `OnDrawUI` drawing the new window
+  - `6102b926` the window, wiring and saved settings
+  - `94265779` fix: the two Advanced headers had the same ID
 - Only the branch head was built. The middle commits were split out of one working tree and don't build on their own.
 - Build: `BUILD OK`, no warnings from our files.
   - `_build\x64-Release\Mods\AimAssist\AimAssist.dll` (2,313,728 bytes)
-  - `_build\x64-Release\ZHMModSDK\ZHMModSDK.dll` (27,763,200 bytes)
+  - `_build\x64-Release\ZHMModSDK\ZHMModSDK.dll` (27,763,712 bytes)
 - `dumpbin /imports AimAssist.dll` lists `ZHMModSDK.dll` and `kernel32.dll`. kernel32 is there twice, as
   `kernel32.dll` and `KERNEL32.dll`: two import descriptors for the same DLL, one of them from the static CRT. Nothing
   else.
@@ -74,7 +75,7 @@ The keys are handled elsewhere:
   them to `Ui.cpp` would have meant exposing those helpers. See section 5.
 - Layout:
   - Window "HITMAN HACKS", 720 x 480 on first use, centred. Position and size are remembered through the SDK's
-    `imgui.ini`.
+    `imgui.ini` (`Retail\imgui.ini`, set in the `ImGuiRenderer` constructor).
   - `NoCollapse` and no [x]. With the menus hidden, closing or collapsing our window while focus stays on would leave
     the mouse captured with nothing on screen. `ReleaseUIFocus` only flips the flag and skips the DirectInput flush that
     Insert does. So Insert is the only way to close it.
@@ -174,6 +175,8 @@ so the status and the readouts could be watched during play. The new window draw
 - Shown under ESP > Advanced as "UI cost per frame, window open / window closed". The closed figure is the last full
   second the window was closed.
 - **The numbers are not measured yet:** agents don't run the game. The user reads them in test U9 below.
+- The open "largest" includes the settings-file write when a Misc control is let go of. For about a second after any
+  Misc change it spikes, so read U9 without touching Misc first.
 - Expected from the code:
   - Closed: two clock reads and a few adds. No ImGui call, no formatting.
   - Open: the tab's widgets. The Aimbot tab with Advanced open costs the most, because `DrawAimbotStatus` formats
@@ -191,6 +194,8 @@ so the status and the readouts could be watched during play. The new window draw
      the SDK's windows when `hide_sdk_menus` is off.
    - The window uses `SetWindowFontScale` on itself instead. It doesn't rebuild the font atlas, but 1.92 rasterizes
      glyphs once at each new size, which is why the scale only applies on release.
+   - In 1.92.8 `SetWindowFontScale` sits in the obsolete-functions block (`imgui.h:4357`). It is still enabled in this
+     build, as is the one-argument `PushFont(ImFont*)` that the SDK and our old windows use.
 3. **Not all text is cached.**
    - The status line and the time-to-on-target list are rebuilt every 250 ms into fixed `char` buffers with
      `snprintf` (`FormatStatusLine`, `DrawReactLog` with `ReactText`).
@@ -205,6 +210,8 @@ so the status and the readouts could be watched during play. The new window draw
 6. There is no fps in the title bar. It is in the status line, refreshed every 250 ms, so the title never needs
    formatting.
 7. `m_ShowEspWindow` was removed: its only uses were the BOX ESP window and its menu button.
+8. The commit order isn't exactly the one in the prompt: there are no separate skeleton or "Misc and settings"
+   commits. `Ui.cpp` was written in one piece, so the Misc tab and the settings came in with the window commit.
 
 ## 6. Self-check
 
@@ -255,7 +262,7 @@ Not touched: aimbot logic, tracking, calibration, bone read, skeleton pose code,
   already exists.
 - On the code side, the least sure part is the UI scale reaching the two child windows (test U7 checks it).
 
-## 9. In-game test script: custom UI
+## 9. In-game test script: custom UI (build at `94265779`)
 
 Offline, single-player, a Hitman 1 mission (Paris).
 
@@ -318,6 +325,9 @@ Before installing, note the fps with the panel closed, standing on the Paris fas
 
 **U6. Keys.**
 
+- The first F11 press ever shows the SDK's one-time "Warning" window. `mods.ini` has no `shown_ui_toggle_warning` yet,
+  and `hide_sdk_menus` doesn't hide that window: the SDK draws it outside `OnDrawUI`. Tick the box and press Continue.
+  That is expected, not a failure.
 - F11 hides everything, ESP included. F11 again brings it back.
 - With Aimbot ticked, End unticks it, and the status line says panic.
 

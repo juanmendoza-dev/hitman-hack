@@ -1,5 +1,4 @@
 #include "AimAssist.h"
-#include "SpinProbe.h"
 
 #include <algorithm>
 #include <cmath>
@@ -115,8 +114,13 @@ void AimAssist::LoadUiSettings() {
         GetSettingInt(c_UiSection, "tab", static_cast<int64>(UiTab::Aimbot)), static_cast<int64>(UiTab::Aimbot),
         static_cast<int64>(UiTab::Misc)
     ));
+    m_Ui.m_SpinSpeed = ClampFinite(
+        static_cast<float>(GetSettingDouble("spin", "speed", Spin::c_DefaultSpeed)), Spin::c_MinSpeed, Spin::c_MaxSpeed,
+        Spin::c_DefaultSpeed
+    );
+    Spin::SetSpeed(m_Ui.m_SpinSpeed);
     m_Ui.m_Saved = UiSaved { { m_Ui.m_Accent[0], m_Ui.m_Accent[1], m_Ui.m_Accent[2] }, m_Ui.m_Opacity, m_Ui.m_Scale,
-                             m_Ui.m_Tab };
+                             m_Ui.m_Tab, m_Ui.m_SpinSpeed };
 }
 
 // Render thread, once a changed value is let go of. Each SetSetting* rewrites mods/AimAssist.ini, so only the values
@@ -146,6 +150,11 @@ void AimAssist::SaveUiSettings() {
     if (s_Saved.m_Tab != s_Ui.m_Tab) {
         SetSettingInt(c_UiSection, "tab", static_cast<int64>(s_Ui.m_Tab));
         s_Saved.m_Tab = s_Ui.m_Tab;
+    }
+
+    if (s_Saved.m_SpinSpeed != s_Ui.m_SpinSpeed) {
+        SetSettingDouble("spin", "speed", s_Ui.m_SpinSpeed);
+        s_Saved.m_SpinSpeed = s_Ui.m_SpinSpeed;
     }
 
     s_Ui.m_Dirty = false;
@@ -265,8 +274,6 @@ void AimAssist::DrawEspTab() {
         DrawSkeletonStats();
         ImGui::Separator();
         DrawUiCost();
-        ImGui::Separator();
-        SpinProbe::DrawControls();
     }
 }
 
@@ -293,6 +300,19 @@ void AimAssist::DrawUiCost() {
 
 void AimAssist::DrawMiscTab() {
     UiState& s_Ui = m_Ui;
+
+    Spin::DrawCheckbox();
+
+    if (ImGui::SliderFloat(
+        "Spin speed", &s_Ui.m_SpinSpeed, Spin::c_MinSpeed, Spin::c_MaxSpeed, "%.0f deg/s", ImGuiSliderFlags_AlwaysClamp
+    )) {
+        s_Ui.m_SpinSpeed = ClampFinite(s_Ui.m_SpinSpeed, Spin::c_MinSpeed, Spin::c_MaxSpeed, Spin::c_DefaultSpeed);
+        Spin::SetSpeed(s_Ui.m_SpinSpeed);
+        s_Ui.m_Dirty = true;
+    }
+
+    ImGui::Separator();
+
     float s_Accent[3] = { s_Ui.m_Accent[0], s_Ui.m_Accent[1], s_Ui.m_Accent[2] };
 
     if (ImGui::ColorEdit3("Accent colour", s_Accent)) {

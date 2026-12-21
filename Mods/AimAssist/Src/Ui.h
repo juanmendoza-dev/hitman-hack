@@ -4,6 +4,8 @@
 
 #include <imgui.h>
 
+#include "Spin.h"
+
 // The one AimAssist window (spec docs/specs/custom-ui.md). Render thread only.
 enum class UiTab : int {
     Aimbot = 0,
@@ -41,6 +43,7 @@ struct UiSaved {
     float m_Opacity = c_UiDefaultOpacity;
     float m_Scale = c_UiDefaultScale;
     UiTab m_Tab = UiTab::Aimbot;
+    float m_SpinSpeed = Spin::c_DefaultSpeed;
 };
 
 struct UiState {
@@ -50,6 +53,7 @@ struct UiState {
     float m_Opacity = c_UiDefaultOpacity;
     float m_Scale = c_UiDefaultScale; // the slider's value
     float m_AppliedScale = c_UiDefaultScale; // follows m_Scale on release, so the slider doesn't move under the mouse
+    float m_SpinSpeed = Spin::c_DefaultSpeed; // section "spin"
     bool m_Dirty = false; // a saved value changed; written once no widget is held
     UiSaved m_Saved;
 

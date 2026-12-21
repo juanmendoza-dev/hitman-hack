@@ -418,9 +418,9 @@ struct ReactText {
     int m_Count = 0;
 };
 
-// The look gain kept between presses (spec: measured on the first press of a scene). Game thread only; a copy goes out
-// with the status. NaN gains = nothing cached. Keyed on the two look names: slot indices are handed out in the order names first
-// move, so they can differ between launches (FindOrClaimLookSlot).
+// The look gain kept between presses and scenes (gain persist). Game thread only; a copy goes out with the status. NaN
+// gains = nothing cached. Keyed on the two look names: slot indices are handed out in the order names first move, so
+// they can differ between launches (FindOrClaimLookSlot).
 struct GainCache {
     float m_Yaw = c_NotMeasured;
     float m_Pitch = c_NotMeasured;

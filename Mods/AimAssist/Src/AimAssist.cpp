@@ -3595,7 +3595,8 @@ void AimAssist::DrawNudgeMarker(IRenderer* p_Renderer) {
 DEFINE_ZHM_PLUGIN(AimAssist);
 
 // Game thread, every frame update. Mirrors UpdateNudge: stops first; a press only starts with the toggle already on
-// and the SDK UI not focused. A new scene drops the cached gain whether or not the aimbot is on.
+// and the SDK UI not focused. A new scene stops a press but keeps the cached gain: its key (the two look names, the
+// render FOV) is checked again at every press, and the stops still drop it.
 void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     const auto s_CostStart = std::chrono::steady_clock::now();
     const bool s_Enabled = m_AimbotEnabled.load();
@@ -3608,10 +3609,6 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
     m_Aimbot.m_OutputHorizontal = 0.f;
     m_Aimbot.m_OutputVertical = 0.f;
     m_Aimbot.m_IgnoredInput = p_Frame.m_Look.m_IgnoredInput;
-
-    if (p_Frame.m_SceneCleared) {
-        DropCachedGain("dropped: new scene");
-    }
 
     const bool s_WasActive = IsAimbotActive(m_Aimbot.m_Status.m_Phase);
 
@@ -3779,7 +3776,7 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
 
     if (m_Aimbot.m_Status.m_Phase == AimbotPhase::Settling) {
         // Hard lock fix: with a cached gain nothing is measured, so the lock doesn't wait for the aim-in (StepAimIn
-        // keeps what the wait protected). The first press of a scene still waits: the calibration needs it (A6).
+        // keeps what the wait protected). A press with no cached gain still waits: the calibration needs it (A6).
         const bool s_Settled = m_Aimbot.m_Cached ||
             StepAimbotSettleCheck(
                 m_Aimbot.m_Settle, *s_Pose, s_Result.m_CameraToPlayer, s_Result.m_RenderFovDeg,
@@ -4426,8 +4423,8 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
              * s_VerticalName = FindReadyName(s_Result.m_VerticalSlot);
              s_HorizontalName && s_VerticalName) {
         m_GainCache = GainCache {
-            s_Result.m_GainYaw, s_Result.m_GainPitch, *s_HorizontalName, *s_VerticalName, "measured this scene",
-            s_Result.m_RenderFovDeg
+            s_Result.m_GainYaw, s_Result.m_GainPitch, *s_HorizontalName, *s_VerticalName,
+            "measured, kept across scenes", s_Result.m_RenderFovDeg
         };
     }
     else {

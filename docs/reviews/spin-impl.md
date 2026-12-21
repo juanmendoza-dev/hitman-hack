@@ -37,6 +37,10 @@ changed. **Built and tested off-game. Never run in the game, not installed, not 
 - **Flag bit 2** (transform block present and its byte `+0x40` above 0) rewrites the listed bones from the entity's own
   transform (`0xe726a0..0xe72978`). Its effect on a turned pose is untested. Block was null in the probe records looked at.
 
+- **Outer function (`0x11cf7d0`) read to its `ret`:** only the two hooked calls turn a pose into matrices. The rest blanks
+  the matrices of unused bones, and blends and copies the game's own previous pose (`0x11cf920`, `0x11cfa1c`). The spin
+  never writes either pose, so it can't build up there.
+
 ## Off-game tests (`tools/spin`, output in `spin_test_output.txt`)
 
 They map a copy of the exe into memory and call the game's own `0xe71fd0` and `0xe72ee0`, so nothing about the
@@ -67,10 +71,14 @@ convention is assumed.
 - Call 1 (previous pose). It never ran in the probe log. Off-game it uses the previous frame's angle.
 - Smoothness: jobs run on worker threads, so a job may see this frame's or the next frame's angle.
 - Disguise change, save and load, cutscenes.
+- Game time: the angle uses `m_GameTimeDelta`, which other SDK mods use too, but this mod never has. If it were 0, the
+  text would say "on, spinning" while 47 stays still.
 - Unloading and reloading AimAssist in one session after a tick.
 - **C1 to C3 have only been compiled.** No test runs them.
   C1 can also drop a good gain: a live target lost before the soft start is over (it restarts for 1 s after a shot) ends
   the press, and the next press measures again with a small twitch.
+  After C3 drops a stored `u_ref`, the next press can say "not ready: move the mouse sideways" until 30 sideways frames
+  are measured. That is expected.
 
 ## For Agent 2
 

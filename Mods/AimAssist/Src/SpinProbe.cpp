@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 #include <Globals.h>
 #include <IModSDK.h>
@@ -44,6 +45,20 @@ namespace SpinProbe {
         constexpr uintptr_t c_PlayerLinked = 0xC0;
         constexpr uintptr_t c_PlayerGeomLinked = 0xD0;
         constexpr uintptr_t c_RvaPauseFlag = 0x31977D0;
+
+        // Player -> bone data -> parent table, the chain BoneRead.cpp uses for NPCs (docs/specs/bone-head-index-research.md
+        // sections 2 and 3). ZHitman5 is a ZHM5BaseCharacter like ZActor, so m_pMorphemeEntity's interface is at +0x90.
+        constexpr uintptr_t c_RvaIMorphemeEntityVtable = 0x1F3EBB8;
+        constexpr uintptr_t c_RvaMorphemeEntityVtable = 0x1F3EC80;
+        constexpr uintptr_t c_RvaBoneDataVtable = 0x1F12268;
+        constexpr uintptr_t c_PlayerMorphemeIface = 0x90;
+        constexpr uintptr_t c_EntityIMorphemeOffset = 0x88;
+        constexpr uintptr_t c_EntityBoneData = 0xE0;
+        constexpr uintptr_t c_BoneDataParentBegin = 0x78; // BuildSkinningMatrices reads [r9 + 0x78] / [r9 + 0x80] too
+        constexpr uintptr_t c_BoneDataParentEnd = 0x80;
+        constexpr uintptr_t c_BoneDataCount = 0xB0;
+        constexpr size_t c_MaxBones = 400;
+        constexpr size_t c_MaxRootsListed = 8;
 
         constexpr size_t c_FirstRecordsLogged = 5;
         constexpr auto c_LogInterval = std::chrono::seconds(1);
@@ -393,6 +408,7 @@ namespace SpinProbe {
             uint8_t m_PauseFlag = 0;
             int32_t m_LoadingStage = -1; // -1: no scene context
             bool m_HasPlayer = false;
+            uintptr_t m_Player = 0;      // ZHitman5*, game thread only
             uintptr_t m_Linked = 0;      // [player + 0xC0]
             uintptr_t m_GeomLinked = 0;  // [player + 0xD0]
 
@@ -428,7 +444,9 @@ namespace SpinProbe {
             uint32_t m_JobsAtLastLine = 0;
             uint32_t m_Frames = 0;
             uint32_t m_DroppedReported = 0;
-            uintptr_t m_Rig = 0;
+            uintptr_t m_Rig = 0;            // pBoneRig from the latest record
+            uintptr_t m_RigCheckedFor = 0;  // linked entity the rig check last ran for
+            uintptr_t m_CheckedBoneData = 0;
         };
 
         Drain g_Drain;
@@ -463,9 +481,128 @@ namespace SpinProbe {
 
             const auto s_Base = reinterpret_cast<uintptr_t>(s_Player.m_pInterfaceRef);
             s_State.m_HasPlayer = true;
+            s_State.m_Player = s_Base;
             s_State.m_Linked = *reinterpret_cast<const uintptr_t*>(s_Base + c_PlayerLinked);
             s_State.m_GeomLinked = *reinterpret_cast<const uintptr_t*>(s_Base + c_PlayerGeomLinked);
             return s_State;
+        }
+
+        bool CopyGuarded(uintptr_t p_Address, void* p_Out, size_t p_Size) {
+            __try {
+                std::memcpy(p_Out, reinterpret_cast<const void*>(p_Address), p_Size);
+                return true;
+            }
+            __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                         : EXCEPTION_CONTINUE_SEARCH) {
+                return false;
+            }
+        }
+
+        // Game thread, rare (tick and disguise change): every region the range spans must be committed and readable.
+        bool ReadChecked(uintptr_t p_Address, void* p_Out, size_t p_Size) {
+            if (p_Address < 0x10000 || p_Size == 0 || p_Address + p_Size < p_Address) {
+                return false;
+            }
+
+            for (uintptr_t s_At = p_Address; s_At < p_Address + p_Size;) {
+                MEMORY_BASIC_INFORMATION s_Region {};
+
+                if (VirtualQuery(reinterpret_cast<const void*>(s_At), &s_Region, sizeof(s_Region)) == 0 ||
+                    s_Region.State != MEM_COMMIT || (s_Region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 ||
+                    (s_Region.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
+                        PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) == 0) {
+                    return false;
+                }
+
+                s_At = reinterpret_cast<uintptr_t>(s_Region.BaseAddress) + s_Region.RegionSize;
+            }
+
+            return CopyGuarded(p_Address, p_Out, p_Size);
+        }
+
+        template <class T>
+        bool ReadValue(uintptr_t p_Address, T& p_Out) {
+            return ReadChecked(p_Address, &p_Out, sizeof(T));
+        }
+
+        // Claim 1: how many of 47's bones have parent -1, and which. Plain checked reads, nothing written. Returns the
+        // bone data address (the render side's pBoneRig should equal it), or 0 when the chain could not be read.
+        uintptr_t CheckRig(uintptr_t p_Player) {
+            static std::array<int32_t, c_MaxBones> s_Parents {};
+            uintptr_t s_Iface = 0;
+            uintptr_t s_EntityVtable = 0;
+            uintptr_t s_IfaceVtable = 0;
+            uintptr_t s_BoneData = 0;
+            uintptr_t s_BoneDataVtable = 0;
+            uintptr_t s_ParentBegin = 0;
+            uintptr_t s_ParentEnd = 0;
+            uint32_t s_Count = 0;
+
+            if (!ReadValue(p_Player + c_PlayerMorphemeIface, s_Iface) || s_Iface < c_EntityIMorphemeOffset) {
+                Logger::Warn("[SpinProbe] rig check skipped: morpheme interface unreadable or null");
+                return 0;
+            }
+
+            const uintptr_t s_Entity = s_Iface - c_EntityIMorphemeOffset;
+
+            if (!ReadValue(s_Entity, s_EntityVtable) || !ReadValue(s_Iface, s_IfaceVtable) ||
+                s_EntityVtable != g_Base + c_RvaMorphemeEntityVtable ||
+                s_IfaceVtable != g_Base + c_RvaIMorphemeEntityVtable) {
+                Logger::Warn("[SpinProbe] rig check skipped: morpheme entity vtables unreadable or not as expected");
+                return 0;
+            }
+
+            if (!ReadValue(s_Entity + c_EntityBoneData, s_BoneData) || s_BoneData == 0 ||
+                !ReadValue(s_BoneData, s_BoneDataVtable) || s_BoneDataVtable != g_Base + c_RvaBoneDataVtable) {
+                Logger::Warn("[SpinProbe] rig check skipped: bone data unreadable or its vtable not as expected");
+                return 0;
+            }
+
+            if (!ReadValue(s_BoneData + c_BoneDataCount, s_Count) ||
+                !ReadValue(s_BoneData + c_BoneDataParentBegin, s_ParentBegin) ||
+                !ReadValue(s_BoneData + c_BoneDataParentEnd, s_ParentEnd) || s_Count == 0 || s_Count > c_MaxBones ||
+                s_ParentBegin == 0 || s_ParentEnd < s_ParentBegin ||
+                (s_ParentEnd - s_ParentBegin) / sizeof(int32_t) < s_Count ||
+                !ReadChecked(s_ParentBegin, s_Parents.data(), s_Count * sizeof(int32_t))) {
+                Logger::Warn(
+                    "[SpinProbe] rig check skipped: bone count {} or parent table 0x{:X}..0x{:X} not readable",
+                    s_Count, s_ParentBegin, s_ParentEnd
+                );
+                return 0;
+            }
+
+            uint32_t s_Roots = 0;
+            uint32_t s_OtherNegative = 0;
+            uint32_t s_NotBefore = 0;
+            uint32_t s_OutOfRange = 0;
+            std::string s_RootList;
+
+            for (uint32_t i = 0; i < s_Count; ++i) {
+                const int32_t s_Parent = s_Parents[i];
+
+                if (s_Parent == -1) {
+                    if (s_Roots++ < c_MaxRootsListed) {
+                        s_RootList += (s_RootList.empty() ? "" : ", ") + std::to_string(i);
+                    }
+                }
+                else if (s_Parent < -1) {
+                    ++s_OtherNegative;
+                }
+                else if (static_cast<uint32_t>(s_Parent) >= s_Count) {
+                    ++s_OutOfRange;
+                }
+                else if (static_cast<uint32_t>(s_Parent) >= i) {
+                    ++s_NotBefore;
+                }
+            }
+
+            Logger::Info(
+                "[SpinProbe] rig check: bone data 0x{:X}, {} bones, {} with parent -1 at [{}{}], other negative {}, "
+                "out of range {}, parent not before child {}",
+                s_BoneData, s_Count, s_Roots, s_RootList, s_Roots > c_MaxRootsListed ? ", ..." : "", s_OtherNegative,
+                s_OutOfRange, s_NotBefore
+            );
+            return s_BoneData;
         }
 
         void Tally(RecordStats& p_Stats, const Record& p_Record, uint32_t p_GameThread) {
@@ -531,10 +668,12 @@ namespace SpinProbe {
 
             Logger::Info(
                 "[SpinProbe] state ({}): game thread {}, pause flag {}, loading stage {}, player {}, +0xC0 0x{:X}, "
-                "+0xD0 0x{:X}, equal {}, 47 jobs {} over {} frames",
+                "+0xD0 0x{:X}, equal {}, 47 jobs {} over {} frames, render rig 0x{:X} vs checked bone data 0x{:X} ({})",
                 p_Why, p_State.m_ThreadId, p_State.m_PauseFlag, p_State.m_LoadingStage, p_State.m_HasPlayer,
                 p_State.m_Linked, p_State.m_GeomLinked, p_State.m_Linked == p_State.m_GeomLinked,
-                s_Jobs - p_Drain.m_JobsAtLastLine, p_Drain.m_Frames
+                s_Jobs - p_Drain.m_JobsAtLastLine, p_Drain.m_Frames, p_Drain.m_Rig, p_Drain.m_CheckedBoneData,
+                p_Drain.m_Rig == 0 || p_Drain.m_CheckedBoneData == 0 ? "not both known"
+                : p_Drain.m_Rig == p_Drain.m_CheckedBoneData ? "same" : "different"
             );
             Logger::Info(
                 "[SpinProbe] records: {} | call 0: {} (pose==[e+0x228] {}) | call 1: {} (pose==[e+0x230] {}, without "
@@ -616,6 +755,12 @@ namespace SpinProbe {
             g_TargetEntity.store(s_State.m_Linked);
             ++d.m_Frames;
             DrainRecords(d, s_State.m_ThreadId, s_Now);
+
+            // On tick (the drain starts with m_RigCheckedFor 0) and on every change of the linked entity.
+            if (s_State.m_HasPlayer && s_State.m_Linked != 0 && s_State.m_Linked != d.m_RigCheckedFor) {
+                d.m_RigCheckedFor = s_State.m_Linked;
+                d.m_CheckedBoneData = CheckRig(s_State.m_Player);
+            }
 
             if (!(s_State == d.m_Last)) {
                 const bool s_EntityChanged = s_State.m_Linked != d.m_Last.m_Linked;

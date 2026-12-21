@@ -409,6 +409,14 @@ struct ReactLog {
     int m_Count = 0; // entries written ever; the latest is m_Entries[(m_Count - 1) % c_ReactLogSize]
 };
 
+// Render thread: the window's copy of the readout as text, rebuilt every c_UiTextRefresh instead of every frame.
+struct ReactText {
+    std::chrono::steady_clock::time_point m_Time;
+    char m_Header[128] = "";
+    char m_Lines[c_ReactLogSize][512] = {};
+    int m_Count = 0;
+};
+
 // The look gain kept between presses (spec: measured on the first press of a scene). Game thread only; a copy goes
 // out with the status. NaN gains = nothing cached.
 struct GainCache {
@@ -708,8 +716,9 @@ private:
     void DropCachedGain(const char* p_Note);
     void PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
     AimbotStatus CopyAimbotStatus();
-    void DrawAimbotWindow();
     void DrawAimbotControls();
+    void DrawAimbotAdvanced();
+    void FormatStatusLine(char* p_Buffer, size_t p_Size);
     void DrawAimbotStatus(const AimbotStatus& p_Status);
     void LogAimbot();
     void OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::time_point p_Now);

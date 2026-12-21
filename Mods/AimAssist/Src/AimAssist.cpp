@@ -4754,28 +4754,8 @@ AimbotStatus AimAssist::CopyAimbotStatus() {
     return m_AimbotStatus;
 }
 
-void AimAssist::DrawAimbotWindow() {
-    bool s_ShowWindow = true;
-
-    ImGui::PushFont(SDK()->GetImGuiBlackFont());
-    const bool s_IsExpanded = ImGui::Begin(ICON_MD_MY_LOCATION " AIMBOT", &s_ShowWindow);
-    ImGui::PushFont(SDK()->GetImGuiRegularFont());
-
-    if (s_IsExpanded) {
-        DrawAimbotControls();
-    }
-
-    ImGui::PopFont();
-    ImGui::End();
-    ImGui::PopFont();
-
-    if (!s_ShowWindow) {
-        m_ShowAimbotWindow.store(false);
-    }
-}
-
-// Render thread. Same readiness rule as the nudge test: the toggle can't be ticked until both names, u_ref and the
-// binding are there, and can always be unticked.
+// Render thread, the Aimbot tab's basic part. Same readiness rule as the nudge test: the toggle can't be ticked until
+// both names, u_ref and the binding are there, and can always be unticked.
 void AimAssist::DrawAimbotControls() {
     if (ImGui::CollapsingHeader("Look inputs (pick both names and measure u_ref once per session)")) {
         DrawLookInputs();
@@ -4786,30 +4766,8 @@ void AimAssist::DrawAimbotControls() {
 
     const bool s_IsBound = m_AimKeyBound.load();
 
-    if (s_IsBound) {
-        DrawAimKeyState();
-    }
-    else {
+    if (!s_IsBound) {
         ImGui::TextUnformatted("Aim key binding failed (see log): the aimbot can't run.");
-    }
-
-    switch (m_GameAimState.load()) {
-        case AimKeyState::Held:
-            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only) held: yes");
-            break;
-        case AimKeyState::Released:
-            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only) held: no");
-            break;
-        default:
-            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only): not read (no game update)");
-            break;
-    }
-
-    if (const AimKeyState s_Shoot = m_ShootState.load(); s_Shoot != AimKeyState::NotRead) {
-        ImGui::Text(
-            "Game's shoot (eIAKBMShoot, read-only, for recoil) held: %s, presses seen %u",
-            s_Shoot == AimKeyState::Held ? "yes" : "no", m_ShootPresses.load()
-        );
     }
 
     const int s_Horizontal = m_HorizontalChoice.load();
@@ -4840,10 +4798,7 @@ void AimAssist::DrawAimbotControls() {
     ImGui::TextUnformatted("Panic key: End (unticks Aimbot and stops any turn).");
 
     DrawClampedSlider("FOV half-angle (deg)", m_AimbotFovDeg, c_AimbotMinFovDeg, c_AimbotMaxFovDeg, "%.0f");
-    DrawClampedSlider("Range (m from 47)", m_AimbotRange, c_AimbotMinRange, c_AimbotMaxRange, "%.0f");
-    DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
     DrawClampedSlider("Lock speed (deg/s)", m_AimbotLockSpeed, c_AimbotMinLockSpeed, c_AimbotMaxLockSpeed, "%.0f");
-    DrawClampedSlider("Head height (m)", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f");
 
     bool s_HeadBone = m_AimbotHeadBone.load();
 
@@ -4889,6 +4844,43 @@ void AimAssist::DrawAimbotControls() {
                      : "Unticked: one target per press; after a kill let go and press again."
     );
 
+    ImGui::Separator();
+    DrawReactLog();
+
+    if (ImGui::Button("Dump aimbot result to log")) {
+        LogAimbot();
+    }
+}
+
+// Render thread, under the Aimbot tab's Advanced: key cross-checks, the other sliders, the full status.
+void AimAssist::DrawAimbotAdvanced() {
+    if (m_AimKeyBound.load()) {
+        DrawAimKeyState();
+    }
+
+    switch (m_GameAimState.load()) {
+        case AimKeyState::Held:
+            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only) held: yes");
+            break;
+        case AimKeyState::Released:
+            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only) held: no");
+            break;
+        default:
+            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only): not read (no game update)");
+            break;
+    }
+
+    if (const AimKeyState s_Shoot = m_ShootState.load(); s_Shoot != AimKeyState::NotRead) {
+        ImGui::Text(
+            "Game's shoot (eIAKBMShoot, read-only, for recoil) held: %s, presses seen %u",
+            s_Shoot == AimKeyState::Held ? "yes" : "no", m_ShootPresses.load()
+        );
+    }
+
+    DrawClampedSlider("Range (m from 47)", m_AimbotRange, c_AimbotMinRange, c_AimbotMaxRange, "%.0f");
+    DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
+    DrawClampedSlider("Head height (m)", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f");
+
     // Spec "Target filter": no confirmed read for hostile or civilian, so Everyone only.
     if (ImGui::BeginCombo("Aim at", "Everyone")) {
         ImGui::Selectable("Everyone", true);
@@ -4916,11 +4908,6 @@ void AimAssist::DrawAimbotControls() {
 
     ImGui::Separator();
     DrawAimbotStatus(CopyAimbotStatus());
-    DrawReactLog();
-
-    if (ImGui::Button("Dump aimbot result to log")) {
-        LogAimbot();
-    }
 }
 
 void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
@@ -5192,25 +5179,82 @@ ReactEntry* AimAssist::CurrentReactEntry() {
     return &m_ReactLog.m_Entries[static_cast<size_t>(m_ReactLog.m_Count - 1) % c_ReactLogSize];
 }
 
-// Render thread. The last c_ReactLogSize locks, newest first.
+// Render thread. The last c_ReactLogSize locks, newest first. The text is rebuilt every c_UiTextRefresh, not every
+// frame; the frames in between draw the stored lines.
 void AimAssist::DrawReactLog() {
-    ReactLog s_Log;
+    ReactText& s_Text = m_ReactText;
+    const auto s_Now = std::chrono::steady_clock::now();
+
+    if (s_Now - s_Text.m_Time >= c_UiTextRefresh) {
+        ReactLog s_Log;
+
+        {
+            std::scoped_lock s_Lock(m_AimbotMutex);
+            s_Log = m_AimbotReact;
+        }
+
+        s_Text.m_Time = s_Now;
+        snprintf(
+            s_Text.m_Header, sizeof(s_Text.m_Header),
+            "Time to on target (last %d locks, newest first; from the press, or from the loss for a re-lock):",
+            static_cast<int>(std::min<size_t>(static_cast<size_t>(std::max(s_Log.m_Count, 0)), c_ReactLogSize))
+        );
+        s_Text.m_Count = 0;
+
+        for (int i = 0; i < s_Log.m_Count && i < static_cast<int>(c_ReactLogSize); ++i) {
+            const ReactEntry& s_Entry = s_Log.m_Entries[static_cast<size_t>(s_Log.m_Count - 1 - i) % c_ReactLogSize];
+
+            snprintf(
+                s_Text.m_Lines[s_Text.m_Count], sizeof(s_Text.m_Lines[0]), "  %d. %s", i + 1,
+                DescribeReactEntry(s_Entry).c_str()
+            );
+            ++s_Text.m_Count;
+        }
+    }
+
+    ImGui::TextUnformatted(s_Text.m_Header);
+
+    for (int i = 0; i < s_Text.m_Count; ++i) {
+        ImGui::TextWrapped("%s", s_Text.m_Lines[i]);
+    }
+}
+
+// Render thread, every c_UiTextRefresh: the window's status bar. Plain values only, no allocation.
+void AimAssist::FormatStatusLine(char* p_Buffer, size_t p_Size) {
+    AimbotPhase s_Phase;
+    const char* s_Message;
+    ReactEntry s_Last;
+    bool s_HasLast;
 
     {
         std::scoped_lock s_Lock(m_AimbotMutex);
-        s_Log = m_AimbotReact;
+        s_Phase = m_AimbotStatus.m_Phase;
+        s_Message = m_AimbotStatus.m_Message;
+        s_HasLast = m_AimbotReact.m_Count > 0;
+        s_Last = s_HasLast
+                     ? m_AimbotReact.m_Entries[static_cast<size_t>(m_AimbotReact.m_Count - 1) % c_ReactLogSize]
+                     : ReactEntry {};
     }
 
-    ImGui::Text(
-        "Time to on target (last %d locks, newest first; from the press, or from the loss for a re-lock):",
-        static_cast<int>(std::min<size_t>(static_cast<size_t>(s_Log.m_Count), c_ReactLogSize))
+    char s_LastLock[96] = "no lock yet";
+
+    if (s_HasLast) {
+        if (s_Last.m_OnTargetFrames < 0) {
+            snprintf(s_LastLock, sizeof(s_LastLock), "last lock: not on target yet");
+        }
+        else {
+            snprintf(
+                s_LastLock, sizeof(s_LastLock), "last lock: on target in %.0f ms (%s)", s_Last.m_OnTargetMs,
+                ReactSourceName(s_Last.m_OnTargetSource)
+            );
+        }
+    }
+
+    snprintf(
+        p_Buffer, p_Size, "Aimbot %s | %s%s%s | %s | ESP %s | %.0f fps", m_AimbotEnabled.load() ? "on" : "off",
+        AimbotPhaseName(s_Phase), *s_Message ? ", " : "", s_Message, s_LastLock, m_EspEnabled.load() ? "on" : "off",
+        ImGui::GetIO().Framerate
     );
-
-    for (int i = 0; i < s_Log.m_Count && i < static_cast<int>(c_ReactLogSize); ++i) {
-        const ReactEntry& s_Entry = s_Log.m_Entries[static_cast<size_t>(s_Log.m_Count - 1 - i) % c_ReactLogSize];
-
-        ImGui::TextWrapped("  %d. %s", i + 1, DescribeReactEntry(s_Entry).c_str());
-    }
 }
 
 // Render thread, from LogAimbot.

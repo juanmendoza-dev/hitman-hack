@@ -207,3 +207,5 @@ installed here:
 33. 2026-12-21: user approved the spin spec and it was built (`spin` fdf092c3, off `spinprobe`, 6 commits, BUILD OK, pushed to `mine`, not installed, not run in the game). Notes: `docs/reviews/spin-impl.md`. C1 to C3 are in, compiled only. The turned pose and the real hooks pass an off-game test that runs the game's own skinning code (`tools/spin`). C2 differs from the review's suggestion: writing a setting in `~AimAssist` would deadlock on the mod loader's mutex. Next: Agent 2 review of `spinprobe..spin`, then install on the user's word (back up the probe build first), then the in-game steps in `docs/specs/spin.md`.
 
 34. 2026-12-21: Agent 2 prompt for the spin build written (`docs/handoff-prompts/agent-2-spin.md`, diff `2e872faf..fdf092c3`), output `docs/reviews/spin.md`. Install waits for its verdict and the user's word.
+
+35. 2026-12-21: user asked to test the spin before Agent 2 is done. `spin` fdf092c3 `AimAssist.dll` installed (SHA-256 1673a59d...acdb1), backup `Retail\mods\AimAssist.dll.bak-spinprobe`. Review still open, runs while the user is out.

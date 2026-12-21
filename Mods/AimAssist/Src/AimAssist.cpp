@@ -3951,7 +3951,7 @@ bool AimAssist::LockTarget(
     if (m_Aimbot.m_Cached) {
         s_Result.m_GainYaw = m_GainCache.m_Yaw;
         s_Result.m_GainPitch = m_GainCache.m_Pitch;
-        s_Result.m_GainSource = "cached";
+        s_Result.m_GainSource = m_GainCache.m_FromFile ? "loaded from file" : "cached";
         s_Status.m_Phase = AimbotPhase::Tracking;
         s_Status.m_Message = "tracking the head";
         m_Aimbot.m_TrackingStart = p_Now;
@@ -5128,6 +5128,10 @@ void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
         "Cached gain: yaw %s, pitch %s deg per unit at render FOV %s (%s)", FormatMeasured(s_Cache.m_Yaw, "").c_str(),
         FormatMeasured(s_Cache.m_Pitch, "").c_str(), FormatMeasured(s_Cache.m_FovDeg, " deg").c_str(), s_Cache.m_Note
     );
+    ImGui::TextWrapped(
+        "Stored gain (mods\\AimAssist.ini): %s%s%s", s_Cache.m_FileNote, *s_Cache.m_FileReason ? ": " : "",
+        s_Cache.m_FileReason
+    );
 
     if (p_Status.m_Phase == AimbotPhase::Idle) {
         return;
@@ -5277,6 +5281,11 @@ void AimAssist::LogAimbot() {
         FormatMeasured(s_Status.m_Cache.m_FovDeg, " deg"), s_Status.m_Cache.m_Note
     );
     Logger::Info(
+        "[AimAssist] stored gain (mods\\AimAssist.ini): {}{}{}; cache names {} / {}", s_Status.m_Cache.m_FileNote,
+        *s_Status.m_Cache.m_FileReason ? ": " : "", s_Status.m_Cache.m_FileReason,
+        s_Status.m_Cache.m_HorizontalName.View(), s_Status.m_Cache.m_VerticalName.View()
+    );
+    Logger::Info(
         "[AimAssist] horizontal pulse: {}", DescribeCalibration(s_Result.m_CalibrationYaw, "yaw", "pitch")
     );
     Logger::Info(
@@ -5354,8 +5363,9 @@ void AimAssist::OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::tim
     s_Entry = ReactEntry {};
     s_Entry.m_Relock = s_Result.m_Locks > 0;
     s_Entry.m_LockIndex = s_Result.m_Locks + 1;
+    const char* s_CachedSource = m_GainCache.m_FromFile ? "loaded from file" : "cached";
     s_Entry.m_GainSource = s_Result.m_Locks > 0 ? s_Result.m_GainSource
-                                                : (m_Aimbot.m_Cached ? "cached" : "measured this press");
+                                                : (m_Aimbot.m_Cached ? s_CachedSource : "measured this press");
     s_Entry.m_CacheNote = s_Result.m_Locks == 0 && !m_Aimbot.m_Cached ? m_GainCache.m_Note : "";
     s_Entry.m_LockAngle = p_LockAngle;
     s_Entry.m_LockMs = std::chrono::duration<float, std::milli>(p_Now - m_Aimbot.m_ReactStart).count();

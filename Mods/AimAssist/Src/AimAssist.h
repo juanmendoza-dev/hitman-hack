@@ -391,7 +391,7 @@ constexpr size_t c_ReactLogSize = 10;
 struct ReactEntry {
     bool m_Relock = false; // false: the press's first lock
     int m_LockIndex = 0; // 1 = the press's first target
-    const char* m_GainSource = ""; // "cached" / "measured this press"
+    const char* m_GainSource = ""; // "cached" / "loaded from file" / "measured this press"
     const char* m_CacheNote = ""; // a first lock with no usable cache: why (the cache's note at the lock), else ""
     float m_LockAngle = std::numeric_limits<float>::quiet_NaN(); // deg off the crosshair at the lock
     float m_SinceShotMs = std::numeric_limits<float>::quiet_NaN(); // last shot before the lock, NaN = none seen

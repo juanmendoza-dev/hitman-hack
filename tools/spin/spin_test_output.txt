@@ -1,0 +1,62 @@
+spin_pose_test.cpp
+spin_hook_test.cpp
+sign constant at 0x141d50e30: 00000000 00000000 80000000 80000000
+
+with tail, 231 bones, 200 random rigs, poses and angles
+PASS  0xe71fd0: every bone but 0 = original then yaw  (largest error 7.57e-06)
+PASS  0xe71fd0: bone 0 too  (largest error 7.57e-06)
+PASS  0xe72ee0: every skinning matrix but 0 = original then yaw  (largest error 7.63e-06)
+PASS  control: an unturned pose fails the same comparison  (largest error 11.5)
+PASS  control: y * rot fails (smallest over all runs)  (largest error 0.624)
+PASS  bone 0 alone moves no other bone  (largest error 0)
+
+without tail, 231 bones, 200 random rigs, poses and angles
+PASS  0xe71fd0: every bone but 0 = original then yaw  (largest error 2.86e-06)
+PASS  0xe71fd0: bone 0 too  (largest error 2.86e-06)
+PASS  0xe72ee0: every skinning matrix but 0 = original then yaw  (largest error 3.34e-06)
+PASS  control: an unturned pose fails the same comparison  (largest error 10.6)
+PASS  control: y * rot fails (smallest over all runs)  (largest error 0.591)
+PASS  bone 0 alone moves no other bone  (largest error 0)
+
+other checks
+PASS  0xe72ee0 writes identity for bone 0 whatever the pose says
+PASS  tail, position z and w, extra slot and deeper bones unchanged
+PASS  PoseBytes ends at the last tail float, and the game reads it
+PASS  HasSingleRoot: rejects a second root, an out-of-range parent, a rooted bone 0, an empty rig
+
+ALL PASSED (0 failed)
+
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] hooks created (disabled), AimAssist.dll pinned
+  log: [Spin] setup took 54.4 ms (one time, first tick only)
+  log: [Spin] hooks enabled
+PASS  both patterns found once at the expected RVAs, hooks on
+PASS  both prologues patched
+PASS  before the first game frame: 47 unturned
+PASS  first frame: 0.1 s at 720 deg/s = 72 deg, previous = current
+PASS  second frame: previous = last frame's current
+PASS  47, call 0: original then the current angle  (largest error 1.04e-06)
+PASS  47, call 1: original then the previous angle  (largest error 7.75e-07)
+PASS  the outer return value is passed through
+PASS  the game's pose and header weren't written
+PASS  job state cleared afterwards
+PASS  another entity: bit-identical to unhooked
+PASS  second root: passed through unturned
+PASS  short parent table: passed through unturned
+PASS  empty pose: the game's own early return
+PASS  count differs from nBoneCount: passed through
+PASS  unreadable pose: caught, not a crash
+  8 threads, 6412 jobs, 0 bad
+PASS  worker threads against a moving angle
+PASS  scene not playing: unturned
+PASS  back in play: previous = current again
+PASS  no player: no target
+  log: [Spin] hooks disabled
+PASS  untick: the game's own bytes are back
+  log: [Spin] hooks enabled
+PASS  tick again: spins again  (largest error 1.67e-06)
+  log: [Spin] stopped: hooks disabled, 0 job(s) still inside
+PASS  Stop: hooks off
+
+ALL PASSED (0 failed)

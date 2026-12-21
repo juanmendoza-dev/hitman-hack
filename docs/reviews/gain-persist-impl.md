@@ -180,9 +180,11 @@ tell where the gain came from. The only difference is the source text. Each stop
 1. **Build key is the PE timestamp, not the version string "3.300.1.0".** Why: the imports rule (section 2).
 2. **One packed key instead of separate keys.** Why: one write per save, nothing half-written.
 3. **Writes wait for the press to end** instead of happening at the accept. Why: a whole-file rewrite on the frame
-   tracking starts would be a hitch mid-lock. Cost: if the game is closed on the very frame a press stops, the queued
-   write is lost. A lost save means one calibration next launch. A lost delete means the bad gain is loaded once more,
-   held by the soft start, stopped and deleted again.
+   tracking starts would be a hitch mid-lock. Cost: the frame update runs in play mode only, so the queued write waits
+   until the first play frame with no press. A press that is still running when the user pauses (Esc while holding
+   right mouse) is stopped only when play resumes. Quitting the game from that pause menu, or from any menu before
+   another play frame, loses the queued write. That can happen in normal play. A lost save means one calibration next
+   launch. A lost delete means the bad gain is loaded once more, held by the soft start, stopped and deleted again.
 4. **A line that can't be judged (PE timestamp unread) is left in the file,** not deleted: the prompt's "invalid" means
    invalid, and this one might be fine.
 5. **Every drop deletes the line,** including FOV-mismatch and "not kept" drops. The file always mirrors the cache.
@@ -284,17 +286,22 @@ Open `Retail\mods\aimassist.ini` in Notepad with the game closed. Delete the `[g
 3. Then the measurement for the evidence:
    - quit the game, delete the `[gain]` lines, launch;
    - Sapienza, setup, press once (it calibrates);
-   - write down the new yaw / pitch / FOV and compare them with G1's.
-4. Same within a few % means the scene doesn't matter. More than about 10% apart at the same FOV: report it. Then a
-   stored gain is wrong in one of the two missions, and the next step is to talk about it, not to keep using it.
+   - write down the new yaw / pitch / FOV (call it G3b).
+4. The verdict waits for G4 step 4, which measures the hip gain a second time in the same mission and launch. That
+   gap (G3b against G4's step 4) is how much two measurements differ anyway. G1 against G3b counts as "the same" only
+   if its gap is about that size or smaller. A clearly bigger gap at the same FOV means the gain depends on the
+   mission: report it, and stop relying on the stored gain until that is discussed.
+5. Weak extra check: the 2026-12-16 nudge log measured -0.06445 / -0.05816. That used another method (one axis at a
+   time) at an unknown FOV, so it only has to be close, not equal.
 
-**G4. Scope in and out.**
+**G4. Scope in and out.** Same launch as G3b, Sapienza, same pistol.
 
 1. With a stored gain, take a sniper rifle or use precision aim, and press.
 2. Expect `stopped: render FOV differs from the cached gain's`, with
    `Stored gain ...: stored gain rejected, deleted: dropped: render FOV changed ...`.
 3. Press again (scoped): one calibration twitch, then saved at the scoped FOV.
 4. Back to the pistol unscoped and press: the FOV stop again, then the next press calibrates and saves at the hip FOV.
+   Write down this "Cached gain" yaw / pitch / FOV (G4b): it is the repeatability floor for G3.
 5. That is today's behaviour, now also in the file.
 
 **G5. Change the in-game mouse sensitivity.** Do this one last.
@@ -321,7 +328,7 @@ Open `Retail\mods\aimassist.ini` in Notepad with the game closed. Delete the `[g
 
 ### What to paste back
 
-- G1's and G3's "Cached gain" numbers (yaw, pitch, FOV), and G5's after-change numbers if you measured them.
+- The "Cached gain" numbers (yaw, pitch, FOV) from G1, G3b and G4b, and G5's after-change numbers if you measured them.
 - G5's outcome (a, b or c) with the sensitivity values before and after.
 - The `[AimAssist] stored gain:` lines from `ZHMModLoader.log`.
 - A "Dump aimbot result to log" for any press that stopped, and for G2's first press.
@@ -332,7 +339,7 @@ Open `Retail\mods\aimassist.ini` in Notepad with the game closed. Delete the `[g
 | Twitch on the first press after a relaunch | The line wasn't loaded. Check the startup log line and the status's stored-gain line |
 | `ignored at startup: game build unknown` | The PE timestamp read failed (head bone is off too). Report the log |
 | "turned the wrong way at the start" on G2 | The stored gain's sign doesn't fit this launch. It is deleted. Report the dump |
-| G3 gains differ by more than 10% at the same FOV | The gain depends on the mission. Report it; persisting would be wrong |
+| G1 vs G3b gap clearly bigger than G3b vs G4b, same FOV | The gain depends on the mission. Report it; persisting would be wrong |
 | Aimbot tickbox greyed | The look-input setup hasn't finished (names or u_ref). Move the mouse sideways with the panel closed |
 
 **Pass:**
@@ -341,5 +348,5 @@ Open `Retail\mods\aimassist.ini` in Notepad with the game closed. Delete the `[g
 - G2 and the first part of G3 lock with no twitch.
 - G4 behaves as today.
 - G6 deletes the bad line.
-- G3's two measurements agree.
+- G1 and G3b differ by no more than G3b and G4b do.
 - G5 is understood (any outcome is information).

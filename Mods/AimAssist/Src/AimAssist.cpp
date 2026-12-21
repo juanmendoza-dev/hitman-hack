@@ -3724,8 +3724,12 @@ void AimAssist::StartAimbot(std::chrono::steady_clock::time_point p_Now) {
     s_Result.m_HorizontalSlot = s_Horizontal;
     s_Result.m_VerticalSlot = s_Vertical;
     s_Result.m_URef = s_URef;
-    m_Aimbot.m_Cached = std::isfinite(m_GainCache.m_Yaw) && std::isfinite(m_GainCache.m_Pitch) &&
-        m_GainCache.m_HorizontalSlot == s_Horizontal && m_GainCache.m_VerticalSlot == s_Vertical;
+    // Keyed on the names, not the slot indices (GainCache). A ready slot's name never changes.
+    const ActionName* s_HorizontalName = FindReadyName(s_Horizontal);
+    const ActionName* s_VerticalName = FindReadyName(s_Vertical);
+    m_Aimbot.m_Cached = s_HorizontalName && s_VerticalName && std::isfinite(m_GainCache.m_Yaw) &&
+        std::isfinite(m_GainCache.m_Pitch) && IsSameName(m_GainCache.m_HorizontalName, *s_HorizontalName) &&
+        IsSameName(m_GainCache.m_VerticalName, *s_VerticalName);
     s_Result.m_Settings = AimbotSettings {
         m_AimbotFovDeg.load(), m_AimbotRange.load(), m_AimbotStrength.load(), m_AimbotHeadHeight.load(),
         m_AimbotHardLock.load(), m_AimbotLockSpeed.load(), m_AimbotAutoSwitch.load(), m_AimbotRetargetDelay.load(),
@@ -4418,11 +4422,16 @@ void AimAssist::StepAimbotCalibration(const CameraPose& p_Pose, const FrameInput
     else if (m_Aimbot.m_ShotDuringCalibration) {
         DropCachedGain("not kept: a shot's recoil may have moved the camera during the pulses");
     }
-    else {
+    else if (const ActionName* s_HorizontalName = FindReadyName(s_Result.m_HorizontalSlot),
+             * s_VerticalName = FindReadyName(s_Result.m_VerticalSlot);
+             s_HorizontalName && s_VerticalName) {
         m_GainCache = GainCache {
-            s_Result.m_GainYaw, s_Result.m_GainPitch, s_Result.m_HorizontalSlot, s_Result.m_VerticalSlot,
-            "measured this scene", s_Result.m_RenderFovDeg
+            s_Result.m_GainYaw, s_Result.m_GainPitch, *s_HorizontalName, *s_VerticalName, "measured this scene",
+            s_Result.m_RenderFovDeg
         };
+    }
+    else {
+        DropCachedGain("not kept: look names not ready");
     }
 
     s_Status.m_Phase = AimbotPhase::Tracking;

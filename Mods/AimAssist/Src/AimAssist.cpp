@@ -3968,15 +3968,6 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
 
     const bool s_InPress = s_WasActive || IsAimbotActive(m_Aimbot.m_Status.m_Phase);
 
-    // Gain persist: the ini is written at most once per accepted measurement or drop, the frame after the press.
-    // Tick and go: a u_ref write waits for a frame with no gain write, so one frame never rewrites the file twice.
-    if (!s_InPress && m_GainFileOp != GainFileOp::None) {
-        FlushGainFile();
-    }
-    else if (!s_InPress && m_StoredURef.m_FileOp != GainFileOp::None) {
-        FlushURefFile();
-    }
-
     if (s_InPress) {
         AimbotResult& s_Result = m_Aimbot.m_Status.m_Result;
         const float s_Micros =
@@ -3994,6 +3985,19 @@ void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
         s_Result.m_BoneMicrosMax = std::max(s_Result.m_BoneMicrosMax, m_BoneMicros);
         s_Result.m_BonePageQueriesLast = s_Bones.m_PageQueries;
         s_Result.m_BoneVirtualQueries += s_Bones.m_VirtualQueries;
+    }
+
+    // Gain persist: the ini is written at most once per accepted measurement or drop, on the frame the press ends
+    // (after the cost above, so the write isn't counted in it). Combined review C2: not a frame later, and not in
+    // ~AimAssist, where the SDK holds the mod loader's mutex and SetSetting would wait on it forever.
+    // Tick and go: a u_ref write waits for a frame with no gain write, so one frame never rewrites the file twice.
+    if (!IsAimbotActive(m_Aimbot.m_Status.m_Phase)) {
+        if (m_GainFileOp != GainFileOp::None) {
+            FlushGainFile();
+        }
+        else if (m_StoredURef.m_FileOp != GainFileOp::None) {
+            FlushURefFile();
+        }
     }
 
     PublishAimbotStatus(s_InPress, p_Frame.m_Now);

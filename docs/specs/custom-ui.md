@@ -1,6 +1,6 @@
 # Custom UI: one window, tabs, no SDK menus (design draft)
 
-Status: draft by Agent 0, 2026-12-17. Not built. Build **after** the skeleton ESP and aimbot reactivity branches are
+Status: approved by the user 2026-12-21 (SDK-patch route, Insert shows only our window). Prompt: `docs/handoff-prompts/agent-1-custom-ui.md`. Not built. Build **after** the skeleton ESP and aimbot reactivity branches are
 merged (both add controls to the old panels; the new UI moves them).
 
 ## What the user wants
@@ -43,8 +43,8 @@ One window, centred, about 720 x 480, movable, remembers position, dark theme wi
   an "Advanced" collapsing header for the rest.
 - **ESP tab:** box ESP toggle, colour, range; skeleton ESP toggle, colour, thickness, range, reads per frame; the cost
   readout under "Advanced".
-- **Misc tab:** UI accent colour (colour picker), window opacity, UI scale, hide-key reminder (Insert), reset all
-  settings, version / game build line, the BoneProbe window launcher (if the probe is still shipped).
+- **Misc tab:** UI accent colour (colour picker), window opacity, UI scale, hide-key reminder (Insert, F11), reset UI
+  settings, version / game build line. No BoneProbe launcher.
 - Left column bottom: the panic key reminder (End).
 - A small always-on status line is optional; the aimbot already shows its state in the window.
 
@@ -86,3 +86,17 @@ Plain ImGui, tuned for frame cost over looks.
 - No extra fonts or font atlas rebuilds. Use the SDK's regular font. UI scale uses `FontGlobalScale`.
 - Settings are written to disk only when changed (on widget release), never per frame.
 - Measure it: count the UI cost per frame (open and closed) in the existing cost readout and report it in the branch report.
+
+## Decisions (user, 2026-12-21)
+
+4. Approved: Insert shows **only our window**. SDK patch route (skip the SDK's console, menu bar and mod selector),
+   not a standalone UI with its own graphics hook.
+5. Concrete switch: a `hide_sdk_menus = true` key in the global section of `Retail\mods.ini`, read where
+   `ModSDK.cpp` reads `console_key`. Absent or false = SDK unchanged. No change to the mod interface (no ABI change).
+6. The old windows (AIM ASSIST PROBE, BOX ESP, AIM NUDGE TEST, AIMBOT) are replaced by the one window. The probe and
+   nudge-test windows are no longer reachable from the UI; their code stays in place (not deleted, no cleanup).
+7. `Retail\mods\BoneProbe.dll` is a separate mod: Agent 0 moves it out of `mods\` at install time, on the user's word.
+8. Saved settings: only the new UI settings (accent, opacity, scale, last tab) go through the SDK settings calls
+   (`SetSetting*` / `GetSetting*` in `IPluginInterface.h`, stored in `mods.ini`). Aimbot and ESP values are not saved
+   between sessions in this task (they are not saved today either). Saving those is a separate, later task.
+9. Out of scope here: the persistent gain cache (separate Agent 1 task, after this one; both touch `AimAssist.cpp`).

@@ -165,3 +165,5 @@ installed here:
 2. Find which game version the SDK's latest release and source target.
 3. Check the SDK's signatures and patterns against the installed `HITMAN3.exe`. Report matches and misses.
 4. Write the result to `docs/version-check.md` and say clearly whether the SDK is usable as-is.
+
+16. 2026-12-21: user: reactivity good, skeleton ESP works with no fps drop, bone probe useless. Custom UI approved (SDK-patch route, Insert shows only our window; spec decisions 4-9 in `docs/specs/custom-ui.md`). Agent 1 prompt: `docs/handoff-prompts/agent-1-custom-ui.md` (worktree `ZHMModSDK-headbone`, branch `ui` off `aimreact`). Agent 2 needed (modified `ZHMModSDK.dll`, UI focus and input). Next after that: persistent gain cache (aimbot calibrates on every scene's first press; keep it across scenes, keyed by FOV, saved to a file; Agent 2 needed). `Retail\mods\BoneProbe.dll` to be moved to `mods-disabled\` at install time, on the user's word.

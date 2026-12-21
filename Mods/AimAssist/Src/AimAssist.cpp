@@ -153,9 +153,10 @@ namespace {
     constexpr std::string_view c_URefFormat = "u1";
     constexpr size_t c_URefFields = 4;
     // Load and save bounds, in the look name's units per frame. The one u_ref on record is 30 (2026-12-16, about 165
-    // fps). Under 0.5, a halved pulse (0.25 u_ref for 6 frames at |g| 0.058) turns under the 0.05 deg "not consumed"
-    // floor, so it couldn't calibrate anyway. Over 120 (4x the record: the same hand at about 40 fps), a halved pulse
-    // would turn over 1.9 deg a frame at the recorded gain, twice a normal pulse.
+    // fps). At 0.5 a halved pulse (0.25 u_ref for 6 frames at the recorded |g| 0.058 to 0.065) turns 0.044 to 0.048
+    // deg, under the 0.05 deg "not consumed" floor, so a smaller value couldn't calibrate. Over 120 (4x the record: the
+    // same hand at about 40 fps), a halved pulse would turn over 1.9 deg a frame at the recorded gain, twice a normal
+    // pulse.
     constexpr float c_StoredURefMin = 0.5f;
     constexpr float c_StoredURefMax = 120.f;
     // The live median is written when it is more than 5% off the value last written, and at most once a minute.

@@ -250,7 +250,8 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
 void AimAssist::DrawAimbotTab() {
     DrawAimbotControls();
 
-    if (ImGui::CollapsingHeader("Advanced")) {
+    // Own IDs: both tabs draw in the same child window, and a shared ID would share the open state.
+    if (ImGui::CollapsingHeader("Advanced##aimbot")) {
         DrawAimbotAdvanced();
     }
 }
@@ -259,7 +260,7 @@ void AimAssist::DrawEspTab() {
     DrawEspControls();
     DrawSkeletonControls();
 
-    if (ImGui::CollapsingHeader("Advanced")) {
+    if (ImGui::CollapsingHeader("Advanced##esp")) {
         DrawSkeletonStats();
         ImGui::Separator();
         DrawUiCost();

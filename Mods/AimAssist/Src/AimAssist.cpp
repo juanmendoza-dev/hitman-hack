@@ -1928,6 +1928,8 @@ AimAssist::~AimAssist() {
 
 // The SDK removes these detours when the mod unloads (ModLoader::UnloadMod, ClearDetoursWithContext).
 void AimAssist::Init() {
+    LoadUiSettings();
+
     Hooks::ZInputAction_Analog->AddDetour(this, &AimAssist::ZInputAction_Analog);
     Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &AimAssist::OnClearScene);
 }
@@ -1954,23 +1956,8 @@ void AimAssist::OnEngineInitialized() {
     );
 }
 
-void AimAssist::OnDrawMenu() {
-    if (ImGui::Button(ICON_MD_GPS_FIXED " AIM ASSIST PROBE")) {
-        m_ShowWindow.store(!m_ShowWindow.load());
-    }
-
-    if (ImGui::Button(ICON_MD_CROP_FREE " BOX ESP")) {
-        m_ShowEspWindow.store(!m_ShowEspWindow.load());
-    }
-
-    if (ImGui::Button(ICON_MD_MOUSE " AIM NUDGE TEST")) {
-        m_ShowNudgeWindow.store(!m_ShowNudgeWindow.load());
-    }
-
-    if (ImGui::Button(ICON_MD_MY_LOCATION " AIMBOT")) {
-        m_ShowAimbotWindow.store(!m_ShowAimbotWindow.load());
-    }
-}
+// Everything is in the one window (Ui.cpp). The probe and nudge test windows are no longer opened from here.
+void AimAssist::OnDrawMenu() {}
 
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
 void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {

@@ -17,6 +17,7 @@
 
 #include "BoneRead.h"
 #include "SkeletonEsp.h"
+#include "Ui.h"
 
 struct ProbeActorRow {
     std::string m_Name;
@@ -729,11 +730,19 @@ private:
     void LogReactLog();
     void DrawAimbotMarker(IRenderer* p_Renderer);
 
+    // Ui.cpp: the one window.
+    void LoadUiSettings();
+    void SaveUiSettings();
+    void DrawWindow(bool p_HasFocus);
+    void DrawAimbotTab();
+    void DrawEspTab();
+    void DrawMiscTab();
+    void DrawUiCost();
+
     std::atomic<bool> m_ShowWindow = false;
     std::mutex m_SnapshotMutex;
     ProbeSnapshot m_Snapshot;
 
-    std::atomic<bool> m_ShowEspWindow = false;
     std::atomic<bool> m_EspEnabled = false;
     std::atomic<float> m_EspMaxDistance = 60.f;
     std::mutex m_EspMutex;
@@ -792,6 +801,7 @@ private:
 
     std::atomic<bool> m_NudgeEnabled = false;
     // Aimbot. Off by default and never saved; the sliders are read once per press.
+    // The Aimbot tab is on screen (UI has focus, tab selected): set in OnDrawUI, read on the game thread.
     std::atomic<bool> m_ShowAimbotWindow = false;
     std::atomic<bool> m_AimbotEnabled = false;
     std::atomic<float> m_AimbotFovDeg = 15.f;
@@ -864,6 +874,10 @@ private:
 
     // Reactivity readout, game thread only.
     ReactLog m_ReactLog;
+
+    // Render thread only.
+    UiState m_Ui;
+    ReactText m_ReactText;
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

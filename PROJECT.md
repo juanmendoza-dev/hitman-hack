@@ -209,3 +209,7 @@ installed here:
 34. 2026-12-21: Agent 2 prompt for the spin build written (`docs/handoff-prompts/agent-2-spin.md`, diff `2e872faf..fdf092c3`), output `docs/reviews/spin.md`. Install waits for its verdict and the user's word.
 
 35. 2026-12-21: user asked to test the spin before Agent 2 is done. `spin` fdf092c3 `AimAssist.dll` installed (SHA-256 1673a59d...acdb1), backup `Retail\mods\AimAssist.dll.bak-spinprobe`. Review still open, runs while the user is out.
+
+36. 2026-12-21: user tested the spin in-game: works perfectly. User decided to skip the Agent 2 review of the spin branch (so the spin and C1 to C3 stay unreviewed).
+
+37. 2026-12-21: new feature: ESP tracers (user request). Spec `docs/specs/tracers.md`, prompt `docs/handoff-prompts/agent-1-tracers.md`, branch `tracers` off `spin`. Agent 2 skipped: drawing only, on confirmed reads.

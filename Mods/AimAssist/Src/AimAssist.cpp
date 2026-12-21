@@ -4187,6 +4187,7 @@ bool AimAssist::LockTarget(
         m_Aimbot.m_AimInDone = false;
         m_Aimbot.m_CacheFovDeg = m_GainCache.m_FovDeg;
         m_Aimbot.m_Verified = false;
+        m_Aimbot.m_GainConfirmed = false;
         m_Aimbot.m_VerifyStartYaw = p_Pose.m_Yaw;
         m_Aimbot.m_VerifyStartPitch = p_Pose.m_Pitch;
         return true;
@@ -4426,12 +4427,19 @@ void AimAssist::RelockTarget(const CameraPose& p_Pose) {
 // with auto switch off or before the gain is known (calibrating): stop for this press. Auto switch: the output is
 // cleared at once (the user's mouse is back), and the press waits (Waiting) and picks the next target after the
 // retarget delay. Caps: c_AimbotMaxLocksPerPress targets a press, c_AimbotMaxLostAlive losses of a target still
-// alive (p_StillAlive).
+// alive (p_StillAlive). Combined review C1: a live target lost before the cached gain was confirmed may have been pushed
+// out by a wrong gain, before any stop that drops the gain could see it. The press stops and the next one measures.
 void AimAssist::LoseTarget(
     const char* p_Reason, const char* p_StopReason, bool p_StillAlive, std::chrono::steady_clock::time_point p_Now
 ) {
     AimbotRun& s_Run = m_Aimbot;
     AimbotResult& s_Result = s_Run.m_Status.m_Result;
+
+    if (p_StillAlive && !s_Run.m_GainConfirmed) {
+        DropCachedGain("dropped: target lost before the gain was confirmed");
+        StopAimbot(p_StopReason, "the stored gain wasn't confirmed yet, so it's measured again on the next press");
+        return;
+    }
 
     if (!s_Result.m_Settings.m_AutoSwitch || s_Run.m_Status.m_Phase != AimbotPhase::Tracking) {
         StopAimbot(p_StopReason);
@@ -4598,6 +4606,7 @@ bool AimAssist::StepSoftStart(const CameraPose& p_Pose, const FrameInput& p_Fram
 
             if (s_Ratio >= c_SoftStartMinRatio && s_Ratio <= c_SoftStartMaxRatio) {
                 s_Run.m_Verified = true;
+                s_Run.m_GainConfirmed = true;
 
                 // The press's first soft start (a re-lock re-arms it, RelockTarget).
                 if (std::isnan(s_Result.m_SoftStartSeconds)) {

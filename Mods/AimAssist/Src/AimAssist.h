@@ -581,6 +581,9 @@ struct AimbotRun {
     // Hard lock fix, soft start: false from a cached lock until the camera has been seen turning the way the cached
     // gain says. The camera at the start of the check and the turn the input since then should have made.
     bool m_Verified = true;
+    // Combined review C1: false from a cached lock until the press's first soft start passes. Unlike m_Verified, a
+    // re-lock doesn't reset it: a gain that worked once this press isn't blamed for a later lost target.
+    bool m_GainConfirmed = true;
     float m_VerifyStartYaw = 0.f;
     float m_VerifyStartPitch = 0.f;
     float m_VerifyExpectedYaw = 0.f;

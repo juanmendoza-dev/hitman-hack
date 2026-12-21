@@ -1,0 +1,408 @@
+#include "SpinProbe.h"
+
+#include <Windows.h>
+#include <MinHook.h>
+
+#include <cstring>
+#include <mutex>
+
+#include <Logging.h>
+
+namespace SpinProbe {
+    namespace {
+        // Raw offsets for HITMAN3.exe 3.300.1.0 from the static spin notes (docs/specs/spin-part-c.md Q5 and its
+        // field table, docs/specs/spin-part-a.md). Unverified until the probe's log shows them.
+        constexpr uintptr_t c_JobEntity = 0x00;       // SSkinningJobData: ZLinkedEntity*
+        constexpr uintptr_t c_JobPrevEntry = 0x10;    // previous pool entry, null when there is none
+        constexpr uintptr_t c_EntityCurrPose = 0x228; // ZAnimationBonePose*, current
+        constexpr uintptr_t c_EntityPrevPose = 0x230; // ZAnimationBonePose*, previous
+        constexpr uintptr_t c_PoseTransforms = 0x08;  // SQV* (32 bytes each: rotation xyzw, translation xyzw)
+        constexpr uintptr_t c_PoseCount = 0x10;       // uint32
+        constexpr uintptr_t c_PoseHasTail = 0x18;     // uint8
+        constexpr uintptr_t c_BlockByte = 0x40;       // pTransformBlock (entity + 0x278) byte read at 0xe726df
+
+        // Both checked offline: one match each in .text of the 3.300.1.0 exe (docs/reviews/spin-probe-impl.md).
+        constexpr uint8_t c_OuterPattern[] = {
+            0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x55, 0x48, 0x83, 0xEC, 0x70, 0x48,
+            0x8B, 0xF1, 0x48, 0x8B, 0x09, 0x48, 0x8B, 0x01, 0xFF, 0x90, 0x58, 0x03
+        };
+        constexpr uint8_t c_InnerPattern[] = {
+            0x48, 0x8B, 0xC4, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xEC, 0x78, 0x4C,
+            0x8B, 0x94, 0x24, 0xB0, 0x00, 0x00, 0x00, 0x4D, 0x8B, 0xD9, 0x45, 0x8B
+        };
+        constexpr uintptr_t c_OuterRva = 0x11CF7D0;
+        constexpr uintptr_t c_InnerRva = 0xE72EE0;
+
+        // ZLinkedEntity::BuildSkinningMatricesJob(SSkinningJobData*). Returns whatever rax holds, passed through.
+        using OuterFn = uint64_t (*)(void*);
+        // BuildSkinningMatrices: seven slots. The callers write slots 5 (pPose, [rsp+0x20]) and 7 (pTransformBlock,
+        // [rsp+0x30]) and never slot 6; the callee reads [rsp+0xb0] and [rsp+0xc0] after an 0x88-byte prologue, i.e.
+        // slots 5 and 7. All seven are forwarded as they came.
+        using InnerFn = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+
+        // Written under g_HookMutex before the hooks are first enabled; MH_ApplyQueued's thread freeze orders them.
+        OuterFn g_OrigOuter = nullptr;
+        InnerFn g_OrigInner = nullptr;
+        void* g_OuterTarget = nullptr;
+        void* g_InnerTarget = nullptr;
+
+        // The player's linked entity, written on the game thread, compared on the render side, never dereferenced.
+        std::atomic<uintptr_t> g_TargetEntity { 0 };
+        std::atomic<uint32_t> g_JobCount { 0 }; // 47 jobs seen by the outer detour
+        std::atomic<uint32_t> g_InFlight { 0 }; // 47 jobs inside the outer detour right now
+        std::atomic<uint32_t> g_Dropped { 0 };  // records lost to a full ring
+        Ring<c_RingSize> g_Ring;
+
+        // Trivially initialised, so no dynamic TLS init on the hot path. t_Entity non-zero: inside 47's job.
+        thread_local uintptr_t t_Entity = 0;
+        thread_local uintptr_t t_PrevEntry = 0;
+        thread_local uint32_t t_JobSerial = 0;
+        thread_local uint32_t t_CallIndex = 0;
+
+        // Restores the thread's previous state (not just "off"), so a nested job could not clear an outer one.
+        struct JobScope {
+            uintptr_t m_Entity = t_Entity;
+            uintptr_t m_PrevEntry = t_PrevEntry;
+            uint32_t m_JobSerial = t_JobSerial;
+            uint32_t m_CallIndex = t_CallIndex;
+
+            JobScope(uintptr_t p_Entity, uintptr_t p_PrevEntry, uint32_t p_JobSerial) {
+                t_Entity = p_Entity;
+                t_PrevEntry = p_PrevEntry;
+                t_JobSerial = p_JobSerial;
+                t_CallIndex = 0;
+            }
+
+            ~JobScope() {
+                t_Entity = m_Entity;
+                t_PrevEntry = m_PrevEntry;
+                t_JobSerial = m_JobSerial;
+                t_CallIndex = m_CallIndex;
+                g_InFlight.fetch_sub(1, std::memory_order_release);
+            }
+
+            JobScope(const JobScope&) = delete;
+            JobScope& operator=(const JobScope&) = delete;
+        };
+
+        // Reads only what the game hands to BuildSkinningMatrices (pPose, its transforms, pTransformBlock) and two
+        // pointer-sized fields of the entity the game handed to the job, compared and never followed. A fault is
+        // recorded, not thrown; the game's own read of the same address would follow.
+        void ReadForRecord(Record& p_Record, uintptr_t p_Pose, uintptr_t p_Block) {
+            __try {
+                if (t_PrevEntry != 0) {
+                    p_Record.m_Flags |= c_FlagPrevEntry;
+                }
+
+                if (p_Pose == 0) {
+                    p_Record.m_Flags |= c_FlagPoseNull;
+                }
+                else {
+                    if (p_Pose == *reinterpret_cast<const uintptr_t*>(t_Entity + c_EntityCurrPose)) {
+                        p_Record.m_Flags |= c_FlagPoseIsCurr;
+                    }
+
+                    if (p_Pose == *reinterpret_cast<const uintptr_t*>(t_Entity + c_EntityPrevPose)) {
+                        p_Record.m_Flags |= c_FlagPoseIsPrev;
+                    }
+
+                    p_Record.m_PoseCount = *reinterpret_cast<const uint32_t*>(p_Pose + c_PoseCount);
+                    p_Record.m_HasTail = *reinterpret_cast<const uint8_t*>(p_Pose + c_PoseHasTail);
+
+                    const uintptr_t s_Transforms = *reinterpret_cast<const uintptr_t*>(p_Pose + c_PoseTransforms);
+
+                    if (s_Transforms != 0 && p_Record.m_PoseCount > 0) {
+                        std::memcpy(p_Record.m_Rot, reinterpret_cast<const void*>(s_Transforms), sizeof(p_Record.m_Rot));
+                        std::memcpy(
+                            p_Record.m_Pos, reinterpret_cast<const void*>(s_Transforms + sizeof(p_Record.m_Rot)),
+                            sizeof(p_Record.m_Pos)
+                        );
+                        p_Record.m_Flags |= c_FlagBone0Read;
+                    }
+                }
+
+                if (p_Block == 0) {
+                    p_Record.m_Flags |= c_FlagBlockNull;
+                }
+                else {
+                    p_Record.m_Block40 = *reinterpret_cast<const uint8_t*>(p_Block + c_BlockByte);
+                }
+            }
+            __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                         : EXCEPTION_CONTINUE_SEARCH) {
+                p_Record.m_Flags |= c_FlagFault;
+            }
+        }
+
+        // 47's job only. No allocation, lock, log or file call: one record into the ring, or a dropped count.
+        void Capture(uint64_t p_BoneCount, uint64_t p_Rig, uint64_t p_Pose, uint64_t p_Block) {
+            Record s_Record {};
+            s_Record.m_ThreadId = GetCurrentThreadId();
+            s_Record.m_JobSerial = t_JobSerial;
+            s_Record.m_CallIndex = t_CallIndex++;
+            s_Record.m_BoneCount = static_cast<uint32_t>(p_BoneCount);
+            s_Record.m_Rig = static_cast<uintptr_t>(p_Rig);
+
+            ReadForRecord(s_Record, static_cast<uintptr_t>(p_Pose), static_cast<uintptr_t>(p_Block));
+
+            if (!g_Ring.TryPush(s_Record)) {
+                g_Dropped.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+
+        // Every skinned entity, every frame. Not 47's: straight to the original.
+        uint64_t OuterDetour(void* p_Job) {
+            const uintptr_t s_Target = g_TargetEntity.load(std::memory_order_relaxed);
+
+            if (p_Job == nullptr || s_Target == 0 ||
+                *reinterpret_cast<const uintptr_t*>(static_cast<const uint8_t*>(p_Job) + c_JobEntity) != s_Target) {
+                return g_OrigOuter(p_Job);
+            }
+
+            g_InFlight.fetch_add(1, std::memory_order_acquire);
+            const uint32_t s_Serial = g_JobCount.fetch_add(1, std::memory_order_relaxed) + 1;
+            const auto s_PrevEntry =
+                *reinterpret_cast<const uintptr_t*>(static_cast<const uint8_t*>(p_Job) + c_JobPrevEntry);
+            JobScope s_Scope(s_Target, s_PrevEntry, s_Serial);
+
+            return g_OrigOuter(p_Job);
+        }
+
+        // Called only from the outer function (0x11cf827 and 0x11cf99f), so for every skinned entity, every frame.
+        uint64_t InnerDetour(
+            uint64_t p_A1, uint64_t p_A2, uint64_t p_A3, uint64_t p_A4, uint64_t p_A5, uint64_t p_A6, uint64_t p_A7
+        ) {
+            if (t_Entity == 0) {
+                return g_OrigInner(p_A1, p_A2, p_A3, p_A4, p_A5, p_A6, p_A7);
+            }
+
+            Capture(p_A3, p_A4, p_A5, p_A7);
+            return g_OrigInner(p_A1, p_A2, p_A3, p_A4, p_A5, p_A6, p_A7);
+        }
+
+        enum class Status : uint8_t {
+            NotStarted,
+            WrongBuild,
+            Off,
+            On,
+            PatternMissing,
+            PatternAmbiguous,
+            HookFailed,
+        };
+
+        // MinHook calls and the hook state below happen only under this mutex, from the UI's tick handler and from
+        // Stop. The detours never take it.
+        std::mutex g_HookMutex;
+        uintptr_t g_Base = 0;
+        bool g_RightBuild = false;
+        bool g_Created = false;
+        bool g_Stopped = true;
+        std::atomic<Status> g_Status { Status::NotStarted };
+        std::atomic<bool> g_Enabled { false };
+
+        // Number of exact matches of p_Pattern in the main module's .text; p_First gets the first.
+        size_t CountMatches(const uint8_t* p_Pattern, size_t p_Size, uintptr_t& p_First) {
+            const auto* s_Dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(g_Base);
+            const auto* s_Nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(g_Base + s_Dos->e_lfanew);
+            const IMAGE_SECTION_HEADER* s_Section = IMAGE_FIRST_SECTION(s_Nt);
+            size_t s_Count = 0;
+            p_First = 0;
+
+            for (WORD i = 0; i < s_Nt->FileHeader.NumberOfSections; ++i, ++s_Section) {
+                if (std::memcmp(s_Section->Name, ".text", 6) != 0 || s_Section->Misc.VirtualSize < p_Size) {
+                    continue;
+                }
+
+                const auto* s_Begin = reinterpret_cast<const uint8_t*>(g_Base + s_Section->VirtualAddress);
+                const size_t s_Last = s_Section->Misc.VirtualSize - p_Size;
+
+                for (size_t s_At = 0; s_At <= s_Last; ++s_At) {
+                    if (s_Begin[s_At] == p_Pattern[0] && std::memcmp(s_Begin + s_At, p_Pattern, p_Size) == 0) {
+                        if (s_Count++ == 0) {
+                            p_First = reinterpret_cast<uintptr_t>(s_Begin + s_At);
+                        }
+                    }
+                }
+            }
+
+            return s_Count;
+        }
+
+        // Under g_HookMutex. Finds both targets, creates both hooks (disabled) and pins this DLL, or creates nothing.
+        bool CreateHooks() {
+            uintptr_t s_Outer = 0;
+            uintptr_t s_Inner = 0;
+            const size_t s_OuterCount = CountMatches(c_OuterPattern, sizeof(c_OuterPattern), s_Outer);
+            const size_t s_InnerCount = CountMatches(c_InnerPattern, sizeof(c_InnerPattern), s_Inner);
+
+            Logger::Info(
+                "[SpinProbe] pattern BuildSkinningMatricesJob: {} match(es), first at RVA 0x{:X} (expected 0x{:X})",
+                s_OuterCount, s_Outer ? s_Outer - g_Base : 0, c_OuterRva
+            );
+            Logger::Info(
+                "[SpinProbe] pattern BuildSkinningMatrices: {} match(es), first at RVA 0x{:X} (expected 0x{:X})",
+                s_InnerCount, s_Inner ? s_Inner - g_Base : 0, c_InnerRva
+            );
+
+            if (s_OuterCount == 0 || s_InnerCount == 0) {
+                g_Status.store(Status::PatternMissing);
+                Logger::Error("[SpinProbe] a pattern was not found; no hook installed");
+                return false;
+            }
+
+            if (s_OuterCount != 1 || s_InnerCount != 1) {
+                g_Status.store(Status::PatternAmbiguous);
+                Logger::Error("[SpinProbe] a pattern matched more than once; no hook installed");
+                return false;
+            }
+
+            // MinHook is linked statically into this DLL (vcpkg triplet x64-windows-zhm), so this is our own copy:
+            // MH_OK here, but "already initialised" is fine too. It is never uninitialised.
+            const MH_STATUS s_Init = MH_Initialize();
+
+            if (s_Init != MH_OK && s_Init != MH_ERROR_ALREADY_INITIALIZED) {
+                g_Status.store(Status::HookFailed);
+                Logger::Error("[SpinProbe] MH_Initialize failed: {}", static_cast<int>(s_Init));
+                return false;
+            }
+
+            // Pin first: once a detour has run, a thread may be inside this DLL's code at any time, so FreeLibrary
+            // must never unmap it. With the pin, unloading AimAssist leaves this DLL mapped and the hooks disabled.
+            HMODULE s_Self = nullptr;
+
+            if (!GetModuleHandleExW(
+                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                reinterpret_cast<LPCWSTR>(&g_Ring), &s_Self
+            )) {
+                g_Status.store(Status::HookFailed);
+                Logger::Error("[SpinProbe] could not pin AimAssist.dll ({}); no hook installed", GetLastError());
+                return false;
+            }
+
+            void* s_OrigOuter = nullptr;
+            void* s_OrigInner = nullptr;
+            const MH_STATUS s_OuterResult = MH_CreateHook(
+                reinterpret_cast<void*>(s_Outer), reinterpret_cast<void*>(&OuterDetour), &s_OrigOuter
+            );
+
+            if (s_OuterResult != MH_OK) {
+                g_Status.store(Status::HookFailed);
+                Logger::Error("[SpinProbe] MH_CreateHook (outer) failed: {}", static_cast<int>(s_OuterResult));
+                return false;
+            }
+
+            // The outer hook stays created but disabled if this fails; it is never enabled alone.
+            const MH_STATUS s_InnerResult = MH_CreateHook(
+                reinterpret_cast<void*>(s_Inner), reinterpret_cast<void*>(&InnerDetour), &s_OrigInner
+            );
+
+            if (s_InnerResult != MH_OK) {
+                g_Status.store(Status::HookFailed);
+                Logger::Error("[SpinProbe] MH_CreateHook (inner) failed: {}", static_cast<int>(s_InnerResult));
+                return false;
+            }
+
+            g_OrigOuter = reinterpret_cast<OuterFn>(s_OrigOuter);
+            g_OrigInner = reinterpret_cast<InnerFn>(s_OrigInner);
+            g_OuterTarget = reinterpret_cast<void*>(s_Outer);
+            g_InnerTarget = reinterpret_cast<void*>(s_Inner);
+            g_Created = true;
+            Logger::Info("[SpinProbe] hooks created (disabled), AimAssist.dll pinned");
+            return true;
+        }
+
+        // Under g_HookMutex. Both hooks flip in one MH_ApplyQueued (one thread freeze).
+        bool ApplyHooks(bool p_Enable) {
+            const auto s_Queue = p_Enable ? MH_QueueEnableHook : MH_QueueDisableHook;
+            MH_STATUS s_Result = s_Queue(g_OuterTarget);
+
+            if (s_Result == MH_OK) {
+                s_Result = s_Queue(g_InnerTarget);
+            }
+
+            if (s_Result == MH_OK) {
+                s_Result = MH_ApplyQueued();
+            }
+
+            if (s_Result != MH_OK) {
+                Logger::Error("[SpinProbe] {} hooks failed: {}", p_Enable ? "enabling" : "disabling", static_cast<int>(s_Result));
+                return false;
+            }
+
+            return true;
+        }
+
+        // UI tick handler. Creates the hooks on the first tick, enables them while ticked, disables on untick.
+        void SetEnabled(bool p_Enable) {
+            std::scoped_lock s_Lock(g_HookMutex);
+
+            if (g_Stopped || !g_RightBuild || p_Enable == g_Enabled.load()) {
+                return;
+            }
+
+            if (p_Enable && !g_Created && !CreateHooks()) {
+                return;
+            }
+
+            if (!g_Created) {
+                return;
+            }
+
+            if (!ApplyHooks(p_Enable)) {
+                // Leave both hooks as MinHook reports them: try to disable on any failure.
+                if (p_Enable) {
+                    ApplyHooks(false);
+                }
+
+                g_Status.store(Status::HookFailed);
+                g_Enabled.store(false);
+                return;
+            }
+
+            g_Enabled.store(p_Enable);
+            g_Status.store(p_Enable ? Status::On : Status::Off);
+
+            if (!p_Enable) {
+                g_TargetEntity.store(0);
+            }
+
+            Logger::Info("[SpinProbe] hooks {}", p_Enable ? "enabled" : "disabled");
+        }
+    }
+
+    void Start(uintptr_t p_ModuleBase, bool p_RightBuild) {
+        std::scoped_lock s_Lock(g_HookMutex);
+
+        g_Base = p_ModuleBase;
+        g_RightBuild = p_RightBuild;
+        g_Stopped = false;
+        g_Status.store(p_RightBuild ? Status::Off : Status::WrongBuild);
+    }
+
+    void Stop() {
+        {
+            std::scoped_lock s_Lock(g_HookMutex);
+
+            g_Stopped = true;
+
+            if (g_Created && g_Enabled.load()) {
+                ApplyHooks(false);
+            }
+
+            g_Enabled.store(false);
+            g_TargetEntity.store(0);
+            g_Status.store(Status::NotStarted);
+        }
+
+        // The DLL is pinned once hooks exist, so this wait is for tidiness, not safety: up to a second for a 47 job
+        // already inside the outer detour to leave it.
+        for (int i = 0; i < 1000 && g_InFlight.load(std::memory_order_acquire) != 0; ++i) {
+            Sleep(1);
+        }
+
+        Logger::Info("[SpinProbe] stopped: hooks {}, {} job(s) still inside", g_Created ? "disabled" : "never created",
+            g_InFlight.load());
+    }
+
+    void DrawControls() {}
+}

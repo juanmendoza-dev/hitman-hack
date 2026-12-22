@@ -53,6 +53,24 @@ namespace {
         return std::isfinite(p_Value) ? std::clamp(p_Value, p_Min, p_Max) : p_Default;
     }
 
+    // Between Begin and End. The minimum size can push a window saved near the edge off the screen: move it back in. One
+    // the user keeps on another monitor is left alone.
+    void KeepOnScreen(const ImGuiViewport& p_Viewport) {
+        const ImVec2 s_Pos = ImGui::GetWindowPos();
+        const ImVec2 s_Size = ImGui::GetWindowSize();
+        const ImVec2 s_Min = p_Viewport.WorkPos;
+        const ImVec2 s_Max(s_Min.x + p_Viewport.WorkSize.x, s_Min.y + p_Viewport.WorkSize.y);
+
+        if (s_Pos.x < s_Min.x || s_Pos.y < s_Min.y || s_Pos.x >= s_Max.x || s_Pos.y >= s_Max.y) {
+            return;
+        }
+
+        ImGui::SetWindowPos(ImVec2(
+            std::max(s_Min.x, std::min(s_Pos.x, s_Max.x - s_Size.x)),
+            std::max(s_Min.y, std::min(s_Pos.y, s_Max.y - s_Size.y))
+        ));
+    }
+
     void TabButton(const char* p_Label, UiTab p_Tab, UiTab& p_Selected) {
         if (ImGui::Selectable(p_Label, p_Selected == p_Tab)) {
             p_Selected = p_Tab;
@@ -197,6 +215,11 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
     ImGui::PushFont(SDK()->GetImGuiBlackFont());
     const bool s_IsExpanded = ImGui::Begin("HITMAN HACKS###AimAssistWindow", nullptr, ImGuiWindowFlags_NoCollapse);
     ImGui::PushFont(SDK()->GetImGuiRegularFont());
+
+    if (!s_Ui.m_PlacedOnScreen) {
+        s_Ui.m_PlacedOnScreen = true;
+        KeepOnScreen(*s_Viewport);
+    }
 
     if (s_IsExpanded) {
         ImGui::SetWindowFontScale(s_Ui.m_AppliedScale);

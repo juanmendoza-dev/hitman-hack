@@ -60,5 +60,7 @@ struct UiState {
     char m_Status[256] = "";
     AimbotProblem m_Problem;
 
+    bool m_PlacedOnScreen = false; // done once per launch, so the window can still be dragged anywhere
+
     void SetAccent(const float p_Rgb[3]);
 };

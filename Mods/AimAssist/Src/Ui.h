@@ -47,6 +47,12 @@ struct UiSaved {
     bool m_Tracers = false;
 };
 
+// What stops the aimbot from working. String literals, "" = nothing.
+struct AimbotProblem {
+    const char* m_Message = "";
+    const char* m_Detail = "";
+};
+
 struct UiState {
     // Saved through the mod's settings (mods/AimAssist.ini, section "ui").
     UiTab m_Tab = UiTab::Aimbot;
@@ -64,9 +70,10 @@ struct UiState {
     ImVec4 m_AccentHovered;
     ImVec4 m_AccentActive;
 
-    // Status bar, rebuilt every c_UiTextRefresh.
+    // Status bar and the line under the Aimbot toggle, rebuilt every c_UiTextRefresh.
     std::chrono::steady_clock::time_point m_StatusTime;
     char m_Status[256] = "";
+    AimbotProblem m_Problem;
 
     UiCost m_OpenCost;
     UiCost m_ClosedCost;

@@ -413,14 +413,6 @@ struct ReactLog {
     int m_Count = 0; // entries written ever; the latest is m_Entries[(m_Count - 1) % c_ReactLogSize]
 };
 
-// Render thread: the window's copy of the readout as text, rebuilt every c_UiTextRefresh instead of every frame.
-struct ReactText {
-    std::chrono::steady_clock::time_point m_Time;
-    char m_Header[128] = "";
-    char m_Lines[c_ReactLogSize][512] = {};
-    int m_Count = 0;
-};
-
 // The look gain kept between presses and scenes (gain persist). Game thread only; a copy goes out with the status. NaN
 // gains = nothing cached. Keyed on the two look names: slot indices are handed out in the order names first move, so
 // they can differ between launches (FindOrClaimLookSlot).
@@ -703,8 +695,7 @@ private:
     void DropStoredURef(const char* p_Note, const char* p_Reason);
     void LoadStoredURef();
     void FlushURefFile();
-    bool IsAimbotReady() const;
-    void DrawAimbotReadiness(bool p_IsEnabled);
+    AimbotProblem FindAimbotProblem();
     bool ReadAimKey();
     AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);
     void DrawAimKeyState();
@@ -771,14 +762,11 @@ private:
     void PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
     AimbotStatus CopyAimbotStatus();
     void DrawAimbotControls();
-    void DrawAimbotAdvanced();
     void FormatStatusLine(char* p_Buffer, size_t p_Size);
-    void DrawAimbotStatus(const AimbotStatus& p_Status);
     void LogAimbot();
     void OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::time_point p_Now);
     void CloseReactEntry(const char* p_End);
     ReactEntry* CurrentReactEntry();
-    void DrawReactLog();
     void LogReactLog();
     void DrawAimbotMarker(IRenderer* p_Renderer);
 
@@ -939,7 +927,6 @@ private:
 
     // Render thread only.
     UiState m_Ui;
-    ReactText m_ReactText;
 };
 
 DECLARE_ZHM_PLUGIN(AimAssist)

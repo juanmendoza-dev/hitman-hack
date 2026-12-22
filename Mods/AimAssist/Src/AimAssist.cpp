@@ -1676,6 +1676,41 @@ namespace {
         }
     }
 
+    // Render thread. Returns the toggle's value.
+    bool DrawToggle(const char* p_Label, std::atomic<bool>& p_Value) {
+        bool s_Value = p_Value.load();
+
+        if (ImGui::Checkbox(p_Label, &s_Value)) {
+            p_Value.store(s_Value);
+        }
+
+        return s_Value;
+    }
+
+    // Render thread. A press that ended the normal way, so there is nothing to tell the user. The messages are
+    // FindStopReason's, HandlePanicKey's and LoseTarget's.
+    bool IsRoutineStop(const AimbotProblem& p_Stop) {
+        const std::string_view s_Message = p_Stop.m_Message;
+
+        // With a detail, auto switch gave up on this press.
+        if (s_Message == "stopped: target died") {
+            return !*p_Stop.m_Detail;
+        }
+
+        // The press that found the aimbot not ready: stale once it is.
+        if (s_Message.starts_with("not ready")) {
+            return true;
+        }
+
+        constexpr std::string_view c_Routine[] = {
+            "stopped: right mouse released", "stopped: SDK UI has focus", "stopped: Aimbot unticked",
+            "stopped: scene cleared", "stopped: game updates paused (pause, menu or loading)",
+            "stopped: panic key (End)", "panic key (End)",
+        };
+
+        return std::ranges::find(c_Routine, s_Message) != std::end(c_Routine);
+    }
+
     static_assert(
         sizeof(decltype(ZActorManager::m_activatedActors)::m_data) / sizeof(TEntityRef<ZActor>) == c_EspMaxTargets,
         "EspFrame must hold the whole actor array"
@@ -5374,19 +5409,13 @@ AimbotStatus AimAssist::CopyAimbotStatus() {
     return m_AimbotStatus;
 }
 
-// Render thread, the Aimbot tab's basic part. Tick and go: the toggle can be ticked whenever the aim key is bound (and
-// always unticked). Ticked, the detour finds the look names and u_ref is sampled; until both are there a press does
-// nothing, and the line under the toggle says what is missing.
+// Render thread, the Aimbot tab. Tick and go: the toggle can be ticked whenever the aim key is bound (and always
+// unticked). Ticked, the detour finds the look names and u_ref is sampled; until both are there a press does nothing,
+// and the line under the toggle says what is missing.
 void AimAssist::DrawAimbotControls() {
-    const bool s_IsBound = m_AimKeyBound.load();
-
-    if (!s_IsBound) {
-        ImGui::TextUnformatted("Aim key binding failed (see log): the aimbot can't run.");
-    }
-
     bool s_IsEnabled = m_AimbotEnabled.load();
 
-    ImGui::BeginDisabled(!s_IsEnabled && !s_IsBound);
+    ImGui::BeginDisabled(!s_IsEnabled && !m_AimKeyBound.load());
 
     // The nudge test and the aimbot share the look output, so ticking one unticks the other.
     if (ImGui::Checkbox("Aimbot", &s_IsEnabled)) {
@@ -5397,308 +5426,89 @@ void AimAssist::DrawAimbotControls() {
         }
     }
 
+    ImGui::SetItemTooltip("Hold right mouse to lock on. Changed settings apply from the next press.");
     ImGui::EndDisabled();
 
-    if (s_IsBound) {
-        DrawAimbotReadiness(s_IsEnabled);
+    if (const AimbotProblem& s_Problem = m_Ui.m_Problem; *s_Problem.m_Message) {
+        ImGui::Text("%s%s%s", s_Problem.m_Message, *s_Problem.m_Detail ? ": " : "", s_Problem.m_Detail);
     }
 
-    ImGui::TextUnformatted("While ticked: close the panel, then hold right mouse. It locks on the head nearest the");
-    ImGui::TextUnformatted("crosshair inside the cone. Sliders and tickboxes apply from the next press.");
-    ImGui::TextUnformatted("Panic key: End (unticks Aimbot and stops any turn).");
+    ImGui::SeparatorText("Targeting");
+    DrawClampedSlider("FOV", m_AimbotFovDeg, c_AimbotMinFovDeg, c_AimbotMaxFovDeg, "%.0f deg");
+    ImGui::SetItemTooltip("How far from the crosshair a target can be.");
+    DrawClampedSlider("Range##aimbot", m_AimbotRange, c_AimbotMinRange, c_AimbotMaxRange, "%.0f m");
+    ImGui::SetItemTooltip("How far from 47 a target can be.");
 
-    DrawClampedSlider("FOV half-angle (deg)", m_AimbotFovDeg, c_AimbotMinFovDeg, c_AimbotMaxFovDeg, "%.0f");
-    DrawClampedSlider("Lock speed (deg/s)", m_AimbotLockSpeed, c_AimbotMinLockSpeed, c_AimbotMaxLockSpeed, "%.0f");
+    const bool s_HeadBone = DrawToggle("Use head bone", m_AimbotHeadBone);
+    ImGui::SetItemTooltip("Aims at the real head, also on seated and crouched NPCs.");
 
-    bool s_HeadBone = m_AimbotHeadBone.load();
+    ImGui::BeginDisabled(!s_HeadBone);
+    DrawClampedSlider("Aim offset up", m_AimbotBoneOffset, c_AimbotMinBoneOffset, c_AimbotMaxBoneOffset, "%.2f m");
+    ImGui::SetItemTooltip("Raises the aim point above the head bone.");
+    ImGui::EndDisabled();
 
-    if (ImGui::Checkbox("Use head bone", &s_HeadBone)) {
-        m_AimbotHeadBone.store(s_HeadBone);
-    }
+    DrawClampedSlider("Head height", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f m");
+    ImGui::SetItemTooltip("Height above the feet. Used when the head bone is off or can't be read.");
 
+    ImGui::SeparatorText("Movement");
+    DrawClampedSlider("Lock speed", m_AimbotLockSpeed, c_AimbotMinLockSpeed, c_AimbotMaxLockSpeed, "%.0f deg/s");
+    ImGui::SetItemTooltip("The fastest the aimbot turns the camera.");
+    DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
+    ImGui::SetItemTooltip("How hard it pulls toward the head each frame.");
+    DrawClampedSlider("Lead", m_AimbotLead, c_AimbotMinLead, c_AimbotMaxLead, "%.2f");
+    ImGui::SetItemTooltip("Aims ahead of moving targets. 0 is off, 1 is full.");
+    DrawToggle("Hard lock", m_AimbotHardLock);
+    ImGui::SetItemTooltip("Ignores your mouse while locked.");
+
+    ImGui::SeparatorText("Switching");
+    const bool s_AutoSwitch = DrawToggle("Auto switch target", m_AimbotAutoSwitch);
+    ImGui::SetItemTooltip("Locks the next target when this one dies or is lost.");
+
+    ImGui::BeginDisabled(!s_AutoSwitch);
     DrawClampedSlider(
-        "Aim offset up (m)", m_AimbotBoneOffset, c_AimbotMinBoneOffset, c_AimbotMaxBoneOffset, "%.2f"
+        "Retarget delay", m_AimbotRetargetDelay, c_AimbotMinRetargetDelay, c_AimbotMaxRetargetDelay, "%.2f s"
     );
-    ImGui::TextUnformatted(
-        s_HeadBone ? "Ticked: aims at each NPC's head joint from its skeleton (seated, crouched and leaning NPCs too), "
-                     "raised by the offset. A read that fails uses foot + Head height for that NPC. The 0.06 m offset "
-                     "is a guess (the joint is probably below the middle of the head): tune it on a seated NPC."
-                   : "Unticked: foot + Head height for every NPC (the old behaviour)."
-    );
-
-    bool s_HardLock = m_AimbotHardLock.load();
-
-    if (ImGui::Checkbox("Hard lock (ignore my mouse while locked)", &s_HardLock)) {
-        m_AimbotHardLock.store(s_HardLock);
-    }
-
-    ImGui::TextUnformatted(
-        s_HardLock ? "While locked the game gets the aimbot's look value only. Let go of right mouse or press End to get"
-                     " your mouse back."
-                   : "Unticked: your mouse adds to the aimbot's turn (the old behaviour)."
-    );
-
-    bool s_AutoSwitch = m_AimbotAutoSwitch.load();
-
-    if (ImGui::Checkbox("Auto switch target", &s_AutoSwitch)) {
-        m_AimbotAutoSwitch.store(s_AutoSwitch);
-    }
-
-    DrawClampedSlider(
-        "Retarget delay (s)", m_AimbotRetargetDelay, c_AimbotMinRetargetDelay, c_AimbotMaxRetargetDelay, "%.2f"
-    );
-    DrawClampedSlider("Lead (0 off, 1 full)", m_AimbotLead, c_AimbotMinLead, c_AimbotMaxLead, "%.2f");
-    ImGui::TextUnformatted(
-        s_AutoSwitch ? "Ticked: when the target dies or is lost, your mouse is free for the delay, then it locks the next"
-                       " one in the cone while right mouse is held (up to 10 a press)."
-                     : "Unticked: one target per press; after a kill let go and press again."
-    );
-
-    ImGui::Separator();
-    DrawReactLog();
-
-    if (ImGui::Button("Dump aimbot result to log")) {
-        LogAimbot();
-    }
+    ImGui::SetItemTooltip("How long your mouse is free before the next lock.");
+    ImGui::EndDisabled();
 }
 
-// Render thread, tick and go. Any thread could call it: atomics and ready slots only.
-bool AimAssist::IsAimbotReady() const {
-    const int s_Horizontal = m_HorizontalChoice.load();
-    const int s_Vertical = m_VerticalChoice.load();
+// Render thread, every c_UiTextRefresh: what stops the aimbot from working, for the Aimbot tab and the status bar. Empty
+// when nothing does.
+AimbotProblem AimAssist::FindAimbotProblem() {
+    if (!m_AimKeyBound.load()) {
+        return { "aim key binding failed (see log)", "the aimbot can't run" };
+    }
 
-    return FindReadyName(s_Horizontal) && FindReadyName(s_Vertical) && s_Horizontal != s_Vertical &&
-        m_AimbotURef.load() > 0.f;
-}
+    if (!m_AimbotEnabled.load()) {
+        return {};
+    }
 
-// Render thread, under the Aimbot tickbox (tick and go): what is still missing, in plain words, or where the names and
-// u_ref came from.
-void AimAssist::DrawAimbotReadiness(bool p_IsEnabled) {
+    constexpr const char* c_NotReady = "not ready: move the mouse sideways, then hold right mouse";
     const ActionName* s_Horizontal = FindReadyName(m_HorizontalChoice.load());
     const ActionName* s_Vertical = FindReadyName(m_VerticalChoice.load());
-    const float s_URef = m_AimbotURef.load();
-    const uint32_t s_Samples = m_URefSamplesUsed.load();
 
-    if (IsAimbotReady() && s_Horizontal && s_Vertical) {
-        if (m_AimbotURefSource.load() == URefSource::Live) {
-            ImGui::Text(
-                "Ready: look names %s / %s, u_ref %.4g (measured live, %u frames).", s_Horizontal->m_Chars,
-                s_Vertical->m_Chars, s_URef, s_Samples
-            );
-        }
-        else {
-            ImGui::Text(
-                "Ready: look names %s / %s, u_ref %.4g (stored; the live value takes over at %u sideways frames, %u so "
-                "far).", s_Horizontal->m_Chars, s_Vertical->m_Chars, s_URef, c_URefMinSamples, s_Samples
-            );
-        }
-
-        return;
+    if (!s_Horizontal || !s_Vertical) {
+        return { c_NotReady, "close this menu first, the mouse hasn't been seen yet" };
     }
 
-    if (!p_IsEnabled) {
-        ImGui::TextUnformatted(
-            "Tick it, close the panel (Insert) and hold right mouse. The first time ever, move the mouse sideways a "
-            "little before holding right mouse."
-        );
-    }
-    else if (!s_Horizontal || !s_Vertical) {
-        ImGui::TextUnformatted(
-            "Not ready: close the panel, move the mouse sideways a little, then hold right mouse (look names not seen "
-            "yet)."
-        );
-    }
-    else if (s_Horizontal == s_Vertical) {
-        ImGui::TextUnformatted("Not ready: the two look names picked under Advanced, Look inputs are the same name.");
-    }
-    else {
-        ImGui::Text(
-            "Not ready: close the panel, move the mouse sideways a little, then hold right mouse (u_ref: %u of %u "
-            "sideways frames).", s_Samples, c_URefMinSamples
-        );
-    }
-}
-
-// Render thread, under the Aimbot tab's Advanced: the look-input finder (debugging), key cross-checks, the other
-// sliders, the full status.
-void AimAssist::DrawAimbotAdvanced() {
-    // Tick and go: the aimbot no longer needs these; kept for debugging, the nudge test and the dump.
-    if (ImGui::CollapsingHeader("Look inputs (debugging: Aimbot finds the names and u_ref by itself)")) {
-        DrawLookInputs();
-        DrawNameCombo("Horizontal look name", m_HorizontalChoice);
-        DrawNameCombo("Vertical look name", m_VerticalChoice);
-        ImGui::Separator();
+    if (s_Horizontal == s_Vertical) {
+        return { "not ready: both look directions use the same input", "restart the game" };
     }
 
-    if (m_AimKeyBound.load()) {
-        DrawAimKeyState();
+    if (!(m_AimbotURef.load() > 0.f)) {
+        return { c_NotReady, "close this menu first, it needs a little more sideways movement" };
     }
 
-    switch (m_GameAimState.load()) {
-        case AimKeyState::Held:
-            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only) held: yes");
-            break;
-        case AimKeyState::Released:
-            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only) held: no");
-            break;
-        default:
-            ImGui::TextUnformatted("Game's own aim (eIAKBMAim, cross-check only): not read (no game update)");
-            break;
+    AimbotPhase s_Phase;
+    AimbotProblem s_Stop;
+
+    {
+        std::scoped_lock s_Lock(m_AimbotMutex);
+        s_Phase = m_AimbotStatus.m_Phase;
+        s_Stop = { m_AimbotStatus.m_Message, m_AimbotStatus.m_Detail };
     }
 
-    if (const AimKeyState s_Shoot = m_ShootState.load(); s_Shoot != AimKeyState::NotRead) {
-        ImGui::Text(
-            "Game's shoot (eIAKBMShoot, read-only, for recoil) held: %s, presses seen %u",
-            s_Shoot == AimKeyState::Held ? "yes" : "no", m_ShootPresses.load()
-        );
-    }
-
-    DrawClampedSlider("Range (m from 47)", m_AimbotRange, c_AimbotMinRange, c_AimbotMaxRange, "%.0f");
-    DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
-    DrawClampedSlider("Head height (m)", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f");
-
-    // Spec "Target filter": no confirmed read for hostile or civilian, so Everyone only.
-    if (ImGui::BeginCombo("Aim at", "Everyone")) {
-        ImGui::Selectable("Everyone", true);
-        ImGui::Selectable("Hostiles only (not available)", false, ImGuiSelectableFlags_Disabled);
-        ImGui::Selectable("Civilians only (not available)", false, ImGuiSelectableFlags_Disabled);
-        ImGui::EndCombo();
-    }
-
-    bool s_CheckType = m_CheckActorType.load();
-
-    if (ImGui::Checkbox("Check actor type read (unconfirmed, read-only)", &s_CheckType)) {
-        m_CheckActorType.store(s_CheckType);
-    }
-
-    if (s_CheckType) {
-        ActorTypeCheck s_Check;
-
-        {
-            std::scoped_lock s_Lock(m_AimbotMutex);
-            s_Check = m_ActorTypeCheck;
-        }
-
-        ImGui::TextWrapped("Would pick: %s", DescribeActorTypeCheck(s_Check).c_str());
-    }
-
-    ImGui::Separator();
-    DrawAimbotStatus(CopyAimbotStatus());
-}
-
-void AimAssist::DrawAimbotStatus(const AimbotStatus& p_Status) {
-    const AimbotResult& s_Result = p_Status.m_Result;
-    const GainCache& s_Cache = p_Status.m_Cache;
-
-    ImGui::Text(
-        "Status: %s%s%s%s%s", AimbotPhaseName(p_Status.m_Phase), *p_Status.m_Message ? ", " : "",
-        p_Status.m_Message, *p_Status.m_Detail ? ": " : "", p_Status.m_Detail
-    );
-    ImGui::Text(
-        "Cached gain: yaw %s, pitch %s deg per unit at render FOV %s (%s)", FormatMeasured(s_Cache.m_Yaw, "").c_str(),
-        FormatMeasured(s_Cache.m_Pitch, "").c_str(), FormatMeasured(s_Cache.m_FovDeg, " deg").c_str(), s_Cache.m_Note
-    );
-    ImGui::TextWrapped(
-        "Stored gain (mods\\AimAssist.ini): %s%s%s", s_Cache.m_FileNote, *s_Cache.m_FileReason ? ": " : "",
-        s_Cache.m_FileReason
-    );
-
-    const float s_URefNow = m_AimbotURef.load();
-    const StoredURef& s_StoredURef = p_Status.m_StoredURef;
-
-    ImGui::TextWrapped(
-        "u_ref now: %s (%s; %u live sideways frames, %u needed, sampled while Aimbot or Find look inputs is ticked, "
-        "not while right mouse is held)", s_URefNow > 0.f ? FormatMeasured(s_URefNow, "").c_str() : "none",
-        URefSourceName(m_AimbotURefSource.load()), m_URefSamplesUsed.load(), c_URefMinSamples
-    );
-    ImGui::TextWrapped(
-        "Stored u_ref (mods\\AimAssist.ini): %s%s%s; value %s for %s", s_StoredURef.m_FileNote,
-        *s_StoredURef.m_FileReason ? ": " : "", s_StoredURef.m_FileReason,
-        s_StoredURef.m_Value > 0.f ? FormatMeasured(s_StoredURef.m_Value, "").c_str() : "none",
-        s_StoredURef.m_Name.m_Length > 0 ? s_StoredURef.m_Name.m_Chars : "-"
-    );
-
-    if (p_Status.m_Phase == AimbotPhase::Idle) {
-        return;
-    }
-
-    ImGui::Text(
-        "Last press: %.2f s, %d in the cone, locked %s from 47 and %s off the crosshair", s_Result.m_Seconds,
-        s_Result.m_Candidates, FormatMeasured(s_Result.m_LockDistance, " m").c_str(),
-        FormatMeasured(s_Result.m_LockAngle, " deg").c_str()
-    );
-    ImGui::Text(
-        "Target: %s from 47, %s from the camera, %s off the crosshair, error yaw %s pitch %s",
-        FormatMeasured(s_Result.m_Distance, " m").c_str(), FormatMeasured(s_Result.m_CameraDistance, " m").c_str(),
-        FormatMeasured(s_Result.m_Angle, " deg").c_str(), FormatMeasured(s_Result.m_ErrorYaw, " deg").c_str(),
-        FormatMeasured(s_Result.m_ErrorPitch, " deg").c_str()
-    );
-    ImGui::Text(
-        "Gain used: yaw %s, pitch %s deg per unit (%s)", FormatMeasured(s_Result.m_GainYaw, "").c_str(),
-        FormatMeasured(s_Result.m_GainPitch, "").c_str(), s_Result.m_GainSource
-    );
-    ImGui::Text(
-        "u_ref this press: %s (%s%s)", FormatMeasured(s_Result.m_URef, "").c_str(),
-        URefSourceName(s_Result.m_URefSource),
-        s_Result.m_URefSource == URefSource::Stored ? ", calibration pulses halved" : ""
-    );
-    ImGui::TextWrapped(
-        "Tracking: %d frames, %d on the head, %d dead-zone changes, first on the head after %s, largest error after "
-        "that %.3f deg, total turn %.2f deg, last turn ratio %s, most error sign changes in 16 frames %d (stop at 4)",
-        s_Result.m_TrackingFrames, s_Result.m_DeadZoneFrames, s_Result.m_DeadZoneChanges,
-        FormatMeasured(s_Result.m_FirstOnTargetSeconds, " s").c_str(), s_Result.m_MaxErrorAfterOnTarget,
-        s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "").c_str(), s_Result.m_MostSignChanges
-    );
-    ImGui::Text(
-        "From the press: lock %s (frame %d), within 1 deg %s (frame %d), on the head %s (frame %d), soft start over %s",
-        FormatMeasured(s_Result.m_LockSeconds, " s").c_str(), s_Result.m_LockFrame,
-        FormatMeasured(s_Result.m_OneDegSeconds, " s").c_str(), s_Result.m_OneDegFrame,
-        FormatMeasured(s_Result.m_OnHeadSeconds, " s").c_str(), s_Result.m_OnHeadFrame,
-        FormatMeasured(s_Result.m_SoftStartSeconds, " s").c_str()
-    );
-    ImGui::Text("Largest look value sent in one frame: %.4g units", s_Result.m_MaxOutput);
-    ImGui::TextWrapped("Head point: %s", DescribeHeadPoint(s_Result).c_str());
-    ImGui::TextWrapped(
-        "Head bone reads that failed: %d of the last %d frames on this target. This press, locked target: %s. "
-        "Candidates: %s",
-        std::popcount(s_Result.m_FailBits), s_Result.m_FailBitsFrames, DescribeFails(s_Result.m_LockedFails).c_str(),
-        DescribeFails(s_Result.m_CandidateFails).c_str()
-    );
-    ImGui::TextWrapped("Head bone reads: %s", DescribeBoneCost(s_Result).c_str());
-    ImGui::Text(
-        "Lead: target speed %s, lead turn %.3f deg last frame, estimate restarted %d times (jumps)",
-        FormatMeasured(s_Result.m_TargetSpeed, " m/s").c_str(), s_Result.m_LeadTurn, s_Result.m_LeadRestarts
-    );
-    ImGui::Text(
-        "Aimbot cost per frame: last %.1f us, largest %.1f us, average %.1f us over %d frames; %d actor passes, %d alive "
-        "in range at the last",
-        s_Result.m_FrameMicros, s_Result.m_MaxFrameMicros,
-        s_Result.m_TimedFrames > 0 ? s_Result.m_TotalMicros / s_Result.m_TimedFrames : 0.0, s_Result.m_TimedFrames,
-        s_Result.m_ActorPasses, s_Result.m_ActorsInRange
-    );
-    ImGui::Text(
-        "Auto switch: %d targets locked this press, %d switches (%d lost while still alive)", s_Result.m_Locks,
-        s_Result.m_SwitchCount, s_Result.m_LostAlive
-    );
-
-    for (int i = 0; i < s_Result.m_SwitchCount && i < static_cast<int>(s_Result.m_Switches.size()); ++i) {
-        const AimbotSwitch& s_Switch = s_Result.m_Switches[i];
-
-        ImGui::Text(
-            "  %d: %s at %.2f s, next lock %s", i + 1, s_Switch.m_Reason, s_Switch.m_LostSeconds,
-            DescribeNextLock(s_Switch).c_str()
-        );
-    }
-
-    ImGui::Text(
-        "Your mouse input while it ran: calibration %.4g, tracking %.4g, ignored by the hard lock %.4g. Shots seen: %d",
-        s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_IgnoredMouseInput, s_Result.m_Shots
-    );
-    ImGui::Text(
-        "Camera: %s from 47's head point, render FOV %s, camera entity changed %d times after the lock",
-        FormatMeasured(s_Result.m_CameraToPlayer, " m").c_str(), FormatMeasured(s_Result.m_RenderFovDeg, " deg").c_str(),
-        s_Result.m_CameraChanges
-    );
+    return s_Phase == AimbotPhase::Stopped && !IsRoutineStop(s_Stop) ? s_Stop : AimbotProblem {};
 }
 
 // Render thread, on the button. Copies under the lock, logs outside it.
@@ -5893,86 +5703,13 @@ ReactEntry* AimAssist::CurrentReactEntry() {
     return &m_ReactLog.m_Entries[static_cast<size_t>(m_ReactLog.m_Count - 1) % c_ReactLogSize];
 }
 
-// Render thread. The last c_ReactLogSize locks, newest first. The text is rebuilt every c_UiTextRefresh, not every
-// frame; the frames in between draw the stored lines.
-void AimAssist::DrawReactLog() {
-    ReactText& s_Text = m_ReactText;
-    const auto s_Now = std::chrono::steady_clock::now();
-
-    if (s_Now - s_Text.m_Time >= c_UiTextRefresh) {
-        ReactLog s_Log;
-
-        {
-            std::scoped_lock s_Lock(m_AimbotMutex);
-            s_Log = m_AimbotReact;
-        }
-
-        s_Text.m_Time = s_Now;
-        snprintf(
-            s_Text.m_Header, sizeof(s_Text.m_Header),
-            "Time to on target (last %d locks, newest first; from the press, or from the loss for a re-lock):",
-            static_cast<int>(std::min<size_t>(static_cast<size_t>(std::max(s_Log.m_Count, 0)), c_ReactLogSize))
-        );
-        s_Text.m_Count = 0;
-
-        for (int i = 0; i < s_Log.m_Count && i < static_cast<int>(c_ReactLogSize); ++i) {
-            const ReactEntry& s_Entry = s_Log.m_Entries[static_cast<size_t>(s_Log.m_Count - 1 - i) % c_ReactLogSize];
-
-            snprintf(
-                s_Text.m_Lines[s_Text.m_Count], sizeof(s_Text.m_Lines[0]), "  %d. %s", i + 1,
-                DescribeReactEntry(s_Entry).c_str()
-            );
-            ++s_Text.m_Count;
-        }
-    }
-
-    ImGui::TextUnformatted(s_Text.m_Header);
-
-    for (int i = 0; i < s_Text.m_Count; ++i) {
-        ImGui::TextWrapped("%s", s_Text.m_Lines[i]);
-    }
-}
-
 // Render thread, every c_UiTextRefresh: the window's status bar. Plain values only, no allocation.
 void AimAssist::FormatStatusLine(char* p_Buffer, size_t p_Size) {
-    AimbotPhase s_Phase;
-    const char* s_Message;
-    ReactEntry s_Last;
-    bool s_HasLast;
-
-    {
-        std::scoped_lock s_Lock(m_AimbotMutex);
-        s_Phase = m_AimbotStatus.m_Phase;
-        s_Message = m_AimbotStatus.m_Message;
-        s_HasLast = m_AimbotReact.m_Count > 0;
-        s_Last = s_HasLast
-                     ? m_AimbotReact.m_Entries[static_cast<size_t>(m_AimbotReact.m_Count - 1) % c_ReactLogSize]
-                     : ReactEntry {};
-    }
-
-    // Tick and go: before the first press, say what is missing instead of "idle".
-    if (s_Phase == AimbotPhase::Idle && m_AimbotEnabled.load() && !IsAimbotReady()) {
-        s_Message = "not ready: move the mouse sideways a little, then hold right mouse";
-    }
-
-    char s_LastLock[96] = "no lock yet";
-
-    if (s_HasLast) {
-        if (s_Last.m_OnTargetFrames < 0) {
-            snprintf(s_LastLock, sizeof(s_LastLock), "last lock: not on target yet");
-        }
-        else {
-            snprintf(
-                s_LastLock, sizeof(s_LastLock), "last lock: on target in %.0f ms (%s)", s_Last.m_OnTargetMs,
-                ReactSourceName(s_Last.m_OnTargetSource)
-            );
-        }
-    }
+    const char* s_Problem = m_Ui.m_Problem.m_Message;
 
     snprintf(
-        p_Buffer, p_Size, "Aimbot %s | %s%s%s | %s | ESP %s | %.0f fps", m_AimbotEnabled.load() ? "on" : "off",
-        AimbotPhaseName(s_Phase), *s_Message ? ", " : "", s_Message, s_LastLock, m_EspEnabled.load() ? "on" : "off",
-        ImGui::GetIO().Framerate
+        p_Buffer, p_Size, "Aimbot %s | ESP %s | %.0f fps%s%s", m_AimbotEnabled.load() ? "on" : "off",
+        m_EspEnabled.load() ? "on" : "off", ImGui::GetIO().Framerate, *s_Problem ? " | " : "", s_Problem
     );
 }
 

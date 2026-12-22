@@ -177,6 +177,7 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
 
     if (s_Now - s_Ui.m_StatusTime >= c_UiTextRefresh) {
         s_Ui.m_StatusTime = s_Now;
+        s_Ui.m_Problem = FindAimbotProblem();
         FormatStatusLine(s_Ui.m_Status, sizeof(s_Ui.m_Status));
     }
 
@@ -265,11 +266,6 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
 
 void AimAssist::DrawAimbotTab() {
     DrawAimbotControls();
-
-    // Own IDs: both tabs draw in the same child window, and a shared ID would share the open state.
-    if (ImGui::CollapsingHeader("Advanced##aimbot")) {
-        DrawAimbotAdvanced();
-    }
 }
 
 void AimAssist::DrawEspTab() {

@@ -19,3 +19,6 @@ target_include_directories(AimAssist PRIVATE
 target_link_libraries(AimAssist PRIVATE
         ZHMModSDK
 )
+
+target_compile_options(AimAssist PRIVATE /Ob2 /GL)
+target_link_options(AimAssist PRIVATE /LTCG /INCREMENTAL:NO /OPT:REF /OPT:ICF)

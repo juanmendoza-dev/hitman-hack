@@ -1,5 +1,6 @@
 spin_pose_test.cpp
 spin_hook_test.cpp
+spin_create_test.cpp
 sign constant at 0x141d50e30: 00000000 00000000 80000000 80000000
 
 with tail, 231 bones, 200 random rigs, poses and angles
@@ -99,8 +100,7 @@ ALL PASSED (0 failed)
 
   log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
   log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
-  log: [Spin] hooks created (disabled), AimAssist.dll pinned
-  log: [Spin] setup took 52.8 ms (one time, first tick only)
+  log: [Spin] hooks created (disabled) in 60.1 ms, AimAssist.dll pinned
   log: [Spin] hooks enabled
 PASS  both patterns found once at the expected RVAs, hooks on
 PASS  both prologues patched
@@ -118,7 +118,7 @@ PASS  short parent table: passed through unturned
 PASS  empty pose: the game's own early return
 PASS  count differs from nBoneCount: passed through
 PASS  unreadable pose: caught, not a crash
-  8 threads, 5348 jobs, 0 bad
+  8 threads, 6084 jobs, 0 bad
 PASS  worker threads against a moving angle
 PASS  scene not playing: unturned
 PASS  back in play: previous = current again
@@ -157,3 +157,104 @@ PASS  Stop: both boxes off
 PASS  Stop: hooks off
 
 ALL PASSED (0 failed)
+
+late
+  range filled, 3 region(s) reserved
+PASS  full range: MH_CreateHook gives 9, as in the user's log
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] MH_CreateHook (outer) failed: MH_ERROR_MEMORY_ALLOC
+  log: [Spin] within 1 GB of 0x1BFF344F7D0: 0 usable free region(s), 0 usable address(es), last error 0
+PASS  full range: the tick fails, box unticked, game code untouched
+PASS  the box can still be clicked
+  log: [Spin] within 1 GB of 0x1BFF344F7D0: 1 usable free region(s), 3 usable address(es), last error 0
+PASS  a 192K hole is counted as 1 region, 3 addresses
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] hooks created (disabled) in 52.1 ms, AimAssist.dll pinned
+  log: [Spin] hooks enabled
+PASS  range free again: the next tick works
+PASSED (0 failed)
+
+early
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] hooks created (disabled) in 53.2 ms, AimAssist.dll pinned
+PASS  created early, game code untouched
+  range filled, 4 region(s) reserved
+PASS  after Start: off, box usable
+  log: [Spin] hooks enabled
+PASS  full range: tick works
+  log: [Spin] hooks disabled
+PASS  full range: untick works
+  log: [Spin] hooks enabled
+PASS  full range: tick again works
+PASSED (0 failed)
+
+early-fails
+  range filled, 4 region(s) reserved
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] MH_CreateHook (outer) failed: MH_ERROR_MEMORY_ALLOC
+  log: [Spin] within 1 GB of 0x23D4301F7D0: 0 usable free region(s), 0 usable address(es), last error 0
+  log: [Spin] no hooks yet, ticking a box tries again
+PASS  early creation failed, the box can be clicked
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] MH_CreateHook (outer) failed: MH_ERROR_MEMORY_ALLOC
+  log: [Spin] within 1 GB of 0x23D4301F7D0: 0 usable free region(s), 0 usable address(es), last error 0
+PASS  still full: the tick fails, box still clickable
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] hooks created (disabled) in 54.7 ms, AimAssist.dll pinned
+  log: [Spin] hooks enabled
+PASS  range free again: the next tick works
+PASSED (0 failed)
+
+inner-fails
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] MH_CreateHook (inner) failed: MH_ERROR_NOT_EXECUTABLE
+  log: [Spin] no hooks yet, ticking a box tries again
+PASS  inner can't be hooked: the outer hook is taken back
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] MH_CreateHook (inner) failed: MH_ERROR_NOT_EXECUTABLE
+PASS  same on a tick
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] hooks created (disabled) in 51.7 ms, AimAssist.dll pinned
+  log: [Spin] hooks enabled
+PASS  inner fine again: the next tick works
+PASSED (0 failed)
+
+reload
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+  log: [Spin] hooks created (disabled) in 56.2 ms, AimAssist.dll pinned
+  log: [Spin] hooks enabled
+  log: [Spin] stopped: hooks disabled, 0 job(s) still inside
+PASS  unload: hooks off, kept
+PASS  load again: nothing created twice, off
+  log: [Spin] hooks enabled
+PASS  tick works after a reload
+  log: [Spin] stopped: hooks disabled, 0 job(s) still inside
+  log: [Spin] stopped: hooks disabled, 0 job(s) still inside
+PASS  unload before the engine started: nothing enabled
+PASSED (0 failed)
+
+bad-pattern
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 0 match(es), first at RVA 0x0 (expected 0xE72EE0)
+  log: [Spin] a pattern was not found; no hook installed
+  log: [Spin] no hooks yet, ticking a box tries again
+  log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+  log: [Spin] pattern BuildSkinningMatrices: 0 match(es), first at RVA 0x0 (expected 0xE72EE0)
+  log: [Spin] a pattern was not found; no hook installed
+PASS  pattern gone: no hook, box locked after a tick
+PASS  MinHook never touched
+PASSED (0 failed)
+
+wrong-build
+PASS  wrong build: nothing created, box locked
+PASSED (0 failed)

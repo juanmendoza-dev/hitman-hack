@@ -13,4 +13,4 @@ cl %FLAGS% /I include /I %VCPKG%\include spin_create_test.cpp /Fe:spin_create_te
 .\spin_pose_test.exe %2 || exit /b 1
 echo.
 .\spin_hook_test.exe %2 || exit /b 1
-for %%s in (late) do .\spin_create_test.exe %2 %%s || exit /b 1
+for %%s in (late early early-fails inner-fails reload bad-pattern wrong-build) do .\spin_create_test.exe %2 %%s || exit /b 1

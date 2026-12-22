@@ -408,6 +408,51 @@ bool BoneReader::CheckPages(uintptr_t p_Address, size_t p_Size) {
     return true;
 }
 
+// Asks about the pages of several ranges in one call, which costs little more than asking about one page. Only a page
+// that passes CheckPages' own test (valid, readable protection, no guard or no-cache) is noted as checked. Any other is
+// left alone: the Copy that needs it asks again and decides, VirtualQuery budget included. So this never turns a page
+// down or lets one through that CheckPages would not.
+void BoneReader::AskAhead(std::initializer_list<Range> p_Ranges) {
+    std::array<PSAPI_WORKING_SET_EX_INFORMATION, 16> s_Info; // only the entries asked about are set
+    size_t s_Asked = 0;
+
+    for (const Range& s_Range : p_Ranges) {
+        if (!IsUserAddress(s_Range.m_Address) || s_Range.m_Size == 0 || s_Range.m_Size > c_MaxReadBytes ||
+            !IsUserAddress(s_Range.m_Address + s_Range.m_Size - 1)) {
+            continue;
+        }
+
+        const uintptr_t s_Last = (s_Range.m_Address + s_Range.m_Size - 1) & ~(c_PageSize - 1);
+
+        for (uintptr_t s_Page = s_Range.m_Address & ~(c_PageSize - 1); s_Page <= s_Last && s_Asked < s_Info.size();
+             s_Page += c_PageSize) {
+            if (!IsKnownPage(s_Page)) {
+                s_Info[s_Asked++] = { reinterpret_cast<void*>(s_Page), {} };
+            }
+        }
+    }
+
+    if (s_Asked == 0) {
+        return;
+    }
+
+    ++m_Frame.m_PageQueries;
+
+    if (!K32QueryWorkingSetEx(
+        GetCurrentProcess(), s_Info.data(), static_cast<DWORD>(s_Asked * sizeof(PSAPI_WORKING_SET_EX_INFORMATION))
+    )) {
+        return;
+    }
+
+    for (size_t i = 0; i < s_Asked && m_PageCount < m_Pages.size(); ++i) {
+        const auto& s_Attributes = s_Info[i].VirtualAttributes;
+
+        if (s_Attributes.Valid && IsReadableProtect(static_cast<DWORD>(s_Attributes.Win32Protection))) {
+            m_Pages[m_PageCount++] = reinterpret_cast<uintptr_t>(s_Info[i].VirtualAddress);
+        }
+    }
+}
+
 bool BoneReader::Copy(uintptr_t p_Address, void* p_Out, size_t p_Size) {
     ++m_Frame.m_Copies;
 
@@ -510,6 +555,8 @@ BoneFail BoneReader::Load(uintptr_t p_Actor) {
     uint8_t s_NetworkBlock[c_NetworkBlock];
     uint8_t s_BoneDataBlock[c_BoneDataBlock];
 
+    AskAhead({ { s_Network, sizeof(s_NetworkBlock) }, { s_BoneData, sizeof(s_BoneDataBlock) } });
+
     if (!Copy(s_Network, s_NetworkBlock, sizeof(s_NetworkBlock)) ||
         !Copy(s_BoneData, s_BoneDataBlock, sizeof(s_BoneDataBlock))) {
         return BoneFail::Unreadable;
@@ -526,7 +573,23 @@ BoneFail BoneReader::Load(uintptr_t p_Actor) {
         return BoneFail::NullPointer;
     }
 
+    const auto s_Count = At<uint32_t>(s_BoneDataBlock, c_BoneDataCount);
+    const auto s_ParentBegin = At<uintptr_t>(s_BoneDataBlock, c_BoneDataParentBegin);
+    const uint8_t* s_Map = s_BoneDataBlock + c_BoneDataMap;
+    const MapView s_View {
+        At<uintptr_t>(s_Map, c_MapBuckets), At<uintptr_t>(s_Map, c_MapNodes), At<uint32_t>(s_Map, c_MapBucketCount)
+    };
+    const auto s_MapCount = At<uint32_t>(s_Map, c_MapCount);
     uint8_t s_XBlock[c_XBlock];
+
+    // Nothing read so far is checked yet, but a page can be asked about at any address. Every value is tested below,
+    // before the memory it points at is read.
+    AskAhead({
+        { s_X + c_XBlockStart, sizeof(s_XBlock) },
+        { s_ParentBegin, std::min<size_t>(s_Count, c_MaxBones) * sizeof(int32_t) },
+        { s_View.m_Buckets, std::min<size_t>(s_View.m_BucketCount, c_MaxBones) * sizeof(uint32_t) },
+        { s_View.m_Nodes, std::min<size_t>(s_MapCount, c_MaxBones) * c_MapNodeSize },
+    });
 
     if (!Copy(s_X + c_XBlockStart, s_XBlock, sizeof(s_XBlock))) {
         return BoneFail::Unreadable;
@@ -539,7 +602,6 @@ BoneFail BoneReader::Load(uintptr_t p_Actor) {
 
     const auto s_Begin = At<uintptr_t>(s_XBlock, c_XBegin);
     const auto s_End = At<uintptr_t>(s_XBlock, c_XEnd);
-    const auto s_Count = At<uint32_t>(s_BoneDataBlock, c_BoneDataCount);
 
     if (s_Begin == 0) {
         return BoneFail::NullPointer;
@@ -558,7 +620,6 @@ BoneFail BoneReader::Load(uintptr_t p_Actor) {
     }
 
     // Parent table, one bulk copy of [0, n) (the table may be n + 1 long; the extra entry is never read).
-    const auto s_ParentBegin = At<uintptr_t>(s_BoneDataBlock, c_BoneDataParentBegin);
     const auto s_ParentEnd = At<uintptr_t>(s_BoneDataBlock, c_BoneDataParentEnd);
 
     if (s_ParentBegin == 0) {
@@ -575,12 +636,6 @@ BoneFail BoneReader::Load(uintptr_t p_Actor) {
     }
 
     // Map header from the bone data block.
-    const uint8_t* s_Map = s_BoneDataBlock + c_BoneDataMap;
-    const MapView s_View {
-        At<uintptr_t>(s_Map, c_MapBuckets), At<uintptr_t>(s_Map, c_MapNodes), At<uint32_t>(s_Map, c_MapBucketCount)
-    };
-    const auto s_MapCount = At<uint32_t>(s_Map, c_MapCount);
-
     if (s_MapCount == 0 || s_MapCount > c_MapMaxCount || s_View.m_BucketCount == 0 ||
         s_View.m_BucketCount > c_MapMaxBuckets || s_View.m_Buckets == 0 || s_View.m_Nodes == 0) {
         return BoneFail::MapBad;

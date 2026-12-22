@@ -22,6 +22,7 @@
 #include <Glacier/ZModule.h>
 #include <Glacier/ZScene.h>
 
+#include "Perf.h"
 #include "SpinPose.h"
 
 namespace Spin {
@@ -230,6 +231,7 @@ namespace Spin {
 
         // Every skinned entity, every frame. Not 47's: straight to the original.
         uint64_t OuterDetour(void* p_Job) {
+            Perf::Add(Perf::Event::SkinnedEntity);
             const uintptr_t s_Target = g_TargetEntity.load(std::memory_order_acquire);
 
             if (p_Job != nullptr && s_Target != 0 &&
@@ -243,6 +245,7 @@ namespace Spin {
         // 47's job only. The pose to hand to the original: this thread's turned copy, or the game's own. Call 0 is the
         // current pose, call 1 the previous one (motion blur; never seen in the probe's log).
         __declspec(noinline) uint64_t PickPose(uint64_t p_Pose, uint64_t p_Rig, uint64_t p_BoneCount) {
+            const Perf::Scope s_Timer(Perf::Step::SpinPose);
             const float s_Angle = t_CallIndex++ == 0 ? t_Angles.m_Current : t_Angles.m_Previous;
             const PoseResult s_Result =
                 CopyTurnedPose(p_Pose, p_Rig, static_cast<uint32_t>(p_BoneCount), MakeHalfYaw(s_Angle));
@@ -662,6 +665,7 @@ namespace Spin {
 
         // Game thread, every frame (eUpdateAlways, so the entity is dropped in menus and while loading too).
         void FrameHook::OnFrameUpdate(const SGameUpdateEvent& p_Event) {
+            const Perf::Scope s_Timer(Perf::Step::SpinFrame);
             const uintptr_t s_Entity = g_Enabled.load(std::memory_order_relaxed) ? FindPlayerEntity() : 0;
 
             if (s_Entity == 0) {

@@ -1,4 +1,5 @@
 #include "AimAssist.h"
+#include "Perf.h"
 #include "Spin.h"
 #include "TracerMath.h"
 
@@ -2016,6 +2017,7 @@ AimAssist::~AimAssist() {
 // The SDK removes these detours when the mod unloads (ModLoader::UnloadMod, ClearDetoursWithContext).
 void AimAssist::Init() {
     LoadUiSettings();
+    Perf::Start(GetSettingBool("perf", "timing", false));
 
     // Head bone: the build gate reads HITMAN3.exe's PE timestamp once, before the frame update runs.
     const auto s_ModuleBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
@@ -2054,6 +2056,8 @@ void AimAssist::OnDrawMenu() {}
 
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
 void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
+    Perf::OnFrame();
+    const Perf::Scope s_Timer(Perf::Step::GameFrame);
     const auto s_Now = std::chrono::steady_clock::now();
     FrameInput s_Frame;
     s_Frame.m_Now = s_Now;
@@ -2068,9 +2072,14 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
 
     HarvestLookInputs(s_Now, s_Frame.m_AimKey.m_Held);
     UpdateNudge(s_Frame);
-    HandlePanicKey();
-    ReadShootKey(s_Now);
-    ReadGameAimKey();
+
+    {
+        const Perf::Scope s_KeysTimer(Perf::Step::Keys);
+        HandlePanicKey();
+        ReadShootKey(s_Now);
+        ReadGameAimKey();
+    }
+
     UpdateAimbot(s_Frame);
     UpdateActorTypeCheck();
 
@@ -2078,11 +2087,20 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     const float s_EspMaxDistance = m_EspMaxDistance.load();
 
     if (s_EspEnabled) {
-        CollectActors(s_EspMaxDistance, m_ActorFrame);
+        {
+            const Perf::Scope s_CollectTimer(Perf::Step::CollectActors);
+            CollectActors(s_EspMaxDistance, m_ActorFrame);
+        }
+
         UpdateEspFrame(s_EspMaxDistance);
     }
 
     UpdateSkeletonEsp(s_EspEnabled, s_Frame.m_SceneCleared);
+
+    const BoneReadStats& s_Bones = m_Bones.FrameStats();
+    Perf::Add(Perf::Event::BoneRead, s_Bones.m_Calls + s_Bones.m_SkeletonCalls);
+    Perf::Add(Perf::Event::PageQuery, s_Bones.m_PageQueries);
+    Perf::Add(Perf::Event::VirtualQuery, s_Bones.m_VirtualQueries);
 
     if (!m_ShowWindow.load()) {
         return;
@@ -2110,6 +2128,7 @@ bool AimAssist::UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now) {
 
 // Game thread. The ESP's part of this frame's actors: those within its own range, in the same order.
 void AimAssist::UpdateEspFrame(float p_MaxDistance) {
+    const Perf::Scope s_Timer(Perf::Step::EspFrame);
     EspFrame s_Frame;
     s_Frame.m_Time = std::chrono::steady_clock::now();
 
@@ -2180,6 +2199,7 @@ void AimAssist::DrawEspControls() {
 
 // Render thread. Our window only while the SDK UI has focus (Insert); closed, DrawWindow returns at once.
 void AimAssist::OnDrawUI(bool p_HasFocus) {
+    const Perf::Scope s_Timer(Perf::Step::DrawUi);
     m_UiHasFocus.store(p_HasFocus);
     m_ShowAimbotWindow.store(p_HasFocus && m_Ui.m_Tab == UiTab::Aimbot);
 
@@ -2213,6 +2233,7 @@ void AimAssist::OnDrawUI(bool p_HasFocus) {
 // Render thread. ModSDK::OnPresent only runs OnDraw3D while the SDK UI is visible, so F11 hides the boxes too.
 // ImGui draw lists would also hide with F11, and are faded to 30% alpha while the SDK panel is closed.
 void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
+    const Perf::Scope s_Timer(Perf::Step::DrawBoxes);
     if (!m_EspEnabled.load()) {
         return;
     }
@@ -2340,6 +2361,7 @@ namespace {
 // which the aimbot gets first) and after the box ESP's CollectActors, so the skeletons are read for the same actors
 // the boxes are drawn for. Nothing is read while either toggle is off.
 void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
+    const Perf::Scope s_Timer(Perf::Step::Skeleton);
     const bool s_On = p_EspEnabled && m_SkeletonEnabled.load();
 
     if (p_SceneCleared || !s_On) {
@@ -2415,6 +2437,7 @@ void AimAssist::DrawSkeletonControls() {
 
 // Render thread. Same gates as the boxes: "ESP on", the SDK UI visible (OnDraw3D), a frame from the last 200 ms.
 void AimAssist::DrawSkeletons(IRenderer* p_Renderer) {
+    const Perf::Scope s_Timer(Perf::Step::DrawSkeletons);
     if (!m_EspEnabled.load() || !m_SkeletonEnabled.load()) {
         m_SkeletonDrawnCount.store(0);
         return;
@@ -2450,14 +2473,19 @@ void AimAssist::DrawSkeletons(IRenderer* p_Renderer) {
 
 // Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.
 void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
+    const Perf::Scope s_Timer(Perf::Step::Draw3D);
     // Review A6: for the aimbot's settle, trace and gain cache, so only read while the aimbot is ticked. Stale while
     // F11 hides the SDK UI (no OnDraw3D then).
     m_RenderFovYDeg.store(m_AimbotEnabled.load() ? ReadRenderFovYDeg().value_or(c_NotMeasured) : c_NotMeasured);
 
     DrawEspBoxes(p_Renderer);
     DrawSkeletons(p_Renderer);
-    DrawNudgeMarker(p_Renderer);
-    DrawAimbotMarker(p_Renderer);
+
+    {
+        const Perf::Scope s_MarkersTimer(Perf::Step::DrawMarkers);
+        DrawNudgeMarker(p_Renderer);
+        DrawAimbotMarker(p_Renderer);
+    }
 
     if (!m_ShowWindow.load()) {
         return;
@@ -2486,6 +2514,8 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
 // axis (review A5), or, under the hard lock, replaced by that delta (0 once taken). Every other call gets the original
 // value back.
 DEFINE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId) {
+    Perf::Add(Perf::Event::AnalogRead);
+
     const bool s_Find = m_FindLookInputs.load(std::memory_order_acquire);
     const bool s_Watch = !s_Find && m_AimbotEnabled.load(std::memory_order_acquire);
     const int64_t s_OutputTicks = m_LookOutputTicks.load(std::memory_order_acquire);
@@ -2735,6 +2765,7 @@ const ActionName* AimAssist::FindReadyName(int p_Slot) const {
 // Game thread, every frame update. Takes the detour's counts since the last update ("one frame"), keeps one-second
 // totals per name, publishes them once a second, and feeds u_ref from the chosen horizontal name.
 void AimAssist::HarvestLookInputs(std::chrono::steady_clock::time_point p_Now, bool p_AimKeyHeld) {
+    const Perf::Scope s_Timer(Perf::Step::LookInput);
     const int s_HorizontalSlot = m_HorizontalChoice.load();
     const int s_VerticalSlot = m_VerticalChoice.load();
     // Frozen while the nudge test is on, so u_ref can't change under a nudge or pick up fast aiming moves, and while
@@ -2917,6 +2948,7 @@ bool AimAssist::ReadAimKey() {
 // Game thread, while the AIMBOT window is open and the check is ticked: the actor the aimbot would pick now (current
 // sliders), and the unconfirmed type read on it. Its own actor pass; the ESP's comes after.
 void AimAssist::UpdateActorTypeCheck() {
+    const Perf::Scope s_Timer(Perf::Step::TypeCheck);
     ActorTypeCheck s_Check;
     const char* s_CameraProblem = "";
     const std::optional<CameraPose> s_Pose = m_ShowAimbotWindow.load() && m_CheckActorType.load()
@@ -3027,6 +3059,7 @@ AimKeyEdge AimAssist::ReadAimKeyEdge(bool p_HasFocus) {
 // already on and the SDK UI not focused, so ticking the toggle with the button down, or holding it through a pause,
 // starts nothing.
 void AimAssist::UpdateNudge(const FrameInput& p_Frame) {
+    const Perf::Scope s_Timer(Perf::Step::Nudge);
     const auto s_Now = p_Frame.m_Now;
     const bool s_Enabled = m_NudgeEnabled.load();
     const bool s_HasFocus = p_Frame.m_HasFocus;
@@ -3366,6 +3399,7 @@ DEFINE_ZHM_PLUGIN(AimAssist);
 // and the SDK UI not focused. A new scene stops a press but keeps the cached gain: its key (the two look names, the
 // render FOV) is checked again at every press, and the stops still drop it.
 void AimAssist::UpdateAimbot(const FrameInput& p_Frame) {
+    const Perf::Scope s_Timer(Perf::Step::Aimbot);
     const auto s_CostStart = std::chrono::steady_clock::now();
     const bool s_Enabled = m_AimbotEnabled.load();
     const bool s_Held = p_Frame.m_AimKey.m_Held;

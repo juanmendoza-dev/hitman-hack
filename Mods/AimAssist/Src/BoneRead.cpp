@@ -5,6 +5,8 @@
 #include <cstring>
 #include <iterator>
 
+#include <intrin.h>
+
 #include <Windows.h>
 #include <Psapi.h>
 
@@ -130,6 +132,12 @@ namespace {
     // Non-null and inside the x64 user range. Anything else is not even asked about.
     bool IsUserAddress(uintptr_t p_Address) {
         return p_Address >= 0x10000 && p_Address <= 0x7FFFFFFEFFFF;
+    }
+
+    void Prefetch(uintptr_t p_Address, size_t p_Size) {
+        for (size_t i = 0; i < p_Size; i += 64) {
+            _mm_prefetch(reinterpret_cast<const char*>(p_Address + i), _MM_HINT_T0);
+        }
     }
 
     template <class T>
@@ -590,6 +598,11 @@ BoneFail BoneReader::Load(uintptr_t p_Actor) {
         { s_View.m_Buckets, std::min<size_t>(s_View.m_BucketCount, c_MaxBones) * sizeof(uint32_t) },
         { s_View.m_Nodes, std::min<size_t>(s_MapCount, c_MaxBones) * c_MapNodeSize },
     });
+
+    // The joint lookups hop around the map, so its memory is asked for now. A hint, it can't fault.
+    Prefetch(s_View.m_Buckets, std::min<size_t>(s_View.m_BucketCount, c_MaxBones) * sizeof(uint32_t));
+    Prefetch(s_View.m_Nodes, std::min<size_t>(s_MapCount, c_MaxBones) * c_MapNodeSize);
+    Prefetch(s_ParentBegin, std::min<size_t>(s_Count, c_MaxBones) * sizeof(int32_t));
 
     if (!Copy(s_X + c_XBlockStart, s_XBlock, sizeof(s_XBlock))) {
         return BoneFail::Unreadable;

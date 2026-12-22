@@ -332,6 +332,16 @@ void BoneReader::BeginFrame() {
     m_VirtualQueriesLeft = c_VirtualQueryBudget;
 }
 
+bool BoneReader::IsKnownPage(uintptr_t p_Page) const {
+    for (size_t i = 0; i < m_PageCount; ++i) {
+        if (m_Pages[i] == p_Page) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // True if every page of [p_Address, p_Address + p_Size) is committed and readable. The probe's cheap check: one
 // K32QueryWorkingSetEx call for the pages not yet checked in this call (0.4 us flat in the probe's bench). A page it
 // reports as valid must have readable protection, with no guard or no-cache. A page it reports as not valid is outside
@@ -345,18 +355,12 @@ bool BoneReader::CheckPages(uintptr_t p_Address, size_t p_Size) {
 
     const uintptr_t s_First = p_Address & ~(c_PageSize - 1);
     const uintptr_t s_Last = (p_Address + p_Size - 1) & ~(c_PageSize - 1);
-    std::array<PSAPI_WORKING_SET_EX_INFORMATION, c_MaxReadPages> s_Info {};
+    std::array<PSAPI_WORKING_SET_EX_INFORMATION, c_MaxReadPages> s_Info; // only the entries asked about are set
     size_t s_Asked = 0;
 
     for (uintptr_t s_Page = s_First; s_Page <= s_Last && s_Asked < s_Info.size(); s_Page += c_PageSize) {
-        bool s_Known = false;
-
-        for (size_t i = 0; i < m_PageCount; ++i) {
-            s_Known = s_Known || m_Pages[i] == s_Page;
-        }
-
-        if (!s_Known) {
-            s_Info[s_Asked++].VirtualAddress = reinterpret_cast<void*>(s_Page);
+        if (!IsKnownPage(s_Page)) {
+            s_Info[s_Asked++] = { reinterpret_cast<void*>(s_Page), {} };
         }
     }
 

@@ -161,6 +161,7 @@ private:
         uintptr_t p_Actor, const SMatrix43* p_World, bool p_Reuse, SkeletonPose* p_Model, SkeletonPose* p_WorldPose
     );
     bool Copy(uintptr_t p_Address, void* p_Out, size_t p_Size);
+    bool IsKnownPage(uintptr_t p_Page) const;
     bool CheckPages(uintptr_t p_Address, size_t p_Size);
     BoneFail LookUp(const MapView& p_Map, int32_t p_Id, int32_t p_Count, BoneFail p_Missing, int32_t& p_Index);
 

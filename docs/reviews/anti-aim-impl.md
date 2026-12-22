@@ -23,8 +23,9 @@ it is down. `LeftAxis` in `SpinPose.h` is the only place that decides this. Thre
 
 1. **Handedness.** The camera basis was seen in game with det +1, so the world is right-handed, and Z is up. In such a
    space, turning about "left" takes "up" towards the front.
-2. **Pose data.** In the 2026-12-17 bone log, both NPCs' pelvis rotations put the first-listed hip at model +X. The toe
-   and face-like bones sit on the model -Y side. Left cross up is -Y too.
+2. **Pose data.** In the 2026-12-17 bone log, both NPCs' pelvis rotations put the first-listed hip at model +X and turn
+   local +y to about model -Y. The toe and face-like bones have local offsets along +y, so they point to -Y if the bones
+   in between are roughly unrotated (not in the log). Left cross up is -Y too.
 3. **Game code.** `spin-part-b.md` has the game using the negated Y row as 47's forward.
 
 Taking the first-listed hip as the left one is inferred, because that log has no bone IDs. 47's own pose was not looked at.
@@ -33,6 +34,7 @@ Taking the first-listed hip as the left one is inferred, because that log has no
 
 - **Arms on the neck.** The spec says the arms hang off the spine, but nothing on file shows 47's bone tree. If an upper
   arm turns out to hang off the neck, the neck stays still and the head takes the whole angle, so the hands stay on the gun.
+  Nothing on screen says when this happens.
 - **Object check.** The bone map is read only if the rig object has the bone data vtable (`0x1F12268`, as in
   `BoneRead.cpp`). The spin probe log shows 47's rig pointer changing during a session.
 - **Level axis.** If the hips are less than 2 cm apart seen from above (lying on his side), the look-down is skipped.
@@ -73,6 +75,8 @@ figure still looked down by at least 47 of the 60 deg. 47's real scales have not
 ## Untested
 
 - Everything in the game, including 47's bone ID map, his real scales and how the bend looks.
+- The base: the tracers and menu cleanup builds under this one have no recorded in-game result. A menu or ESP problem may
+  come from those.
 - The menu: layout, the reason texts, saving the angle. Only compiled.
 - Twisted poses: the axis follows the hips, so the head may tip a bit sideways when his chest is turned, for example while
   aiming.
@@ -84,7 +88,7 @@ figure still looked down by at least 47 of the 60 deg. 47's real scales have not
 Ask Agent 0 to install it first. The boxes are on the Misc tab under **Anti-aim**.
 
 1. Tick **Look down**. 47's head bends to the floor. Up or sideways is a fail. If nothing happens, note the grey text
-   beside the box.
+   beside the box. If only the head tips while the neck stays straight, write that down: his arms hang off the neck.
 2. Drag **Look-down angle** from 0 to 80. The head follows.
 3. Untick it and tick **Spin**. It spins as before.
 4. Tick both. Untick Spin: the head stays down and he faces the normal way. Tick Spin again and untick Look down: he keeps

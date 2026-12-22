@@ -225,3 +225,5 @@ installed here:
 42. 2026-12-21: anti-aim (`anti-aim` 6c118f3b) installed on the user's word (`AimAssist.dll` SHA-256 d8907d25...d881), backup `Retail\mods\AimAssist.dll.bak-uicleanup` (90473349...). Agent 2 not run. Waiting for the in-game test.
 
 43. 2026-12-21: anti-aim first run: both boxes "MinHook failed" (`MH_CreateHook` outer = 9, memory alloc). Look down still untested in game. Likely hooks created too late (inferred). Prompt `docs/handoff-prompts/agent-1-hook-fix.md`, branch `hook-fix` off `anti-aim`. Agent 2 recommended: hook lifetime and DLL pin timing change.
+
+44. 2026-12-21: hook fix built (`hook-fix` 3e8be6b7, off `anti-aim`, notes `docs/reviews/hook-fix-impl.md`) and installed by Agent 1 on the user's word (`AimAssist.dll` SHA-256 69e157f7...1f09), backup `Retail\mods\AimAssist.dll.bak-antiaim` (d8907d25...). `ZHMModSDK.dll` not changed. Hooks are now created at mod load, and a MinHook failure can be retried. Agent 2 not run. Waiting for the in-game test (at least 5 launches).

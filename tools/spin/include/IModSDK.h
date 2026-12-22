@@ -52,7 +52,8 @@ inline IModSDK* SDK() {
 }
 
 namespace ImGui {
-    inline void BeginDisabled(bool) {}
+    inline bool g_LastDisabled = false;
+    inline void BeginDisabled(bool p_Disabled) { g_LastDisabled = p_Disabled; }
     inline void EndDisabled() {}
     inline void SameLine() {}
     inline bool Checkbox(const char*, bool*) { return false; }

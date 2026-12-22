@@ -310,6 +310,68 @@ namespace Spin {
             return s_Count;
         }
 
+        // After MH_ERROR_MEMORY_ALLOC: is there free memory left where MinHook looks for it? It tries every 64K-aligned
+        // address within 1 GB of the target (buffer.c, MinHook 1.3.4). p_Error is the last error its call left behind: 0
+        // means no allocation was even tried.
+        void LogMemoryNear(uintptr_t p_Target, DWORD p_Error) {
+            constexpr uintptr_t c_Range = 0x40000000;
+            constexpr uintptr_t c_BlockSize = 0x1000;
+
+            SYSTEM_INFO s_System;
+            GetSystemInfo(&s_System);
+
+            const uintptr_t s_Step = s_System.dwAllocationGranularity;
+            const uintptr_t s_Lowest = std::max(
+                reinterpret_cast<uintptr_t>(s_System.lpMinimumApplicationAddress),
+                p_Target > c_Range ? p_Target - c_Range : 0
+            );
+            const uintptr_t s_Highest = std::min(
+                reinterpret_cast<uintptr_t>(s_System.lpMaximumApplicationAddress), p_Target + c_Range
+            ) - (c_BlockSize - 1);
+
+            size_t s_Regions = 0;
+            size_t s_Addresses = 0;
+            MEMORY_BASIC_INFORMATION s_Info;
+
+            for (uintptr_t s_At = s_Lowest;
+                 s_At <= s_Highest && VirtualQuery(reinterpret_cast<const void*>(s_At), &s_Info, sizeof(s_Info)) != 0;) {
+                const uintptr_t s_Next = reinterpret_cast<uintptr_t>(s_Info.BaseAddress) + s_Info.RegionSize;
+                const uintptr_t s_First = (s_At + s_Step - 1) / s_Step * s_Step;
+                const uintptr_t s_End = std::min(s_Next, s_Highest + 1);
+
+                if (s_Info.State == MEM_FREE && s_First < s_End) {
+                    ++s_Regions;
+                    s_Addresses += (s_End - 1 - s_First) / s_Step + 1;
+                }
+
+                s_At = s_Next;
+            }
+
+            Logger::Error(
+                "[Spin] within 1 GB of 0x{:X}: {} usable free region(s), {} usable address(es), last error {}", p_Target,
+                s_Regions, s_Addresses, p_Error
+            );
+        }
+
+        // Under g_HookMutex. Creates one hook, disabled, or logs why not.
+        bool CreateHook(const char* p_Name, uintptr_t p_Target, void* p_Detour, void** p_Original) {
+            SetLastError(0);
+            const MH_STATUS s_Result = MH_CreateHook(reinterpret_cast<void*>(p_Target), p_Detour, p_Original);
+            const DWORD s_Error = GetLastError();
+
+            if (s_Result == MH_OK) {
+                return true;
+            }
+
+            Logger::Error("[Spin] MH_CreateHook ({}) failed: {}", p_Name, MH_StatusToString(s_Result));
+
+            if (s_Result == MH_ERROR_MEMORY_ALLOC) {
+                LogMemoryNear(p_Target, s_Error);
+            }
+
+            return false;
+        }
+
         // Under g_HookMutex. Finds both targets, creates both hooks (disabled) and pins this DLL, or creates nothing.
         bool CreateHooks() {
             uintptr_t s_Outer = 0;
@@ -344,7 +406,7 @@ namespace Spin {
 
             if (s_Init != MH_OK && s_Init != MH_ERROR_ALREADY_INITIALIZED) {
                 g_Status.store(Status::HookFailed);
-                Logger::Error("[Spin] MH_Initialize failed: {}", static_cast<int>(s_Init));
+                Logger::Error("[Spin] MH_Initialize failed: {}", MH_StatusToString(s_Init));
                 return false;
             }
 
@@ -363,24 +425,15 @@ namespace Spin {
 
             void* s_OrigOuter = nullptr;
             void* s_OrigInner = nullptr;
-            const MH_STATUS s_OuterResult = MH_CreateHook(
-                reinterpret_cast<void*>(s_Outer), reinterpret_cast<void*>(&OuterDetour), &s_OrigOuter
-            );
 
-            if (s_OuterResult != MH_OK) {
+            if (!CreateHook("outer", s_Outer, reinterpret_cast<void*>(&OuterDetour), &s_OrigOuter)) {
                 g_Status.store(Status::HookFailed);
-                Logger::Error("[Spin] MH_CreateHook (outer) failed: {}", static_cast<int>(s_OuterResult));
                 return false;
             }
 
             // The outer hook stays created but disabled if this fails; it is never enabled alone.
-            const MH_STATUS s_InnerResult = MH_CreateHook(
-                reinterpret_cast<void*>(s_Inner), reinterpret_cast<void*>(&InnerDetour), &s_OrigInner
-            );
-
-            if (s_InnerResult != MH_OK) {
+            if (!CreateHook("inner", s_Inner, reinterpret_cast<void*>(&InnerDetour), &s_OrigInner)) {
                 g_Status.store(Status::HookFailed);
-                Logger::Error("[Spin] MH_CreateHook (inner) failed: {}", static_cast<int>(s_InnerResult));
                 return false;
             }
 
@@ -407,7 +460,9 @@ namespace Spin {
             }
 
             if (s_Result != MH_OK) {
-                Logger::Error("[Spin] {} hooks failed: {}", p_Enable ? "enabling" : "disabling", static_cast<int>(s_Result));
+                Logger::Error(
+                    "[Spin] {} hooks failed: {}", p_Enable ? "enabling" : "disabling", MH_StatusToString(s_Result)
+                );
                 return false;
             }
 

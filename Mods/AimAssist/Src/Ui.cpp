@@ -12,7 +12,7 @@ namespace {
     // In font sizes and widget rows, because the SDK scales the font with the resolution (16.8 px at 1080p). The
     // smallest window that shows the longest tab (Aimbot, with a two-line message) without scrolling at UI scale 1.
     constexpr float c_UiMinWidthFonts = 45.f;
-    constexpr float c_UiMinHeightRows = 19.f;
+    constexpr float c_UiMinHeightRows = 22.f;
     constexpr float c_UiNavWidthFonts = 7.2f;
     // White text on the accent (buttons, headers, the selected tab) stays readable between these luminances.
     constexpr float c_UiMinAccentLuminance = 0.08f;
@@ -127,8 +127,16 @@ void AimAssist::LoadUiSettings() {
     );
     Spin::SetLookDownAngle(m_Ui.m_LookDownAngle);
     m_Ui.m_Tracers = GetSettingBool("esp", "tracers", false);
+    m_Ui.m_Recoil = static_cast<int>(std::clamp<int64>(
+        GetSettingInt("recoil", "amount", Recoil::c_NormalSlider), Recoil::c_MinSlider, Recoil::c_MaxSlider
+    ));
+    Recoil::SetSlider(m_Ui.m_Recoil);
+    m_Ui.m_RecoilMode = GetSettingInt("recoil", "mode", static_cast<int64>(Recoil::Mode::AlwaysHit)) ==
+        static_cast<int64>(Recoil::Mode::Wait) ? Recoil::Mode::Wait : Recoil::Mode::AlwaysHit;
+    Recoil::SetMode(m_Ui.m_RecoilMode);
     m_Ui.m_Saved = UiSaved { { m_Ui.m_Accent[0], m_Ui.m_Accent[1], m_Ui.m_Accent[2] }, m_Ui.m_Opacity, m_Ui.m_Scale,
-                             m_Ui.m_Tab, m_Ui.m_SpinSpeed, m_Ui.m_LookDownAngle, m_Ui.m_Tracers };
+                             m_Ui.m_Tab, m_Ui.m_SpinSpeed, m_Ui.m_LookDownAngle, m_Ui.m_Tracers, m_Ui.m_Recoil,
+                             m_Ui.m_RecoilMode };
 }
 
 // Render thread, once a changed value is let go of. Each SetSetting* rewrites mods/AimAssist.ini, so only the values
@@ -173,6 +181,16 @@ void AimAssist::SaveUiSettings() {
     if (s_Saved.m_Tracers != s_Ui.m_Tracers) {
         SetSettingBool("esp", "tracers", s_Ui.m_Tracers);
         s_Saved.m_Tracers = s_Ui.m_Tracers;
+    }
+
+    if (s_Saved.m_Recoil != s_Ui.m_Recoil) {
+        SetSettingInt("recoil", "amount", s_Ui.m_Recoil);
+        s_Saved.m_Recoil = s_Ui.m_Recoil;
+    }
+
+    if (s_Saved.m_RecoilMode != s_Ui.m_RecoilMode) {
+        SetSettingInt("recoil", "mode", static_cast<int64>(s_Ui.m_RecoilMode));
+        s_Saved.m_RecoilMode = s_Ui.m_RecoilMode;
     }
 
     s_Ui.m_Dirty = false;
@@ -289,6 +307,51 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
 
 void AimAssist::DrawAimbotTab() {
     DrawAimbotControls();
+    DrawRecoilControls();
+}
+
+// Both apply at once. The slider works with the aimbot off too, so neither depends on the Aimbot box.
+void AimAssist::DrawRecoilControls() {
+    UiState& s_Ui = m_Ui;
+
+    ImGui::SeparatorText("Recoil");
+
+    if (ImGui::SliderInt(
+        "Recoil", &s_Ui.m_Recoil, Recoil::c_MinSlider, Recoil::c_MaxSlider, "%d", ImGuiSliderFlags_AlwaysClamp
+    )) {
+        Recoil::SetSlider(s_Ui.m_Recoil);
+        s_Ui.m_Dirty = true;
+    }
+
+    ImGui::SetItemTooltip("0: no kick. 50: the game's own. 100: every gun kicks like a Desert Eagle.");
+
+    if (const char* s_Problem = Recoil::SliderProblem(); *s_Problem) {
+        ImGui::TextDisabled("%s", s_Problem);
+    }
+
+    const char* s_ModeProblem = Recoil::ModeProblem();
+    int s_Mode = static_cast<int>(s_Ui.m_RecoilMode);
+
+    ImGui::BeginDisabled(*s_ModeProblem != '\0');
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("While locked:");
+    ImGui::SameLine();
+    bool s_Changed = ImGui::RadioButton("Always hit", &s_Mode, static_cast<int>(Recoil::Mode::AlwaysHit));
+    ImGui::SetItemTooltip("Every shot goes to the head, also while the view is thrown up.");
+    ImGui::SameLine();
+    s_Changed |= ImGui::RadioButton("Wait", &s_Mode, static_cast<int>(Recoil::Mode::Wait));
+    ImGui::SetItemTooltip("A click fires once the aim is back on the head.");
+    ImGui::EndDisabled();
+
+    if (*s_ModeProblem) {
+        ImGui::TextDisabled("%s", s_ModeProblem);
+    }
+
+    if (s_Changed) {
+        s_Ui.m_RecoilMode = static_cast<Recoil::Mode>(s_Mode);
+        Recoil::SetMode(s_Ui.m_RecoilMode);
+        s_Ui.m_Dirty = true;
+    }
 }
 
 void AimAssist::DrawEspTab() {

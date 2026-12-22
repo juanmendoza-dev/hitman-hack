@@ -4,6 +4,7 @@
 
 #include <imgui.h>
 
+#include "Recoil.h"
 #include "Spin.h"
 
 // The one AimAssist window (spec docs/specs/custom-ui.md). Render thread only.
@@ -31,6 +32,8 @@ struct UiSaved {
     float m_SpinSpeed = Spin::c_DefaultSpeed;
     float m_LookDownAngle = Spin::c_DefaultLookDown;
     bool m_Tracers = false;
+    int m_Recoil = Recoil::c_NormalSlider;
+    Recoil::Mode m_RecoilMode = Recoil::Mode::AlwaysHit;
 };
 
 // What stops the aimbot from working. String literals, "" = nothing.
@@ -49,6 +52,8 @@ struct UiState {
     float m_SpinSpeed = Spin::c_DefaultSpeed; // section "spin"
     float m_LookDownAngle = Spin::c_DefaultLookDown; // section "spin"
     bool m_Tracers = false; // section "esp"
+    int m_Recoil = Recoil::c_NormalSlider; // section "recoil"
+    Recoil::Mode m_RecoilMode = Recoil::Mode::AlwaysHit; // section "recoil"
     bool m_Dirty = false; // a saved value changed; written once no widget is held
     UiSaved m_Saved;
 

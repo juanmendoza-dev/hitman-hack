@@ -1,5 +1,6 @@
 #include "AimAssist.h"
 #include "Perf.h"
+#include "Recoil.h"
 #include "Spin.h"
 #include "TracerMath.h"
 
@@ -170,6 +171,12 @@ namespace {
     // 1 s long), and a calibration that does doesn't go into the cache.
     constexpr auto c_RecoilGrace = std::chrono::milliseconds(300);
     constexpr auto c_RecoilProgressGrace = std::chrono::milliseconds(1000);
+    // Recoil slider: while a shot's kick is on the view, the lost-target cone and the total turn cap are wider by this
+    // many kicks (an automatic lands a few before the lock pulls back), and the soft start may turn this share of one
+    // kick more per frame. Without the last, an automatic at 100 climbs faster than the soft start's 1 deg a frame.
+    constexpr float c_RecoilAllowanceKicks = 4.f;
+    constexpr float c_RecoilMaxAllowanceDeg = 40.f;
+    constexpr float c_RecoilSoftStartShare = 0.5f;
     constexpr float c_LoopGain = 0.3f;
     constexpr float c_ConvergedDeg = 0.3f;
     constexpr auto c_NudgeMaxTime = std::chrono::seconds(2);
@@ -2033,6 +2040,7 @@ AimAssist::~AimAssist() {
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
     Spin::Stop();
+    Recoil::Stop();
 
     // The SDK has already removed our detours (ModLoader::UnloadMod clears them before deleting the plugin).
     ClearLookOutput();
@@ -2047,9 +2055,11 @@ void AimAssist::Init() {
     const auto s_ModuleBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     m_Bones.Init(s_ModuleBase);
     Spin::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
+    Recoil::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
 
     Hooks::ZInputAction_Analog->AddDetour(this, &AimAssist::ZInputAction_Analog);
     Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &AimAssist::OnClearScene);
+    Hooks::ZHM5WeaponRecoilController_RecoilWeapon->AddDetour(this, &AimAssist::OnRecoilWeapon);
 }
 
 void AimAssist::OnEngineInitialized() {
@@ -2060,6 +2070,7 @@ void AimAssist::OnEngineInitialized() {
     LoadStoredGain();
     LoadStoredURef();
     Spin::Start(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), m_Bones.IsRightBuild());
+    Recoil::Start();
 
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
@@ -2105,6 +2116,8 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     }
 
     UpdateAimbot(s_Frame);
+    PublishRecoilLock();
+    Recoil::LogFrame(IsAimbotActive(m_Aimbot.m_Status.m_Phase));
     UpdateActorTypeCheck();
 
     const bool s_EspEnabled = m_EspEnabled.load();
@@ -2668,9 +2681,20 @@ bool AimAssist::IsLookOwnerEnabled(LookOwner p_Owner) const {
 // Thread unknown. Atomics only: the output goes to 0 at once and the game thread ends any run on its next update.
 DEFINE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
     ClearLookOutput();
+    Recoil::ClearLock();
     m_SceneClearRequested.store(true);
 
     return HookResult<void>(HookAction::Continue());
+}
+
+// 47's shots only: the game calls this from his item-fired handler and nowhere else.
+DEFINE_PLUGIN_DETOUR(
+    AimAssist, void, OnRecoilWeapon, ZHM5WeaponRecoilController* th, const TEntityRef<ZHM5ItemWeapon>& rWeapon
+) {
+    p_Hook->CallOriginal(th, rWeapon);
+    Recoil::OnKick(th, reinterpret_cast<uintptr_t>(rWeapon.m_pInterfaceRef));
+
+    return HookResult<void>(HookAction::Return());
 }
 
 // Any thread. A name takes a slot on its first non-zero value, so the 64 slots go to names that ever moved. From
@@ -3056,6 +3080,53 @@ void AimAssist::ReadShootKey(std::chrono::steady_clock::time_point p_Now) {
 
     m_ShootHeld = s_Held;
     m_ShootState.store(s_Held ? AimKeyState::Held : AimKeyState::Released);
+
+    // In Wait mode the shot can come well after the click.
+    const Recoil::Shot s_Shot = Recoil::LastShot();
+    m_LastShotTime = std::max(m_LastShotTime, s_Shot.m_Time);
+    m_RecoilSettled = s_Shot.m_Settled;
+    m_RecoilDegrees = s_Shot.m_Degrees;
+}
+
+// Game thread. The view may still be moving from a shot: the grace after the click, or the real shot's own kick and
+// recovery when that is longer (a Desert Eagle's takes 0.74 s).
+bool AimAssist::IsRecoiling(std::chrono::steady_clock::time_point p_Now) const {
+    return ShotWithin(p_Now, c_RecoilGrace) || p_Now < m_RecoilSettled;
+}
+
+// Game thread. Degrees the kick may push the target off the crosshair on top of the usual limits, 0 when no shot is
+// recent.
+float AimAssist::RecoilAllowance(std::chrono::steady_clock::time_point p_Now) const {
+    return IsRecoiling(p_Now) ? std::clamp(c_RecoilAllowanceKicks * m_RecoilDegrees, 0.f, c_RecoilMaxAllowanceDeg) : 0.f;
+}
+
+// Game thread, after UpdateAimbot, every frame: what the weapon hooks may use. No lock, or a head bone that can't be read
+// while it should be, and they leave shooting alone.
+void AimAssist::PublishRecoilLock() {
+    const AimbotStatus& s_Status = m_Aimbot.m_Status;
+    const AimbotResult& s_Result = s_Status.m_Result;
+    const bool s_IsLocked = s_Status.m_HasTarget &&
+        (s_Status.m_Phase == AimbotPhase::Calibrating || s_Status.m_Phase == AimbotPhase::Tracking);
+    const bool s_HeadOk = s_Result.m_HeadSource == HeadSource::Bone || s_Result.m_HeadSource == HeadSource::BoneHeld ||
+        (s_Result.m_HeadSource == HeadSource::Fallback && !s_Result.m_Settings.m_UseHeadBone);
+    const auto s_Player = s_IsLocked && s_HeadOk ? SDK()->GetLocalPlayer() : TEntityRef<ZHitman5> {};
+
+    if (!s_Player || !IsFinite(s_Status.m_Head)) {
+        Recoil::ClearLock();
+        return;
+    }
+
+    Recoil::Lock s_Lock;
+    s_Lock.m_Locked = true;
+    s_Lock.m_OnHead = Recoil::IsOnHead(s_Result.m_Angle, s_Result.m_CameraDistance);
+    s_Lock.m_Head = { s_Status.m_Head.x, s_Status.m_Head.y, s_Status.m_Head.z };
+    s_Lock.m_Player = reinterpret_cast<uintptr_t>(s_Player.m_entityRef.m_pObj);
+
+    if (const LeadEstimate& s_Lead = m_Aimbot.m_Lead; s_Lead.m_Samples >= c_LeadMinSamples && IsFinite(s_Lead.m_Velocity)) {
+        s_Lock.m_Velocity = { s_Lead.m_Velocity.x, s_Lead.m_Velocity.y, s_Lead.m_Velocity.z };
+    }
+
+    Recoil::PublishLock(s_Lock);
 }
 
 // Game thread. The shoot action read held within p_Window before p_Now.

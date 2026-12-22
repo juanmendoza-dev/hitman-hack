@@ -708,10 +708,16 @@ private:
     void HandlePanicKey();
     void ReadShootKey(std::chrono::steady_clock::time_point p_Now);
     bool ShotWithin(std::chrono::steady_clock::time_point p_Now, std::chrono::milliseconds p_Window) const;
+    bool IsRecoiling(std::chrono::steady_clock::time_point p_Now) const;
+    float RecoilAllowance(std::chrono::steady_clock::time_point p_Now) const;
+    void PublishRecoilLock();
     void UpdateActorTypeCheck();
     void ReadGameAimKey();
 
     DECLARE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene);
+    DECLARE_PLUGIN_DETOUR(
+        AimAssist, void, OnRecoilWeapon, ZHM5WeaponRecoilController* th, const TEntityRef<ZHM5ItemWeapon>& rWeapon
+    );
     std::optional<LookDelta> FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks);
     LookFrame TakeLookFrame();
     bool IsLookOwnerEnabled(LookOwner p_Owner) const;
@@ -758,6 +764,7 @@ private:
     void FlushGainFile();
     void PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
     void DrawAimbotControls();
+    void DrawRecoilControls();
     void FormatStatusLine(char* p_Buffer, size_t p_Size);
     void OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::time_point p_Now);
     void CloseReactEntry(const char* p_End);
@@ -905,7 +912,9 @@ private:
     bool m_AimbotWasEnabled = false;
     bool m_ShootHeld = false;
     uint32_t m_ShootPressCount = 0;
-    std::chrono::steady_clock::time_point m_LastShotTime; // last frame the shoot action read held
+    std::chrono::steady_clock::time_point m_LastShotTime; // last frame the shoot action read held, or last real shot
+    std::chrono::steady_clock::time_point m_RecoilSettled; // the last real shot's kick and recovery are over
+    float m_RecoilDegrees = 0.f; // the size of its kick
 
     // Game thread to render thread.
     std::mutex m_NudgeMutex;

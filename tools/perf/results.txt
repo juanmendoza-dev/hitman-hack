@@ -1,0 +1,74 @@
+# Raw benchmark output, 2026-12-22, i5-11400F, RTX 2060. Microseconds per frame, median of 3 rounds.
+
+## Baseline (6d08810f) -> optimised (2a355ae8), compare.ps1, 300 NPCs, 250 frames
+all off                              game     2.4 ->     1.7  (p99     12 ->      5)   draw    1.0 ->    0.8   same lines
+boxes 60 m                           game    44.7 ->    16.0  (p99     79 ->     35)   draw    7.3 ->    5.6   same lines
++ tracers                            game    44.0 ->    15.8  (p99     90 ->     30)   draw    9.6 ->    7.6   same lines
++ skeletons 40 m                     game   173.2 ->    93.0  (p99    289 ->    144)   draw   15.3 ->   11.4   same lines
+ESP 200 m, skeletons 100 m, 4 px     game   192.8 ->   106.9  (p99    288 ->    156)   draw   49.6 ->   45.1   same lines
++ aimbot ticked                      game   173.5 ->    92.6  (p99    268 ->    140)   draw   15.3 ->   11.7   same lines
++ aimbot tracking                    game   174.9 ->    94.6  (p99    255 ->    157)   draw   15.4 ->   11.7   same lines
+analog all off                       21.6 -> 17.4 ns
+analog aimbot ticked                 46.7 -> 31.9 ns
+
+## No timing code (69e157f7) -> timing code, off (6d08810f), 80 frames, 7 rounds
+all off                              game     2.3 ->     2.4  (p99     15 ->     16)   draw    1.0 ->    1.1   same lines
+boxes 60 m                           game    44.4 ->    43.5  (p99     91 ->     93)   draw    7.1 ->    7.3   same lines
++ tracers                            game    44.0 ->    44.5  (p99     99 ->     82)   draw    9.4 ->    9.7   same lines
++ skeletons 40 m                     game   173.5 ->   172.4  (p99    267 ->    255)   draw   14.9 ->   14.8   same lines
+ESP 200 m, skeletons 100 m, 4 px     game   195.3 ->   194.4  (p99    286 ->    279)   draw   49.4 ->   49.7   same lines
++ aimbot ticked                      game   174.0 ->   172.9  (p99    276 ->    243)   draw   14.9 ->   15.1   same lines
++ aimbot tracking                    game   176.0 ->   174.1  (p99    278 ->    260)   draw   14.9 ->   15.1   same lines
+analog all off                       20.1 -> 21.9 ns
+analog aimbot ticked                 45.4 -> 46.9 ns
+
+## Spin hooks, spin_bench.bat, 3 runs each, before then after
+before: 231 bones, game's skinning alone 2374 ns. Added: any NPC 3 ns, 47 spinning 327 ns, 47 spin + look down 489 ns
+after:  231 bones, game's skinning alone 2374 ns. Added: any NPC 5 ns, 47 spinning 317 ns, 47 spin + look down 475 ns
+before: 231 bones, game's skinning alone 2380 ns. Added: any NPC 5 ns, 47 spinning 351 ns, 47 spin + look down 503 ns
+after:  231 bones, game's skinning alone 2376 ns. Added: any NPC -1 ns, 47 spinning 330 ns, 47 spin + look down 484 ns
+before: 231 bones, game's skinning alone 2381 ns. Added: any NPC 1 ns, 47 spinning 325 ns, 47 spin + look down 488 ns
+after:  231 bones, game's skinning alone 2374 ns. Added: any NPC 7 ns, 47 spinning 314 ns, 47 spin + look down 469 ns
+
+## Empty UI submit, run_empty_submit.bat
+NVIDIA GeForce RTX 2060
+empty UI submit, CPU: median 6.2 us, p99 11.9. Whole frame, GPU limited: 31.2 us with it, 27.7 without
+empty UI submit, CPU: median 6.2 us, p99 12.4. Whole frame, GPU limited: 29.6 us with it, 26.9 without
+empty UI submit, CPU: median 6.2 us, p99 8.8. Whole frame, GPU limited: 28.0 us with it, 28.9 without
+
+## The [Perf] log table, optimised build, bench run with timing on
+log: [Perf] timing on, a table every 10 s (timing under [perf] in aimassist.ini)
+log: [Perf] 2929 frames in 10.0 s, 3.41 ms per frame
+log: [Perf] game frame, total        1.00 calls/frame, avg    11.72 us, p99    31.60, max    52.97 (thread 24160)
+log: [Perf] - look input             1.00 calls/frame, avg     0.15 us, p99     0.49, max     9.36 (thread 24160)
+log: [Perf] - nudge test             1.00 calls/frame, avg     0.40 us, p99     1.19, max     6.63 (thread 24160)
+log: [Perf] - keys                   1.00 calls/frame, avg     0.02 us, p99     0.03, max     0.10 (thread 24160)
+log: [Perf] - aimbot                 1.00 calls/frame, avg     0.44 us, p99     1.19, max    13.24 (thread 24160)
+log: [Perf] - actor type check       1.00 calls/frame, avg     0.08 us, p99     0.30, max     0.78 (thread 24160)
+log: [Perf] - actor pass (ESP)       0.64 calls/frame, avg    14.28 us, p99    31.60, max    46.45 (thread 24160)
+log: [Perf] - ESP frame copy         0.64 calls/frame, avg     0.41 us, p99     0.99, max     2.42 (thread 24160)
+log: [Perf] - skeleton reads         1.00 calls/frame, avg     0.04 us, p99     0.40, max     0.49 (thread 24160)
+log: [Perf] spin, frame step         1.00 calls/frame, avg     0.42 us, p99     1.19, max     9.69 (thread 24160)
+log: [Perf] 3D drawing, total        1.00 calls/frame, avg     5.31 us, p99    12.64, max    26.10 (thread 24160)
+log: [Perf] - boxes and tracers      1.00 calls/frame, avg     4.07 us, p99    12.64, max    25.33 (thread 24160)
+log: [Perf] - skeletons              1.00 calls/frame, avg     0.16 us, p99     0.59, max     0.91 (thread 24160)
+log: [Perf] - markers                1.00 calls/frame, avg     0.27 us, p99     1.19, max     9.67 (thread 24160)
+log: [Perf] analog input reads            206.8 per frame
+log: [Perf] 2840 frames in 10.0 s, 3.52 ms per frame
+log: [Perf] game frame, total        1.00 calls/frame, avg    96.18 us, p99   176.99, max   198.19 (thread 24160)
+log: [Perf] - look input             1.00 calls/frame, avg     0.20 us, p99     0.99, max     1.60 (thread 24160)
+log: [Perf] - nudge test             1.00 calls/frame, avg     0.29 us, p99     0.99, max     2.37 (thread 24160)
+log: [Perf] - keys                   1.00 calls/frame, avg     0.02 us, p99     0.06, max     0.32 (thread 24160)
+log: [Perf] - aimbot                 1.00 calls/frame, avg     0.47 us, p99     1.19, max    48.44 (thread 24160)
+log: [Perf] - actor type check       1.00 calls/frame, avg     0.08 us, p99     0.35, max     1.05 (thread 24160)
+log: [Perf] - actor pass (ESP)       1.00 calls/frame, avg    15.66 us, p99    37.93, max    69.69 (thread 24160)
+log: [Perf] - ESP frame copy         1.00 calls/frame, avg     0.56 us, p99     1.98, max    12.99 (thread 24160)
+log: [Perf] - skeleton reads         1.00 calls/frame, avg    77.74 us, p99   126.42, max   182.55 (thread 24160)
+log: [Perf] spin, frame step         1.00 calls/frame, avg     0.37 us, p99     1.19, max     1.53 (thread 24160)
+log: [Perf] 3D drawing, total        1.00 calls/frame, avg    25.00 us, p99    75.85, max   131.68 (thread 24160)
+log: [Perf] - boxes and tracers      1.00 calls/frame, avg     9.77 us, p99    22.12, max    39.54 (thread 24160)
+log: [Perf] - skeletons              1.00 calls/frame, avg    14.26 us, p99    50.57, max    92.43 (thread 24160)
+log: [Perf] - markers                1.00 calls/frame, avg     0.16 us, p99     0.49, max    12.15 (thread 24160)
+log: [Perf] analog input reads            213.3 per frame
+log: [Perf] bone reads                     11.2 per frame
+log: [Perf] page queries                   56.0 per frame

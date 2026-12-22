@@ -30,7 +30,7 @@ Branch `hook-fix` off `anti-aim` (`6c118f3b`), worktree `ZHMModSDK-headbone`, pu
   tick, or the wrong build, still locks it.
 - **Outer created, inner failed:** the outer hook is removed again, so a retry can't hit `MH_ERROR_ALREADY_CREATED`.
 - **Log.** On error 9: `[Spin] within 1 GB of 0x...: N usable free region(s), M usable address(es), last error E`.
-  - N = 0: the range was full. The cause above is confirmed.
+  - N = 0: the range was full. That confirms the cause above for that launch.
   - N above 0: something else. E is the Windows error, for example 1455 when the PC is out of memory.
 
 ## Side effects
@@ -59,6 +59,7 @@ All pass, old ones included. New: `spin_create_test.cpp`, one process per scenar
 - Creating the hooks inside the SDK's `DllMain`, where `Init` runs on a normal launch. MinHook's create call only allocates
   memory there, and the SDK already finds its own patterns at that point.
 - Unload and reload in the real mod menu. The test only calls the same functions.
+- MinHook failing while it switches the hooks on or off. The retry covers it in code, but no test forces it.
 - Look down in the game, which has not worked once yet because of this bug.
 
 ## Test steps (offline)

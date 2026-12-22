@@ -30,6 +30,8 @@ namespace Recoil {
         constexpr uintptr_t c_ControllerAccumulated = 0x50; // x, y
 
         constexpr uintptr_t c_TriggerFlags = 0x18; // one byte per hand, 4 apart
+        constexpr uintptr_t c_TriggerAiming = 0x60; // uint8
+        constexpr uintptr_t c_TriggerRaise = 0x6E;  // 2 bytes: the gun is being raised to fire, the gun is up
         constexpr int32_t c_Hands = 2;
 
         // The gun's recoil numbers, as the game keeps them.
@@ -238,6 +240,19 @@ namespace Recoil {
             return g_OrigDirection(p_Weapon, p_Out, p_Start, p_Target, p_Precision);
         }
 
+        // As the game forgets a click when 47 may no longer shoot (0x6ea950). Its button-up code starts the timer that
+        // lowers a gun raised to fire, but skips that while a click is pending, so the raise is dropped here too. Not while
+        // aiming: the game would raise the gun again.
+        void ForgetClick(uintptr_t p_Control, uintptr_t p_FlagsAt) {
+            WriteAt<uint8_t>(p_FlagsAt, ReadAt<uint8_t>(p_FlagsAt) & static_cast<uint8_t>(~c_TriggerPending));
+
+            const auto s_Flags = ReadAt<uint8_t>(p_Control + c_TriggerFlags) | ReadAt<uint8_t>(p_Control + c_TriggerFlags + 4);
+
+            if ((s_Flags & c_TriggerHeld) == 0 && ReadAt<uint8_t>(p_Control + c_TriggerAiming) == 0) {
+                WriteAt<uint16_t>(p_Control + c_TriggerRaise, 0);
+            }
+        }
+
         uint64_t TriggerDetour(uintptr_t p_Control, const uintptr_t* p_Hands, int32_t p_Hand) {
             if (p_Hand < 0 || p_Hand >= c_Hands) {
                 return g_OrigTrigger(p_Control, p_Hands, p_Hand);
@@ -258,8 +273,7 @@ namespace Recoil {
                     g_HoldFrames.fetch_add(1, std::memory_order_relaxed);
                     return 0;
                 case TriggerAction::Cancel:
-                    // As the game forgets a click when 47 may no longer shoot (0x6ea971).
-                    WriteAt<uint8_t>(s_FlagsAt, s_Input.m_Flags & static_cast<uint8_t>(~c_TriggerPending));
+                    ForgetClick(p_Control, s_FlagsAt);
                     g_CancelCount.fetch_add(1, std::memory_order_relaxed);
                     break;
                 case TriggerAction::Pass:
@@ -269,8 +283,8 @@ namespace Recoil {
             return g_OrigTrigger(p_Control, p_Hands, p_Hand);
         }
 
-        // Every firing weapon in the level, once per frame. Letting the button go stops the burst elsewhere (0x705890
-        // sets to-fire = fired), so a hold here can't keep a gun firing.
+        // Every firing weapon in the level, once per frame. Letting the button go stops the burst elsewhere (0x6eb385
+        // to 0x705890, which sets to-fire = fired), so a hold here can't keep a gun firing.
         uint64_t PendingDetour(uintptr_t p_Weapon, uint64_t p_Unused, float p_Seconds) {
             LockWords s_Lock;
             bool s_Ready = false;

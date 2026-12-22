@@ -3685,7 +3685,7 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
     m_Aimbot.m_Pitch = s_Pose->m_Pitch;
     s_Result.m_RenderFovDeg = m_RenderFovYDeg.load();
 
-    if (!CheckCamera(*s_Pose, s_PlayerFoot, p_Frame.m_Look, ShotWithin(p_Frame.m_Now, c_RecoilGrace))) {
+    if (!CheckCamera(*s_Pose, s_PlayerFoot, p_Frame.m_Look, IsRecoiling(p_Frame.m_Now))) {
         return;
     }
 
@@ -3727,7 +3727,8 @@ void AimAssist::StepAimbot(const FrameInput& p_Frame) {
 
     s_Result.m_TotalTurn = AngleBetweenDeg(m_Aimbot.m_StartForward, s_Pose->m_Forward);
 
-    if (!(s_Result.m_TotalTurn <= c_AimbotTurnFovFactor * s_Result.m_Settings.m_FovDeg + c_AimbotTurnMarginDeg)) {
+    if (!(s_Result.m_TotalTurn <= c_AimbotTurnFovFactor * s_Result.m_Settings.m_FovDeg + c_AimbotTurnMarginDeg +
+              RecoilAllowance(p_Frame.m_Now))) {
         StopAimbot("stopped: total turn over 2x FOV + 20 deg");
         return;
     }
@@ -4015,7 +4016,8 @@ void AimAssist::LoseTarget(
     AimbotRun& s_Run = m_Aimbot;
     AimbotResult& s_Result = s_Run.m_Status.m_Result;
 
-    if (p_StillAlive && !s_Run.m_GainConfirmed) {
+    // A kick may have pushed it out instead, which says nothing about the gain.
+    if (p_StillAlive && !s_Run.m_GainConfirmed && !IsRecoiling(p_Now)) {
         DropCachedGain("dropped: target lost before the gain was confirmed");
         StopAimbot(p_StopReason, "the stored gain wasn't confirmed yet, so it's measured again on the next press");
         return;
@@ -4279,7 +4281,7 @@ bool AimAssist::UpdateLockedTarget(
         return false;
     }
 
-    const float s_Cone = c_AimbotLostConeFactor * s_Settings.m_FovDeg;
+    const float s_Cone = c_AimbotLostConeFactor * s_Settings.m_FovDeg + RecoilAllowance(p_Now);
     const float s_ConeLimit =
         m_Aimbot.m_WideCone ? std::max(s_Cone, s_Settings.m_FovDeg + c_CalibrationConeMarginDeg) : s_Cone;
 
@@ -4394,7 +4396,7 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
 
     ++s_Result.m_TrackingFrames;
 
-    const bool s_Recoil = ShotWithin(p_Frame.m_Now, c_RecoilGrace);
+    const bool s_Recoil = IsRecoiling(p_Frame.m_Now);
 
     // Fight tracking, right after a re-lock (c_RelockHoldFrames): both measurements start from this frame's pose.
     if (m_Aimbot.m_RelockHold > 0) {
@@ -4584,7 +4586,8 @@ void AimAssist::StepTracking(const CameraPose& p_Pose, const FrameInput& p_Frame
 
     const float s_Turn = std::hypot(s_TurnYaw, s_TurnPitch);
     const float s_SpeedTurn = s_Settings.m_LockSpeed * std::min(p_Frame.m_FrameSeconds, c_MaxSpeedFrameSeconds);
-    const float s_MaxTurn = m_Aimbot.m_Verified ? s_SpeedTurn : std::min(s_SpeedTurn, c_SoftStartMaxTurnDeg);
+    const float s_SoftStartTurn = c_SoftStartMaxTurnDeg + (s_Recoil ? c_RecoilSoftStartShare * m_RecoilDegrees : 0.f);
+    const float s_MaxTurn = m_Aimbot.m_Verified ? s_SpeedTurn : std::min(s_SpeedTurn, s_SoftStartTurn);
     const float s_Scale = s_Turn > s_MaxTurn ? s_MaxTurn / s_Turn : 1.f;
 
     if (ReactEntry* s_React = CurrentReactEntry(); s_React && s_MaxTurn < s_SpeedTurn && s_Turn > s_MaxTurn) {

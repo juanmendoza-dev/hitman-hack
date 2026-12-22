@@ -2339,22 +2339,17 @@ ProbeSnapshot AimAssist::CopyLiveSnapshot() {
 
 // The settings live in atomics and behind m_EspMutex because the game and render threads read them.
 void AimAssist::DrawEspControls() {
-    bool s_IsEnabled = m_EspEnabled.load();
+    ImGui::SeparatorText("Boxes");
 
-    if (ImGui::Checkbox("ESP on", &s_IsEnabled)) {
-        m_EspEnabled.store(s_IsEnabled);
-    }
+    const bool s_IsEnabled = DrawToggle("ESP on", m_EspEnabled);
 
-    if (s_IsEnabled) {
-        ImGui::SameLine();
-        ImGui::Text(
-            "Alive NPCs in range: %zu, boxes drawn: %zu", m_EspTargetCount.load(), m_EspDrawnCount.load()
-        );
-    }
+    ImGui::BeginDisabled(!s_IsEnabled);
 
     if (ImGui::Checkbox("Tracers", &m_Ui.m_Tracers)) {
         m_Ui.m_Dirty = true;
     }
+
+    ImGui::SetItemTooltip("Lines from the bottom of the screen to each NPC, in the box colour.");
 
     float s_MaxDistance = m_EspMaxDistance.load();
 
@@ -2377,20 +2372,16 @@ void AimAssist::DrawEspControls() {
         std::scoped_lock s_Lock(m_EspMutex);
         std::ranges::copy(s_Color, m_EspColor);
     }
+
+    ImGui::EndDisabled();
 }
 
-// Render thread. Our window only while the SDK UI has focus (Insert). The cost is timed open and closed; closed,
-// DrawWindow returns at once.
+// Render thread. Our window only while the SDK UI has focus (Insert); closed, DrawWindow returns at once.
 void AimAssist::OnDrawUI(bool p_HasFocus) {
     m_UiHasFocus.store(p_HasFocus);
     m_ShowAimbotWindow.store(p_HasFocus && m_Ui.m_Tab == UiTab::Aimbot);
 
-    const auto s_Start = std::chrono::steady_clock::now();
     DrawWindow(p_HasFocus);
-    const auto s_End = std::chrono::steady_clock::now();
-    const float s_Micros = std::chrono::duration<float, std::micro>(s_End - s_Start).count();
-
-    (p_HasFocus ? m_Ui.m_OpenCost : m_Ui.m_ClosedCost).Record(s_Micros, s_End);
 
     // The probe window is no longer opened from the UI (m_ShowWindow stays false); its code is kept.
     if (!m_ShowWindow.load()) {
@@ -2582,13 +2573,12 @@ void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
 
 // Render thread, in the ESP tab below the box settings.
 void AimAssist::DrawSkeletonControls() {
-    ImGui::Separator();
+    ImGui::SeparatorText("Skeleton");
+    ImGui::BeginDisabled(!m_EspEnabled.load());
 
-    bool s_Enabled = m_SkeletonEnabled.load();
+    const bool s_Enabled = DrawToggle("Skeleton ESP", m_SkeletonEnabled);
 
-    if (ImGui::Checkbox("Skeleton ESP", &s_Enabled)) {
-        m_SkeletonEnabled.store(s_Enabled);
-    }
+    ImGui::BeginDisabled(!s_Enabled);
 
     float s_Color[4];
 
@@ -2597,86 +2587,28 @@ void AimAssist::DrawSkeletonControls() {
         std::ranges::copy(m_SkeletonColor, s_Color);
     }
 
-    if (ImGui::ColorEdit4("Skeleton colour", s_Color)) {
+    if (ImGui::ColorEdit4("Colour##skeleton", s_Color)) {
         std::scoped_lock s_Lock(m_EspMutex);
         std::ranges::copy(s_Color, m_SkeletonColor);
     }
 
     int s_Thickness = m_SkeletonThickness.load();
 
-    if (ImGui::SliderInt("Skeleton thickness", &s_Thickness, 1, c_SkeletonMaxThickness, "%d px",
+    if (ImGui::SliderInt("Thickness##skeleton", &s_Thickness, 1, c_SkeletonMaxThickness, "%d px",
                          ImGuiSliderFlags_AlwaysClamp)) {
         m_SkeletonThickness.store(std::clamp(s_Thickness, 1, c_SkeletonMaxThickness));
     }
 
     float s_Range = m_SkeletonRange.load();
 
-    if (ImGui::SliderFloat("Skeleton range", &s_Range, c_SkeletonMinRange, c_SkeletonMaxRange, "%.0f m",
+    if (ImGui::SliderFloat("Range##skeleton", &s_Range, c_SkeletonMinRange, c_SkeletonMaxRange, "%.0f m",
                            ImGuiSliderFlags_AlwaysClamp) && std::isfinite(s_Range)) {
         m_SkeletonRange.store(std::clamp(s_Range, c_SkeletonMinRange, c_SkeletonMaxRange));
     }
 
-    int s_Reads = m_SkeletonReads.load();
-
-    if (ImGui::SliderInt("Skeleton reads per frame", &s_Reads, c_SkeletonMinReads, c_SkeletonMaxReads, "%d",
-                         ImGuiSliderFlags_AlwaysClamp)) {
-        m_SkeletonReads.store(std::clamp(s_Reads, c_SkeletonMinReads, c_SkeletonMaxReads));
-    }
-
-    ImGui::TextDisabled("Also limited by Max distance above. A figure not read for 3 frames is not drawn.");
-}
-
-// Render thread, under the ESP tab's Advanced: the skeleton cost readout.
-void AimAssist::DrawSkeletonStats() {
-    if (!m_SkeletonEnabled.load() || !m_EspEnabled.load()) {
-        return;
-    }
-
-    SkeletonStats s_Stats;
-    BoneFailCounts s_Fails;
-    size_t s_Kept = 0;
-    float s_PassMax = 0.f;
-    float s_ReadMax = 0.f;
-
-    {
-        std::scoped_lock s_Lock(m_EspMutex);
-        s_Stats = m_SkeletonFrame.m_Stats;
-        s_Fails = m_SkeletonFrame.m_FailCounts;
-        s_Kept = m_SkeletonFrame.m_Count;
-        s_PassMax = m_SkeletonFrame.m_PassMicrosMax;
-        s_ReadMax = m_SkeletonFrame.m_ReadMicrosMax;
-    }
-
-    ImGui::Text(
-        "Skeletons drawn: %zu (of %zu kept, %u in range and view); from a held pose %u, nothing to draw %u",
-        m_SkeletonDrawnCount.load(), s_Kept, s_Stats.m_Candidates, s_Stats.m_Held, s_Stats.m_NoPose
-    );
-    ImGui::Text(
-        "Reads this frame: %u (%u failed), pose copies %u, page queries %u, VirtualQuery %u", s_Stats.m_Reads,
-        s_Stats.m_ReadsFailed, s_Stats.m_PoseCopies, s_Stats.m_PageQueries, s_Stats.m_VirtualQueries
-    );
-    ImGui::Text(
-        "Time: pass %.1f us (largest %.1f), largest read %.1f us (largest %.1f)", s_Stats.m_PassMicros, s_PassMax,
-        s_Stats.m_ReadMicrosMax, s_ReadMax
-    );
-    // One line per reason, no string building: this runs every frame the window is open.
-    bool s_AnyFail = false;
-
-    for (size_t i = 0; i < s_Fails.size(); ++i) {
-        if (s_Fails[i] != 0) {
-            ImGui::Text("%s %s: %d", s_AnyFail ? "                     " : "Failed reads since on:",
-                        BoneFailName(static_cast<BoneFail>(i)), s_Fails[i]);
-            s_AnyFail = true;
-        }
-    }
-
-    if (!s_AnyFail) {
-        ImGui::Text("Failed reads since on: none");
-    }
-
-    if (ImGui::Button("Dump skeleton ESP to log")) {
-        LogSkeletonEsp();
-    }
+    ImGui::SetItemTooltip("Never further than Max distance above.");
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
 }
 
 // Render thread. Same gates as the boxes: "ESP on", the SDK UI visible (OnDraw3D), a frame from the last 200 ms.
@@ -2712,58 +2644,6 @@ void AimAssist::DrawSkeletons(IRenderer* p_Renderer) {
     }
 
     m_SkeletonDrawnCount.store(s_Drawn);
-}
-
-// Render thread, on the dump button only.
-void AimAssist::LogSkeletonEsp() {
-    SkeletonFrame s_Frame;
-
-    {
-        std::scoped_lock s_Lock(m_EspMutex);
-        s_Frame = m_SkeletonFrame;
-    }
-
-    const SkeletonStats& s_Stats = s_Frame.m_Stats;
-
-    Logger::Info(
-        "[AimAssist] skeleton ESP: range {:.0f} m, {} reads per frame, thickness {} px; drawn {} of {} kept ({} in "
-        "range and view), held {}, nothing to draw {}",
-        m_SkeletonRange.load(), m_SkeletonReads.load(), m_SkeletonThickness.load(), m_SkeletonDrawnCount.load(),
-        s_Frame.m_Count, s_Stats.m_Candidates, s_Stats.m_Held, s_Stats.m_NoPose
-    );
-    Logger::Info(
-        "[AimAssist] skeleton cost: {} reads last frame ({} failed), {} pose copies, {} page queries, {} VirtualQuery; "
-        "pass {:.1f} us (largest {:.1f}), largest read {:.1f} us (largest {:.1f})",
-        s_Stats.m_Reads, s_Stats.m_ReadsFailed, s_Stats.m_PoseCopies, s_Stats.m_PageQueries, s_Stats.m_VirtualQueries,
-        s_Stats.m_PassMicros, s_Frame.m_PassMicrosMax, s_Stats.m_ReadMicrosMax, s_Frame.m_ReadMicrosMax
-    );
-    Logger::Info("[AimAssist] skeleton fails since on: {}", DescribeFails(s_Frame.m_FailCounts));
-
-    for (size_t i = 0; i < s_Frame.m_Count && i < s_Frame.m_Figures.size(); ++i) {
-        const SkeletonFigure& s_Figure = s_Frame.m_Figures[i];
-        const SkeletonPose& s_Pose = s_Figure.m_World;
-        int s_Joints = 0;
-
-        for (size_t j = 0; j < c_SkeletonJointCount; ++j) {
-            s_Joints += s_Pose.Has(static_cast<SkeletonJoint>(j)) ? 1 : 0;
-        }
-
-        Logger::Info(
-            "[AimAssist] skeleton {:2}: {:5.1f} m, {}, last read: {}{}", i, s_Figure.m_Distance,
-            s_Figure.m_Drawable
-                ? std::format(
-                    "drawn ({}, {} joints, head {:.2f} m above the pelvis)",
-                    s_Figure.m_Age == 0 ? std::string("read this frame") : std::format("held, {} frames old", s_Figure.m_Age),
-                    s_Joints,
-                    s_Pose.m_Joints[static_cast<size_t>(SkeletonJoint::Head)].z -
-                        s_Pose.m_Joints[static_cast<size_t>(SkeletonJoint::Pelvis)].z
-                )
-                : std::string("not drawn"),
-            BoneFailName(s_Figure.m_LastRead),
-            s_Figure.m_Placed != BoneFail::None ? std::format(", stored pose rejected: {}", BoneFailName(s_Figure.m_Placed))
-                                                : std::string()
-        );
-    }
 }
 
 // Markers are drawn here, not with ImGui, so projection and drawing share the renderer's swapchain pixel space.

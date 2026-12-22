@@ -676,9 +676,7 @@ private:
     void DrawEspBoxes(IRenderer* p_Renderer);
     void UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared);
     void DrawSkeletonControls();
-    void DrawSkeletonStats();
     void DrawSkeletons(IRenderer* p_Renderer);
-    void LogSkeletonEsp();
 
     DECLARE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId);
     void RecordLookInput(const ActionName& p_Name, float p_Value);
@@ -777,7 +775,6 @@ private:
     void DrawAimbotTab();
     void DrawEspTab();
     void DrawMiscTab();
-    void DrawUiCost();
 
     std::atomic<bool> m_ShowWindow = false;
     std::mutex m_SnapshotMutex;

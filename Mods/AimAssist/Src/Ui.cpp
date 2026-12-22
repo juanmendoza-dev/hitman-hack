@@ -57,25 +57,6 @@ namespace {
     }
 }
 
-void UiCost::Record(float p_Micros, std::chrono::steady_clock::time_point p_Now) {
-    if (m_Frames == 0) {
-        m_WindowStart = p_Now;
-    }
-
-    m_Total += p_Micros;
-    m_Max = std::max(m_Max, p_Micros);
-    ++m_Frames;
-
-    if (p_Now - m_WindowStart >= c_UiCostWindow) {
-        m_ShownAverage = static_cast<float>(m_Total / m_Frames);
-        m_ShownMax = m_Max;
-        m_ShownFrames = m_Frames;
-        m_Total = 0.0;
-        m_Max = 0.f;
-        m_Frames = 0;
-    }
-}
-
 // Render thread, when the picker changes (or at load and reset), never per frame.
 void UiState::SetAccent(const float p_Rgb[3]) {
     float s_Rgb[3];
@@ -271,33 +252,6 @@ void AimAssist::DrawAimbotTab() {
 void AimAssist::DrawEspTab() {
     DrawEspControls();
     DrawSkeletonControls();
-
-    if (ImGui::CollapsingHeader("Advanced##esp")) {
-        DrawSkeletonStats();
-        ImGui::Separator();
-        DrawUiCost();
-    }
-}
-
-// Render thread, under the ESP tab's Advanced.
-void AimAssist::DrawUiCost() {
-    const UiCost& s_Open = m_Ui.m_OpenCost;
-    const UiCost& s_Closed = m_Ui.m_ClosedCost;
-
-    ImGui::Text(
-        "UI cost per frame, window open: average %.1f us, largest %.1f us (%d frames in the last full second)",
-        s_Open.m_ShownAverage, s_Open.m_ShownMax, s_Open.m_ShownFrames
-    );
-
-    if (s_Closed.m_ShownFrames > 0) {
-        ImGui::Text(
-            "UI cost per frame, window closed: average %.2f us, largest %.2f us (%d frames, the last full second "
-            "closed)", s_Closed.m_ShownAverage, s_Closed.m_ShownMax, s_Closed.m_ShownFrames
-        );
-    }
-    else {
-        ImGui::TextUnformatted("UI cost per frame, window closed: no full second closed yet");
-    }
 }
 
 void AimAssist::DrawMiscTab() {

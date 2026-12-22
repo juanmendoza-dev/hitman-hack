@@ -577,13 +577,19 @@ namespace {
         return s_Result;
     }
 
+    // QueryInterface<T>() finds T in the game's type registry by name on every call: two hashes and a string compare. A
+    // pass over the actors looks the type up once instead. Null when the registry or the type is missing.
+    STypeID* FindSpatialType() {
+        return *Globals::TypeRegistry ? (*Globals::TypeRegistry)->GetTypeID(ZHMTypeName<ZSpatialEntity>) : nullptr;
+    }
+
     // Uses the entry's own entity ref instead of the GetID() virtual call.
-    const ZSpatialEntity* FindActorSpatial(const TEntityRef<ZActor>& p_Entry) {
-        if (!p_Entry.m_pInterfaceRef) {
+    const ZSpatialEntity* FindActorSpatial(const TEntityRef<ZActor>& p_Entry, STypeID* p_SpatialType) {
+        if (!p_Entry.m_pInterfaceRef || !p_SpatialType) {
             return nullptr;
         }
 
-        return p_Entry.m_entityRef.QueryInterface<ZSpatialEntity>();
+        return p_Entry.m_entityRef.QueryInterface<ZSpatialEntity>(p_SpatialType);
     }
 
     std::vector<ActorCandidate> FindActorCandidates(const ZActorManager& p_Manager, ProbeSnapshot& p_Snapshot) {
@@ -592,10 +598,11 @@ namespace {
 
         std::vector<ActorCandidate> s_Candidates;
         s_Candidates.reserve(s_Count);
+        STypeID* const s_SpatialType = FindSpatialType();
 
         for (size_t i = 0; i < s_Count; ++i) {
             const auto& s_Entry = s_Actors[i];
-            const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry);
+            const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry, s_SpatialType);
 
             if (!s_Spatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {
                 ++p_Snapshot.m_SkippedActorCount;
@@ -1303,7 +1310,7 @@ namespace {
                 continue;
             }
 
-            const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry);
+            const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry, FindSpatialType());
 
             if (!s_Spatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {
                 return {};
@@ -1556,9 +1563,11 @@ namespace {
         p_Frame.m_Problem = nullptr;
         p_Frame.m_PlayerFoot = s_PlayerPosition;
 
+        STypeID* const s_SpatialType = FindSpatialType();
+
         for (size_t i = 0; i < s_ActorCount && p_Frame.m_Count < p_Frame.m_Actors.size(); ++i) {
             const auto& s_Entry = s_Actors[i];
-            const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry);
+            const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry, s_SpatialType);
 
             // FindActorSpatial returns null when the entry's ZActor pointer is null, so IsAlive below has an actor.
             if (!s_Spatial || s_Spatial == s_PlayerSpatial || !IsFinite(s_Spatial->m_mTransform.Trans)) {

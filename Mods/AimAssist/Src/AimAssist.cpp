@@ -1523,6 +1523,17 @@ namespace {
         "EspFrame must hold the whole actor array"
     );
 
+    // How many actors ahead of the pass memory is asked for.
+    constexpr size_t c_ActorPrefetch = 8;
+
+    // Asks for the start of an entity: its type pointer and, for an actor, its matrix. Only a hint to the CPU, it can't
+    // fault on a bad address.
+    void PrefetchActor(const TEntityRef<ZActor>& p_Entry) {
+        const char* s_Entity = reinterpret_cast<const char*>(p_Entry.m_entityRef.m_pObj);
+        _mm_prefetch(s_Entity, _MM_HINT_T0);
+        _mm_prefetch(s_Entity + 64, _MM_HINT_T0);
+    }
+
     // Game thread. One pass over the activated actors, in array order, keeping every alive one within p_MaxDistance
     // of the player (feet), for the ESP and the aimbot. Squared distance to the player comes before the IsAlive call.
     // The player's own entity is skipped. No player, camera or valid actor array: empty frame, m_Valid false.
@@ -1566,6 +1577,10 @@ namespace {
         STypeID* const s_SpatialType = FindSpatialType();
 
         for (size_t i = 0; i < s_ActorCount && p_Frame.m_Count < p_Frame.m_Actors.size(); ++i) {
+            if (i + c_ActorPrefetch < s_ActorCount) {
+                PrefetchActor(s_Actors[i + c_ActorPrefetch]);
+            }
+
             const auto& s_Entry = s_Actors[i];
             const ZSpatialEntity* s_Spatial = FindActorSpatial(s_Entry, s_SpatialType);
 

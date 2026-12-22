@@ -223,3 +223,5 @@ installed here:
 41. 2026-12-21: new feature: anti-aim (user request): 47 looks down, with or without the spin. Spec `docs/specs/anti-aim.md`, prompt `docs/handoff-prompts/agent-1-anti-aim.md`, branch `anti-aim` off `ui-cleanup`. Agent 2 recommended: hook on/off handling changes and new map reads on render threads.
 
 42. 2026-12-21: anti-aim (`anti-aim` 6c118f3b) installed on the user's word (`AimAssist.dll` SHA-256 d8907d25...d881), backup `Retail\mods\AimAssist.dll.bak-uicleanup` (90473349...). Agent 2 not run. Waiting for the in-game test.
+
+43. 2026-12-21: anti-aim first run: both boxes "MinHook failed" (`MH_CreateHook` outer = 9, memory alloc). Look down still untested in game. Likely hooks created too late (inferred). Prompt `docs/handoff-prompts/agent-1-hook-fix.md`, branch `hook-fix` off `anti-aim`. Agent 2 recommended: hook lifetime and DLL pin timing change.

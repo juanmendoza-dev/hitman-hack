@@ -1,0 +1,19 @@
+Could not locate address for function 'ZWorldInventory_DestroyItem'. This probably means that the game was updated and the SDK requires changes.
+Could not load requested module 'EOSSDK-Win64-Shipping.dll' for hook 'EOS_Platform_Create' (error: 126).
+Could not find address for hook 'EOS_Platform_Create'. This probably means that the game was updated and the SDK requires changes.
+No SMF deployment found for Retail folder '\\?\C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail' (expected at 'C:\Users\superCookie\AppData\Local\Simple Mod Framework\deployments\7e553e88066b1f75f8b13a21ada6317a').
+Attempting to load mod 'aimassist'.
+Mod aimassist successfully loaded.
+Could not find pattern in call to PatchCode. Game might have been updated.
+Could not patch SetUnhandledExceptionFilter. Crash reporting will not work.
+Raised the resource package limit to 255.
+[DirectXTKRenderer] Renderer ready (hwnd=0x2a094a).
+[ImGuiRenderer] Renderer ready (hwnd=0x2a094a).
+[AimAssist] head bone: HITMAN3.exe PE timestamp 0x6B128685, the build the bone offsets are for
+[AimAssist] stored gain: loaded, yaw -0.0429408 pitch -0.0429703 deg per unit at render FOV 25 deg, names eIAKBMLookHorizontal / eIAKBMLookVertical
+[AimAssist] stored u_ref: loaded, 15 for eIAKBMLookHorizontal
+[AimAssist] key bindings (hold right mouse, tap End for panic): added
+[Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+[Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+[Spin] MH_CreateHook (outer) failed: 9
+[Spin] setup took 99.2 ms (one time, first tick only)

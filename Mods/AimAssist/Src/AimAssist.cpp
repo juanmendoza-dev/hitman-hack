@@ -54,13 +54,6 @@ namespace {
     constexpr uint32_t c_URefMinSamples = 30;
     // A u_ref frame needs the horizontal value above this many times the vertical one.
     constexpr float c_URefDominance = 2.f;
-    const ImVec4 c_HistoryNameColor(1.f, 0.85f, 0.2f, 1.f);
-
-    // Analog names the SDK itself blocked while its menu had focus, 2022 to 2023 (commits e21cd642 and bc8862ac).
-    constexpr std::string_view c_HistoryLookNames[] = {
-        "eIAKBMLookHorizontal", "eIAKBMLookVertical", "TurnCamera", "TiltCamera",
-        "eIAStickRightHorizontal_Analog", "eIAStickRightVertical_Analog", "AnalogRightX", "AnalogRightY",
-    };
     constexpr std::string_view c_DefaultHorizontalName = "eIAKBMLookHorizontal";
     constexpr std::string_view c_DefaultVerticalName = "eIAKBMLookVertical";
 
@@ -461,14 +454,6 @@ namespace {
 
         p_Out.m_Name = s_Fields[3];
         return nullptr;
-    }
-
-    const char* URefSourceName(URefSource p_Source) {
-        switch (p_Source) {
-            case URefSource::Stored: return "stored";
-            case URefSource::Live: return "measured live";
-            default: return "none";
-        }
     }
 
     // NaN never replaces the stored value: the comparison is false.
@@ -1415,42 +1400,6 @@ namespace {
         return s_Check;
     }
 
-    const char* ActorTypeName(int32_t p_Type) {
-        switch (p_Type) {
-            case static_cast<int32_t>(EActorType::eAT_Civilian): return "civilian";
-            case static_cast<int32_t>(EActorType::eAT_Guard): return "guard";
-            case static_cast<int32_t>(EActorType::eAT_Hitman): return "hitman";
-            default: return "?";
-        }
-    }
-
-    // Render thread. One line for the window and the dump.
-    std::string DescribeActorTypeCheck(const ActorTypeCheck& p_Check) {
-        if (!p_Check.m_HasActor) {
-            return "no actor in the cone";
-        }
-
-        if (!p_Check.m_ActorReadable) {
-            return std::format(
-                "{:.1f} m, {:.1f} deg off: actor bytes at 0xFF8-0x119C not readable, nothing read", p_Check.m_Distance,
-                p_Check.m_Angle
-            );
-        }
-
-        if (!p_Check.m_OutfitPlausible) {
-            return std::format(
-                "{:.1f} m, {:.1f} deg off: outfit pointer not plausible or not readable, contract target bit {}",
-                p_Check.m_Distance, p_Check.m_Angle, p_Check.m_ContractTarget ? "set" : "clear"
-            );
-        }
-
-        return std::format(
-            "{:.1f} m, {:.1f} deg off: actor type {} ({}), contract target bit {}", p_Check.m_Distance,
-            p_Check.m_Angle, ActorTypeName(p_Check.m_ActorType), p_Check.m_ActorType,
-            p_Check.m_ContractTarget ? "set" : "clear"
-        );
-    }
-
     // Settled: the forward moved less than 0.05 deg per frame for 5 frames in a row, or 0.5 s since the press,
     // whichever comes first.
     bool StepSettleCheck(SettleCheck& p_Check, const CameraPose& p_Pose, bool p_TimedOut) {
@@ -1512,152 +1461,6 @@ namespace {
         }
 
         return nullptr;
-    }
-
-    std::string FormatMeasured(float p_Value, const char* p_Unit) {
-        return std::isnan(p_Value) ? std::string("-") : std::format("{:.4g}{}", p_Value, p_Unit);
-    }
-
-    // Render thread and dump. The locked target's head point: "bone, head joint 1.52 m above the foot, aimed 1.58 m".
-    std::string DescribeHeadPoint(const AimbotResult& p_Result) {
-        switch (p_Result.m_HeadSource) {
-            case HeadSource::Bone:
-                return std::format(
-                    "bone, head joint {:.2f} m above the foot, aimed {:.2f} m", p_Result.m_BoneAboveFoot,
-                    p_Result.m_AimAboveFoot
-                );
-            case HeadSource::BoneHeld:
-                return std::format(
-                    "bone (held, frame {} of {}: {}), head joint {:.2f} m above the foot, aimed {:.2f} m",
-                    p_Result.m_HeldFrames, c_BoneHoldFrames, BoneFailName(p_Result.m_HeadFail),
-                    p_Result.m_BoneAboveFoot, p_Result.m_AimAboveFoot
-                );
-            case HeadSource::Fallback:
-                if (p_Result.m_HeadFail == BoneFail::None) {
-                    return std::format(
-                        "fallback, back to the bone after {} good reads in a row ({} so far, joint {:.2f} m above the "
-                        "foot), aimed {:.2f} m", c_BoneReturnReads, p_Result.m_GoodReads, p_Result.m_BoneAboveFoot,
-                        p_Result.m_AimAboveFoot
-                    );
-                }
-
-                return std::format(
-                    "fallback ({}), foot + head height, aimed {:.2f} m above the foot", BoneFailName(p_Result.m_HeadFail),
-                    p_Result.m_AimAboveFoot
-                );
-            default:
-                return "no locked target yet";
-        }
-    }
-
-    // Render thread and dump. "ok 230, pose busy 2" (reasons with a count only), or "none".
-    std::string DescribeFails(const BoneFailCounts& p_Counts) {
-        std::string s_Text;
-
-        for (size_t i = 0; i < p_Counts.size(); ++i) {
-            if (p_Counts[i] != 0) {
-                s_Text += std::format(
-                    "{}{} {}", s_Text.empty() ? "" : ", ", BoneFailName(static_cast<BoneFail>(i)), p_Counts[i]
-                );
-            }
-        }
-
-        return s_Text.empty() ? "none" : s_Text;
-    }
-
-    // Render thread and dump. Head bone reads per frame, the time inside them, and the build gate.
-    std::string DescribeBoneCost(const AimbotResult& p_Result) {
-        return std::format(
-            "{} last frame ({} page queries), most {} in a frame; {:.1f} us last frame, largest {:.1f} us; VirtualQuery "
-            "{} this press; HITMAN3.exe PE 0x{:08X} {}",
-            p_Result.m_BoneReadsLastFrame, p_Result.m_BonePageQueriesLast, p_Result.m_BoneReadsMaxFrame,
-            p_Result.m_BoneMicrosLast, p_Result.m_BoneMicrosMax, p_Result.m_BoneVirtualQueries,
-            p_Result.m_BonePeTimestamp, p_Result.m_BoneRightBuild ? "(right build)" : "(WRONG build, head bone off)"
-        );
-    }
-
-    // Render thread. "at 1.234 s (0.170 s after the loss)", or "none yet".
-    std::string DescribeNextLock(const AimbotSwitch& p_Switch) {
-        if (std::isnan(p_Switch.m_NextLockSeconds)) {
-            return "none yet";
-        }
-
-        return std::format(
-            "at {:.3f} s ({:.3f} s after the loss)", p_Switch.m_NextLockSeconds,
-            p_Switch.m_NextLockSeconds - p_Switch.m_LostSeconds
-        );
-    }
-
-    // Render thread and dump, reactivity readout. "+183 ms", or "-" when not reached.
-    std::string FormatMs(float p_Ms) {
-        return std::isnan(p_Ms) ? std::string("-") : std::format("+{:.0f} ms", p_Ms);
-    }
-
-    const char* ReactSourceName(HeadSource p_Source) {
-        switch (p_Source) {
-            case HeadSource::Bone:
-                return "bone";
-            case HeadSource::BoneHeld:
-                return "bone held";
-            case HeadSource::Fallback:
-                return "fallback";
-            default:
-                return "-";
-        }
-    }
-
-    // One lock: "press, target 1, cached, 12.3 deg off, last shot 340 ms before: lock +0 ms, within 1 deg +183 ms
-    // (31 frames, bone), on the head +260 ms, soft start over +210 ms, 1 deg cap cut 12 frames; ended: target died".
-    std::string DescribeReactEntry(const ReactEntry& p_Entry) {
-        const std::string s_Shot = std::isnan(p_Entry.m_SinceShotMs)
-                                       ? std::string("no shot seen")
-                                       : std::format("last shot {:.0f} ms before", p_Entry.m_SinceShotMs);
-        const std::string s_OnTarget = p_Entry.m_OnTargetFrames < 0
-                                           ? std::string("never")
-                                           : std::format(
-                                                 "{} ({} frames, {})", FormatMs(p_Entry.m_OnTargetMs),
-                                                 p_Entry.m_OnTargetFrames, ReactSourceName(p_Entry.m_OnTargetSource)
-                                             );
-
-        return std::format(
-            "{}, target {}, {}{}{}{}, {:.1f} deg off, {}: lock {}, within {:.0f} deg {}, on the head {}, soft start over "
-            "{}, 1 deg cap cut {} frames; {}{}",
-            p_Entry.m_Relock ? "re-lock" : "press", p_Entry.m_LockIndex, p_Entry.m_GainSource,
-            *p_Entry.m_CacheNote ? " (no cache: " : "", p_Entry.m_CacheNote, *p_Entry.m_CacheNote ? ")" : "",
-            p_Entry.m_LockAngle, s_Shot, FormatMs(p_Entry.m_LockMs), c_OnTargetDeg, s_OnTarget, FormatMs(p_Entry.m_OnHeadMs),
-            FormatMs(p_Entry.m_SoftStartMs), p_Entry.m_CappedFrames, *p_Entry.m_End ? "ended: " : "running",
-            p_Entry.m_End
-        );
-    }
-
-    // One calibration axis for the window and the log, e.g. "yaw 2.9 deg (drift 0.001 deg/frame, corrected 2.89),
-    // pitch 0.01 deg, 4 pulse frames, input 45, gain -0.0645 deg per unit".
-    std::string DescribeCalibration(const AxisCalibration& p_Axis, const char* p_TurnName, const char* p_CrossName) {
-        return std::format(
-            "{} {} (drift {}/frame, corrected {}), {} {}, {} pulse frames, input {:.4g}, gain {} deg per unit",
-            p_TurnName, FormatMeasured(p_Axis.m_Turn, " deg"), FormatMeasured(p_Axis.m_DriftPerFrame, " deg"),
-            FormatMeasured(p_Axis.m_CorrectedTurn, ""), p_CrossName, FormatMeasured(p_Axis.m_Cross, " deg"),
-            p_Axis.m_PulseFrames, p_Axis.m_Input, FormatMeasured(p_Axis.m_Gain, "")
-        );
-    }
-
-    // Render thread, on a dump button.
-    void LogTrace(const std::vector<TraceRow>& p_Trace) {
-        Logger::Info(
-            "[AimAssist] trace, {} frames (time s | phase | camera yaw pitch deg | error yaw pitch deg | added h v | shot | "
-            "camera to 47 m | render FOV deg | mouse ignored by the hard lock):",
-            p_Trace.size()
-        );
-
-        for (const TraceRow& s_Row : p_Trace) {
-            Logger::Info(
-                "[AimAssist] {:.3f} | {} | {:.3f} {:.3f} | {} {} | {:.4g} {:.4g} | {} | {} | {} | {:.4g}",
-                s_Row.m_Seconds, s_Row.m_Phase, s_Row.m_Yaw, s_Row.m_Pitch, FormatMeasured(s_Row.m_ErrorYaw, ""),
-                FormatMeasured(s_Row.m_ErrorPitch, ""), s_Row.m_OutputHorizontal, s_Row.m_OutputVertical,
-                s_Row.m_Shot ? "shot" : "-", FormatMeasured(s_Row.m_CameraToPlayer, ""),
-                FormatMeasured(s_Row.m_RenderFovDeg, ""), s_Row.m_IgnoredInput
-            );
-        }
     }
 
     // Render thread. Only ever stores a finite value inside the slider's range.

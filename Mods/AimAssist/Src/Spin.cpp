@@ -35,6 +35,8 @@ namespace Spin {
         constexpr size_t c_PoseHeaderBytes = 0x20;    // the game reads nothing of the header past +0x18 (0xe72ee0)
         constexpr uintptr_t c_RigParentBegin = 0x78;  // int32 per bone
         constexpr uintptr_t c_RigParentEnd = 0x80;
+        constexpr uintptr_t c_RigBoneMap = 0x128;     // global bone ID -> rig index, as in BoneRead.cpp
+        constexpr uintptr_t c_RigVtableRva = 0x1F12268; // ZAnimationBoneData, the type that has that map
         constexpr uintptr_t c_PlayerLinked = 0xC0;    // ZHitman5: its ZLinkedEntity*, inside the SDK's PAD
 
         // Both checked offline: one match each in .text of the 3.300.1.0 exe (docs/reviews/spin-probe-impl.md).
@@ -76,6 +78,11 @@ namespace Spin {
         std::atomic<uint64_t> g_Angles { 0 };
 
         std::atomic<float> g_SpeedDeg { c_DefaultSpeed };
+        std::atomic<float> g_LookDownDeg { c_DefaultLookDown };
+
+        // The two boxes. The hooks are on while either is ticked.
+        std::atomic<bool> g_SpinTicked { false };
+        std::atomic<bool> g_LookDownTicked { false };
 
         // Why 47's latest pose was passed through unturned, for the text under the checkbox.
         enum class PoseResult : uint32_t {
@@ -89,19 +96,25 @@ namespace Spin {
         };
 
         std::atomic<PoseResult> g_PoseResult { PoseResult::None };
+        std::atomic<PitchResult> g_PitchResult { PitchResult::None };
 
         // Trivially initialised, so no dynamic TLS init on the hot path.
         thread_local bool t_InPlayerJob = false;
         thread_local uint32_t t_CallIndex = 0;
         thread_local Angles t_Angles;
+        thread_local bool t_LookDown = false;
+        thread_local float t_LookDownRadians = 0.f;
         alignas(16) thread_local uint8_t t_Header[c_PoseHeaderBytes];
         alignas(16) thread_local uint8_t t_Pose[PoseBytes(c_MaxBones, true)];
 
         struct JobScope {
             JobScope() {
                 g_InFlight.fetch_add(1, std::memory_order_acquire);
-                // Read once, so both calls of a job use one frame's pair.
+                // Read once, so both calls of a job use one frame's pair, and one look-down angle.
                 t_Angles = std::bit_cast<Angles>(g_Angles.load(std::memory_order_relaxed));
+                t_LookDown = g_LookDownTicked.load(std::memory_order_relaxed);
+                t_LookDownRadians =
+                    g_LookDownDeg.load(std::memory_order_relaxed) * (std::numbers::pi_v<float> / 180.f);
                 t_CallIndex = 0;
                 t_InPlayerJob = true;
             }
@@ -118,6 +131,38 @@ namespace Spin {
         template <class T>
         T ReadAt(uintptr_t p_Address) {
             return *reinterpret_cast<const T*>(p_Address);
+        }
+
+        uintptr_t g_Base = 0;
+
+        // Bends the head in this thread's t_Pose, a checked copy of 47's pose that isn't turned yet. Its own __try, so a
+        // bad bone map costs the look-down and not the spin. The bones are looked up every time: the rig can change with
+        // a disguise.
+        PitchResult BendCopiedPose(uintptr_t p_Rig, const int32_t* p_Parents, uint32_t p_Count) {
+            __try {
+                if (ReadAt<uintptr_t>(p_Rig) != g_Base + c_RigVtableRva) {
+                    return PitchResult::NoMap;
+                }
+
+                PitchBones s_Bones;
+                const PitchResult s_Found =
+                    FindPitchBones(reinterpret_cast<const void*>(p_Rig + c_RigBoneMap), p_Parents, p_Count, s_Bones);
+
+                if (s_Found != PitchResult::Bent) {
+                    return s_Found;
+                }
+
+                auto* s_Pose = reinterpret_cast<float*>(t_Pose);
+                float s_Axis[3];
+
+                return LeftAxis(s_Pose, p_Parents, p_Count, s_Bones.m_LeftThigh, s_Bones.m_RightThigh, s_Axis) &&
+                    BendHead(s_Pose, p_Parents, p_Count, s_Bones.m_Neck, s_Bones.m_Head, s_Axis, t_LookDownRadians)
+                    ? PitchResult::Bent : PitchResult::BadPose;
+            }
+            __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                         : EXCEPTION_CONTINUE_SEARCH) {
+                return PitchResult::Fault;
+            }
         }
 
         // Fills this thread's t_Header and t_Pose with a turned copy of 47's pose. Only reads game memory, and nothing
@@ -161,6 +206,12 @@ namespace Spin {
 
                 uint8_t* s_Copy = t_Pose;
                 std::memcpy(t_Header + c_PoseTransforms, &s_Copy, sizeof(s_Copy));
+
+                // Before the yaw, or the head would tip sideways as he spins.
+                if (t_LookDown) {
+                    g_PitchResult.store(BendCopiedPose(p_Rig, s_Parents, s_Count), std::memory_order_relaxed);
+                }
+
                 TurnPose(reinterpret_cast<float*>(t_Pose), s_Parents, s_Count, p_Yaw);
                 return PoseResult::Turned;
             }
@@ -225,12 +276,11 @@ namespace Spin {
         // MinHook calls and the hook state below happen only under this mutex, from the UI's tick handler and from
         // Stop. The detours never take it.
         std::mutex g_HookMutex;
-        uintptr_t g_Base = 0;
         bool g_RightBuild = false;
         bool g_Created = false;
         bool g_Stopped = true;
         std::atomic<Status> g_Status { Status::NotStarted };
-        std::atomic<bool> g_Enabled { false };
+        std::atomic<bool> g_Enabled { false }; // the hooks are on
 
         // Number of exact matches of p_Pattern in the main module's .text; p_First gets the first.
         size_t CountMatches(const uint8_t* p_Pattern, size_t p_Size, uintptr_t& p_First) {
@@ -364,14 +414,8 @@ namespace Spin {
             return true;
         }
 
-        // UI tick handler. Creates the hooks on the first tick, enables them while ticked, disables on untick.
+        // Under g_HookMutex. Creates the hooks the first time, then switches them on or off.
         void SetEnabled(bool p_Enable) {
-            std::scoped_lock s_Lock(g_HookMutex);
-
-            if (g_Stopped || !g_RightBuild || p_Enable == g_Enabled.load()) {
-                return;
-            }
-
             if (p_Enable) {
                 g_PoseResult.store(PoseResult::None);
             }
@@ -415,6 +459,31 @@ namespace Spin {
             Logger::Info("[Spin] hooks {}", p_Enable ? "enabled" : "disabled");
         }
 
+        // UI tick handler, for either box. The hooks are switched only when the first box goes on or the last one off.
+        void SetTicked(std::atomic<bool>& p_Box, bool p_Ticked) {
+            std::scoped_lock s_Lock(g_HookMutex);
+
+            if (g_Stopped || !g_RightBuild || p_Ticked == p_Box.load()) {
+                return;
+            }
+
+            if (&p_Box == &g_LookDownTicked) {
+                g_PitchResult.store(PitchResult::None);
+            }
+
+            p_Box.store(p_Ticked);
+            const bool s_Wanted = g_SpinTicked.load() || g_LookDownTicked.load();
+
+            if (s_Wanted != g_Enabled.load()) {
+                SetEnabled(s_Wanted);
+            }
+
+            if (!g_Enabled.load()) {
+                g_SpinTicked.store(false);
+                g_LookDownTicked.store(false);
+            }
+        }
+
         // Game thread. 47's linked entity while a scene plays, else 0. The player is looked up only then, so nothing is
         // queried mid-load.
         uintptr_t FindPlayerEntity() {
@@ -430,38 +499,56 @@ namespace Spin {
                             : 0;
         }
 
-        const char* PoseResultText(PoseResult p_Result) {
+        const char* PoseReason(PoseResult p_Result) {
             switch (p_Result) {
                 case PoseResult::None:
-                    return "on, waiting for 47 to be drawn";
                 case PoseResult::Turned:
                     return "";
                 case PoseResult::NoPose:
-                    return "on, but not spinning: no pose";
+                    return "no pose";
                 case PoseResult::BadBoneCount:
-                    return "on, but not spinning: unexpected bone count";
+                    return "unexpected bone count";
                 case PoseResult::BadParentTable:
-                    return "on, but not spinning: unexpected bone table";
+                    return "unexpected bone table";
                 case PoseResult::NotOneRoot:
-                    return "on, but not spinning: unexpected skeleton root";
+                    return "unexpected skeleton root";
                 case PoseResult::Fault:
-                    return "on, but not spinning: the pose couldn't be read";
+                    return "the pose couldn't be read";
             }
 
             return "";
         }
 
-        // Why Spin can't be used or isn't working, "" when it's fine.
-        const char* ProblemText(Status p_Status) {
+        const char* PitchReason(PitchResult p_Result) {
+            switch (p_Result) {
+                case PitchResult::None:
+                case PitchResult::Bent:
+                    return "";
+                case PitchResult::NoMap:
+                    return "no bone map";
+                case PitchResult::NoBone:
+                    return "neck, head or hips not found";
+                case PitchResult::BadChain:
+                    return "unexpected neck and head";
+                case PitchResult::BadPose:
+                    return "can't tell which way he faces";
+                case PitchResult::Fault:
+                    return "the bone map couldn't be read";
+            }
+
+            return "";
+        }
+
+        // Why neither box can be used, "" when they can.
+        const char* UnavailableText(Status p_Status) {
             switch (p_Status) {
                 case Status::NotStarted:
                     return "not started yet (engine not initialised)";
                 case Status::WrongBuild:
                     return "unavailable: made for HITMAN 3 3.300.1.0 only";
                 case Status::Off:
-                    return "";
                 case Status::On:
-                    return PoseResultText(g_PoseResult.load(std::memory_order_relaxed));
+                    return "";
                 case Status::PatternMissing:
                     return "unavailable: a skinning function was not found (see the log)";
                 case Status::PatternAmbiguous:
@@ -471,6 +558,39 @@ namespace Spin {
             }
 
             return "";
+        }
+
+        // Render thread. One box, with why it can't be used or isn't working beside it. Returns whether it's ticked. The
+        // boxes are not saved: off on every launch.
+        bool DrawBox(
+            const char* p_Label, const char* p_Tooltip, std::atomic<bool>& p_Box, const char* p_Doing, const char* p_Reason
+        ) {
+            const char* s_Unavailable = UnavailableText(g_Status.load());
+            bool s_Ticked = p_Box.load();
+
+            ImGui::BeginDisabled(*s_Unavailable != 0);
+
+            if (ImGui::Checkbox(p_Label, &s_Ticked)) {
+                SetTicked(p_Box, s_Ticked);
+            }
+
+            ImGui::SetItemTooltip("%s", p_Tooltip);
+            ImGui::EndDisabled();
+
+            if (*s_Unavailable) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("%s", s_Unavailable);
+            }
+            else if (p_Box.load() && g_PoseResult.load(std::memory_order_relaxed) == PoseResult::None) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("on, waiting for 47 to be drawn");
+            }
+            else if (p_Box.load() && *p_Reason) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("on, but not %s: %s", p_Doing, p_Reason);
+            }
+
+            return p_Box.load();
         }
 
         class FrameHook {
@@ -494,6 +614,14 @@ namespace Spin {
                 return;
             }
 
+            // Look down alone: no yaw, and a later spin starts as on a new entity.
+            if (!g_SpinTicked.load(std::memory_order_relaxed)) {
+                m_LastEntity = 0;
+                g_Angles.store(std::bit_cast<uint64_t>(Angles { 0.f, 0.f }), std::memory_order_relaxed);
+                g_TargetEntity.store(s_Entity);
+                return;
+            }
+
             constexpr float c_FullTurn = 2.f * std::numbers::pi_v<float>;
             const float s_Seconds = std::max(static_cast<float>(p_Event.m_GameTimeDelta.ToSeconds()), 0.f);
             const float s_Step = g_SpeedDeg.load(std::memory_order_relaxed) * (c_FullTurn / 360.f) * s_Seconds;
@@ -511,6 +639,10 @@ namespace Spin {
 
     void SetSpeed(float p_DegreesPerSecond) {
         g_SpeedDeg.store(p_DegreesPerSecond, std::memory_order_relaxed);
+    }
+
+    void SetLookDownAngle(float p_Degrees) {
+        g_LookDownDeg.store(p_Degrees, std::memory_order_relaxed);
     }
 
     void Start(uintptr_t p_ModuleBase, bool p_RightBuild) {
@@ -548,6 +680,8 @@ namespace Spin {
             }
 
             g_Enabled.store(false);
+            g_SpinTicked.store(false);
+            g_LookDownTicked.store(false);
             g_TargetEntity.store(0);
             g_Status.store(Status::NotStarted);
         }
@@ -562,26 +696,19 @@ namespace Spin {
             g_InFlight.load());
     }
 
-    // Render thread. The box is not saved: off on every launch.
     bool DrawCheckbox() {
-        const Status s_Status = g_Status.load();
-        const bool s_Usable = s_Status == Status::Off || s_Status == Status::On;
-        bool s_Ticked = g_Enabled.load();
+        return DrawBox(
+            "Spin", "47's body turns in place, only on screen.", g_SpinTicked, "spinning",
+            PoseReason(g_PoseResult.load(std::memory_order_relaxed))
+        );
+    }
 
-        ImGui::BeginDisabled(!s_Usable);
+    bool DrawLookDownCheckbox() {
+        const char* s_Pose = PoseReason(g_PoseResult.load(std::memory_order_relaxed));
 
-        if (ImGui::Checkbox("Spin", &s_Ticked)) {
-            SetEnabled(s_Ticked);
-        }
-
-        ImGui::SetItemTooltip("47's body turns in place, only on screen.");
-        ImGui::EndDisabled();
-
-        if (const char* s_Problem = ProblemText(s_Status); *s_Problem) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("%s", s_Problem);
-        }
-
-        return g_Enabled.load();
+        return DrawBox(
+            "Look down", "47's head bends to the floor, only on screen.", g_LookDownTicked, "looking down",
+            *s_Pose ? s_Pose : PitchReason(g_PitchResult.load(std::memory_order_relaxed))
+        );
     }
 }

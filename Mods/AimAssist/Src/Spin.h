@@ -4,10 +4,14 @@
 
 // Spin (docs/specs/spin.md): 47's body turns in place on screen. Two detours on the skinning path hand the game a turned
 // copy of 47's pose; nothing in the game is written. Offline, cosmetic.
+// Look down (docs/specs/anti-aim.md) bends the head in the same copy. Each works without the other.
 namespace Spin {
     constexpr float c_DefaultSpeed = 720.f; // degrees per second
     constexpr float c_MinSpeed = 90.f;
     constexpr float c_MaxSpeed = 1800.f;
+    constexpr float c_DefaultLookDown = 60.f; // degrees, added to the current animation
+    constexpr float c_MinLookDown = 0.f;
+    constexpr float c_MaxLookDown = 80.f;
 
     // Game thread, AimAssist::OnEngineInitialized. Hooks are not created here, only on the first tick.
     void Start(uintptr_t p_ModuleBase, bool p_RightBuild);
@@ -18,6 +22,10 @@ namespace Spin {
     // Any thread. The caller keeps it within c_MinSpeed and c_MaxSpeed.
     void SetSpeed(float p_DegreesPerSecond);
 
-    // Render thread, Misc tab. Returns whether Spin is on.
+    // Any thread. The caller keeps it within c_MinLookDown and c_MaxLookDown.
+    void SetLookDownAngle(float p_Degrees);
+
+    // Render thread, Misc tab. Each returns whether its box is ticked.
     bool DrawCheckbox();
+    bool DrawLookDownCheckbox();
 }

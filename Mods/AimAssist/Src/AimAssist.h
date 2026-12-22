@@ -720,7 +720,6 @@ private:
     void PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
     void StopNudge(const char* p_Reason, const char* p_Detail = "");
     void PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
-    void LogOutputLifetime();
     void DrawNudgeMarker(IRenderer* p_Renderer);
 
     void UpdateAimbot(const FrameInput& p_Frame);
@@ -749,14 +748,11 @@ private:
     void LoadStoredGain();
     void FlushGainFile();
     void PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
-    AimbotStatus CopyAimbotStatus();
     void DrawAimbotControls();
     void FormatStatusLine(char* p_Buffer, size_t p_Size);
-    void LogAimbot();
     void OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::time_point p_Now);
     void CloseReactEntry(const char* p_End);
     ReactEntry* CurrentReactEntry();
-    void LogReactLog();
     void DrawAimbotMarker(IRenderer* p_Renderer);
 
     // Ui.cpp: the one window.

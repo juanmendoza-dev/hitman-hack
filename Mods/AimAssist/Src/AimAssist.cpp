@@ -3535,14 +3535,6 @@ void AimAssist::PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock
     }
 }
 
-// Render thread, on a dump button.
-void AimAssist::LogOutputLifetime() {
-    Logger::Info(
-        "[AimAssist] delta: each frame's value added to the game at most once per axis, never when over {} ms old",
-        c_MaxOutputAge.count()
-    );
-}
-
 // Render thread. The x sits at the nudge target from the end of settling until right mouse is let go.
 void AimAssist::DrawNudgeMarker(IRenderer* p_Renderer) {
     SVector3 s_Target;
@@ -4945,11 +4937,6 @@ void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_cloc
     }
 }
 
-AimbotStatus AimAssist::CopyAimbotStatus() {
-    std::scoped_lock s_Lock(m_AimbotMutex);
-    return m_AimbotStatus;
-}
-
 // Render thread, the Aimbot tab. Tick and go: the toggle can be ticked whenever the aim key is bound (and always
 // unticked). Ticked, the detour finds the look names and u_ref is sampled; until both are there a press does nothing,
 // and the line under the toggle says what is missing.
@@ -5052,155 +5039,6 @@ AimbotProblem AimAssist::FindAimbotProblem() {
     return s_Phase == AimbotPhase::Stopped && !IsRoutineStop(s_Stop) ? s_Stop : AimbotProblem {};
 }
 
-// Render thread, on the button. Copies under the lock, logs outside it.
-void AimAssist::LogAimbot() {
-    AimbotStatus s_Status;
-    std::vector<TraceRow> s_Trace;
-
-    {
-        std::scoped_lock s_Lock(m_AimbotMutex);
-        s_Status = m_AimbotStatus;
-        s_Trace.assign(m_AimbotTrace.m_Rows.begin(), m_AimbotTrace.m_Rows.begin() + m_AimbotTrace.m_Count);
-    }
-
-    const AimbotResult& s_Result = s_Status.m_Result;
-    const AimbotSettings& s_Settings = s_Result.m_Settings;
-    const ActionName* s_Horizontal = FindReadyName(s_Result.m_HorizontalSlot);
-    const ActionName* s_Vertical = FindReadyName(s_Result.m_VerticalSlot);
-
-    Logger::Info("[AimAssist] ---- aimbot ----");
-    Logger::Info(
-        "[AimAssist] status: {}, {}{}{}", AimbotPhaseName(s_Status.m_Phase), s_Status.m_Message,
-        *s_Status.m_Detail ? ": " : "", s_Status.m_Detail
-    );
-    Logger::Info(
-        "[AimAssist] settings: FOV {:.1f} deg, range {:.0f} m, strength {:.2f}, head height {:.2f} m, hard lock {}, "
-        "lock speed {:.0f} deg/s, lead {:.2f}, head bone {}, aim offset up {:.2f} m",
-        s_Settings.m_FovDeg, s_Settings.m_Range, s_Settings.m_Strength, s_Settings.m_HeadHeight,
-        s_Settings.m_HardLock ? "on" : "off", s_Settings.m_LockSpeed, s_Settings.m_Lead,
-        s_Settings.m_UseHeadBone ? "on" : "off", s_Settings.m_BoneOffsetUp
-    );
-    Logger::Info("[AimAssist] head point: {}", DescribeHeadPoint(s_Result));
-    Logger::Info(
-        "[AimAssist] head bone fails: {} of the last {} frames on this target; this press, locked target: {}; "
-        "candidates: {}",
-        std::popcount(s_Result.m_FailBits), s_Result.m_FailBitsFrames, DescribeFails(s_Result.m_LockedFails),
-        DescribeFails(s_Result.m_CandidateFails)
-    );
-    Logger::Info("[AimAssist] head bone reads: {}", DescribeBoneCost(s_Result));
-    Logger::Info(
-        "[AimAssist] lead: target speed {}, lead turn {:.3f} deg last frame, estimate restarted {} times (jumps)",
-        FormatMeasured(s_Result.m_TargetSpeed, " m/s"), s_Result.m_LeadTurn, s_Result.m_LeadRestarts
-    );
-    Logger::Info(
-        "[AimAssist] aimbot cost per frame: last {:.1f} us, largest {:.1f} us, average {:.1f} us over {} frames; {} "
-        "actor passes, {} alive in range at the last",
-        s_Result.m_FrameMicros, s_Result.m_MaxFrameMicros,
-        s_Result.m_TimedFrames > 0 ? s_Result.m_TotalMicros / s_Result.m_TimedFrames : 0.0, s_Result.m_TimedFrames,
-        s_Result.m_ActorPasses, s_Result.m_ActorsInRange
-    );
-    Logger::Info(
-        "[AimAssist] names {} / {}, u_ref {} ({}), {:.3f} s since the press",
-        s_Horizontal ? s_Horizontal->View() : std::string_view("-"),
-        s_Vertical ? s_Vertical->View() : std::string_view("-"), FormatMeasured(s_Result.m_URef, ""),
-        URefSourceName(s_Result.m_URefSource), s_Result.m_Seconds
-    );
-    Logger::Info(
-        "[AimAssist] u_ref now: {:.4g} ({}, {} live sideways frames); stored u_ref (mods\\AimAssist.ini): {}{}{}, {:.4g} "
-        "for {}",
-        m_AimbotURef.load(), URefSourceName(m_AimbotURefSource.load()), m_URefSamplesUsed.load(),
-        s_Status.m_StoredURef.m_FileNote, *s_Status.m_StoredURef.m_FileReason ? ": " : "",
-        s_Status.m_StoredURef.m_FileReason, s_Status.m_StoredURef.m_Value, s_Status.m_StoredURef.m_Name.View()
-    );
-    Logger::Info(
-        "[AimAssist] lock: {} candidates in the cone, target {} from 47, {} off the crosshair",
-        s_Result.m_Candidates, FormatMeasured(s_Result.m_LockDistance, " m"),
-        FormatMeasured(s_Result.m_LockAngle, " deg")
-    );
-    Logger::Info(
-        "[AimAssist] target last frame: {} from 47, {} from the camera, {} off the crosshair, error yaw {} pitch {}",
-        FormatMeasured(s_Result.m_Distance, " m"), FormatMeasured(s_Result.m_CameraDistance, " m"),
-        FormatMeasured(s_Result.m_Angle, " deg"), FormatMeasured(s_Result.m_ErrorYaw, " deg"),
-        FormatMeasured(s_Result.m_ErrorPitch, " deg")
-    );
-    Logger::Info(
-        "[AimAssist] gain used: yaw {} pitch {} deg per unit ({}); cache now: yaw {} pitch {} at render FOV {} ({})",
-        FormatMeasured(s_Result.m_GainYaw, ""), FormatMeasured(s_Result.m_GainPitch, ""), s_Result.m_GainSource,
-        FormatMeasured(s_Status.m_Cache.m_Yaw, ""), FormatMeasured(s_Status.m_Cache.m_Pitch, ""),
-        FormatMeasured(s_Status.m_Cache.m_FovDeg, " deg"), s_Status.m_Cache.m_Note
-    );
-    Logger::Info(
-        "[AimAssist] stored gain (mods\\AimAssist.ini): {}{}{}; cache names {} / {}", s_Status.m_Cache.m_FileNote,
-        *s_Status.m_Cache.m_FileReason ? ": " : "", s_Status.m_Cache.m_FileReason,
-        s_Status.m_Cache.m_HorizontalName.View(), s_Status.m_Cache.m_VerticalName.View()
-    );
-    Logger::Info(
-        "[AimAssist] horizontal pulse: {}", DescribeCalibration(s_Result.m_CalibrationYaw, "yaw", "pitch")
-    );
-    Logger::Info(
-        "[AimAssist] vertical pulse: {}", DescribeCalibration(s_Result.m_CalibrationPitch, "pitch", "yaw")
-    );
-    Logger::Info(
-        "[AimAssist] tracking {} frames, {} on the head, {} dead-zone changes, first on the head after {}, largest "
-        "error after that {:.3f} deg, total turn {:.2f} deg, last turn ratio {}, most error sign changes in 16 frames "
-        "{} (stop at 4)",
-        s_Result.m_TrackingFrames, s_Result.m_DeadZoneFrames, s_Result.m_DeadZoneChanges,
-        FormatMeasured(s_Result.m_FirstOnTargetSeconds, " s"), s_Result.m_MaxErrorAfterOnTarget, s_Result.m_TotalTurn,
-        FormatMeasured(s_Result.m_ProgressRatio, ""), s_Result.m_MostSignChanges
-    );
-    Logger::Info(
-        "[AimAssist] from the press: lock {} (frame {}), within 1 deg {} (frame {}), on the head {} (frame {}), soft "
-        "start over {}; largest look value sent in one frame {:.4g} units",
-        FormatMeasured(s_Result.m_LockSeconds, " s"), s_Result.m_LockFrame,
-        FormatMeasured(s_Result.m_OneDegSeconds, " s"), s_Result.m_OneDegFrame,
-        FormatMeasured(s_Result.m_OnHeadSeconds, " s"), s_Result.m_OnHeadFrame,
-        FormatMeasured(s_Result.m_SoftStartSeconds, " s"), s_Result.m_MaxOutput
-    );
-    Logger::Info(
-        "[AimAssist] auto switch {}, retarget delay {:.2f} s: {} targets locked this press, {} switches ({} lost "
-        "while still alive)",
-        s_Settings.m_AutoSwitch ? "on" : "off", s_Settings.m_RetargetDelaySeconds, s_Result.m_Locks,
-        s_Result.m_SwitchCount, s_Result.m_LostAlive
-    );
-
-    for (int i = 0; i < s_Result.m_SwitchCount && i < static_cast<int>(s_Result.m_Switches.size()); ++i) {
-        const AimbotSwitch& s_Switch = s_Result.m_Switches[i];
-
-        Logger::Info(
-            "[AimAssist] switch {}: {} at {:.3f} s since the press, next lock {}", i + 1, s_Switch.m_Reason,
-            s_Switch.m_LostSeconds, DescribeNextLock(s_Switch)
-        );
-    }
-
-    Logger::Info(
-        "[AimAssist] calls per frame (output frames the game took, 1 = all) horizontal {} vertical {}, user mouse input "
-        "that reached the game: calibration {:.4g} tracking {:.4g}, ignored by the hard lock {:.4g}, shots seen {}",
-        FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
-        s_Result.m_CalibrationMouseInput, s_Result.m_TrackingMouseInput, s_Result.m_IgnoredMouseInput, s_Result.m_Shots
-    );
-    Logger::Info(
-        "[AimAssist] camera: {} from 47's head point last frame, render FOV {} (stale while F11 hides the SDK UI), "
-        "camera entity changed {} times after the lock",
-        FormatMeasured(s_Result.m_CameraToPlayer, " m"), FormatMeasured(s_Result.m_RenderFovDeg, " deg"),
-        s_Result.m_CameraChanges
-    );
-    if (m_CheckActorType.load()) {
-        ActorTypeCheck s_Check;
-
-        {
-            std::scoped_lock s_Lock(m_AimbotMutex);
-            s_Check = m_ActorTypeCheck;
-        }
-
-        Logger::Info("[AimAssist] actor type check (unconfirmed read), would pick: {}", DescribeActorTypeCheck(s_Check));
-    }
-
-    LogReactLog();
-
-    LogOutputLifetime();
-    LogTrace(s_Trace);
-}
-
 // Game thread, at every lock (PickTarget). Opens the next reactivity entry; the start (m_ReactStart) is the press, or
 // the loss before a re-lock (LoseTarget).
 void AimAssist::OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::time_point p_Now) {
@@ -5252,22 +5090,6 @@ void AimAssist::FormatStatusLine(char* p_Buffer, size_t p_Size) {
         p_Buffer, p_Size, "Aimbot %s | ESP %s | %.0f fps%s%s", m_AimbotEnabled.load() ? "on" : "off",
         m_EspEnabled.load() ? "on" : "off", ImGui::GetIO().Framerate, *s_Problem ? " | " : "", s_Problem
     );
-}
-
-// Render thread, from LogAimbot.
-void AimAssist::LogReactLog() {
-    ReactLog s_Log;
-
-    {
-        std::scoped_lock s_Lock(m_AimbotMutex);
-        s_Log = m_AimbotReact;
-    }
-
-    for (int i = 0; i < s_Log.m_Count && i < static_cast<int>(c_ReactLogSize); ++i) {
-        const ReactEntry& s_Entry = s_Log.m_Entries[static_cast<size_t>(s_Log.m_Count - 1 - i) % c_ReactLogSize];
-
-        Logger::Info("[AimAssist] react {}: {}", i + 1, DescribeReactEntry(s_Entry));
-    }
 }
 
 void AimAssist::DrawAimbotMarker(IRenderer* p_Renderer) {

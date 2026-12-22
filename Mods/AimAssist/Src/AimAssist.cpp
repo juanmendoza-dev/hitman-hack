@@ -2254,6 +2254,10 @@ void AimAssist::DrawEspControls() {
         );
     }
 
+    if (ImGui::Checkbox("Tracers", &m_Ui.m_Tracers)) {
+        m_Ui.m_Dirty = true;
+    }
+
     float s_MaxDistance = m_EspMaxDistance.load();
 
     // A NaN cap would make every squared-distance test false, so IsAlive would run on every actor.

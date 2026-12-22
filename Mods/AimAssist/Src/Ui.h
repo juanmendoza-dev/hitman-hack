@@ -44,6 +44,7 @@ struct UiSaved {
     float m_Scale = c_UiDefaultScale;
     UiTab m_Tab = UiTab::Aimbot;
     float m_SpinSpeed = Spin::c_DefaultSpeed;
+    bool m_Tracers = false;
 };
 
 struct UiState {
@@ -54,6 +55,7 @@ struct UiState {
     float m_Scale = c_UiDefaultScale; // the slider's value
     float m_AppliedScale = c_UiDefaultScale; // follows m_Scale on release, so the slider doesn't move under the mouse
     float m_SpinSpeed = Spin::c_DefaultSpeed; // section "spin"
+    bool m_Tracers = false; // section "esp"
     bool m_Dirty = false; // a saved value changed; written once no widget is held
     UiSaved m_Saved;
 

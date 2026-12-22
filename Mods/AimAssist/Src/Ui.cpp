@@ -119,8 +119,9 @@ void AimAssist::LoadUiSettings() {
         Spin::c_DefaultSpeed
     );
     Spin::SetSpeed(m_Ui.m_SpinSpeed);
+    m_Ui.m_Tracers = GetSettingBool("esp", "tracers", false);
     m_Ui.m_Saved = UiSaved { { m_Ui.m_Accent[0], m_Ui.m_Accent[1], m_Ui.m_Accent[2] }, m_Ui.m_Opacity, m_Ui.m_Scale,
-                             m_Ui.m_Tab, m_Ui.m_SpinSpeed };
+                             m_Ui.m_Tab, m_Ui.m_SpinSpeed, m_Ui.m_Tracers };
 }
 
 // Render thread, once a changed value is let go of. Each SetSetting* rewrites mods/AimAssist.ini, so only the values
@@ -155,6 +156,11 @@ void AimAssist::SaveUiSettings() {
     if (s_Saved.m_SpinSpeed != s_Ui.m_SpinSpeed) {
         SetSettingDouble("spin", "speed", s_Ui.m_SpinSpeed);
         s_Saved.m_SpinSpeed = s_Ui.m_SpinSpeed;
+    }
+
+    if (s_Saved.m_Tracers != s_Ui.m_Tracers) {
+        SetSettingBool("esp", "tracers", s_Ui.m_Tracers);
+        s_Saved.m_Tracers = s_Ui.m_Tracers;
     }
 
     s_Ui.m_Dirty = false;
@@ -351,6 +357,7 @@ void AimAssist::DrawMiscTab() {
         s_Ui.m_Opacity = c_UiDefaultOpacity;
         s_Ui.m_Scale = c_UiDefaultScale;
         s_Ui.m_AppliedScale = c_UiDefaultScale;
+        s_Ui.m_Tracers = false;
         s_Ui.m_Dirty = true;
     }
 

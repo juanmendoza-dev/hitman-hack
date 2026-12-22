@@ -20,7 +20,7 @@ Ground rules, never break them:
 - Code: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone`, branch `perf`, diff `3e8be6b7..fe64d6ff`
   (9 commits, 11 files). Don't review the rest of the mod.
 - Notes repo: `C:\Users\superCookie\Desktop\hitman hacks`.
-- Spec: `docs/handoff-prompts/agent-1-performance.md`. Its rule: speed must not weaken any safety check or change
+- Spec: `git show 6132096:docs/handoff-prompts/agent-1-performance.md`. Its rule: speed must not weaken any safety check or change
   anything the user can see.
 - Agent 1's report: `docs/reviews/performance-impl.md`. Treat every claim in it as unproven and read the code.
 - Game 3.300.1.0. Nothing in this diff has run in the game. All timings are off-game, with a fake SDK.

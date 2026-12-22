@@ -58,7 +58,7 @@ int main(int argc, char** argv) {
     const auto s_Plain = Skin(g_Image, p, r), s_Plain2 = Skin(g_Image, p2, r);
 
     Spin::Start(reinterpret_cast<uintptr_t>(g_Image), true);
-    Spin::SetEnabled(true);
+    Spin::SetTicked(Spin::g_SpinTicked, true);
     Check(Spin::g_Status.load() == Spin::Status::On && Spin::g_OuterTarget == g_Image + 0x11cf7d0 &&
         Spin::g_InnerTarget == g_Image + 0xe72ee0, "both patterns found once at the expected RVAs, hooks on");
     Check(g_Image[0x11cf7d0] == 0xE9 && g_Image[0xe72ee0] == 0xE9, "both prologues patched");
@@ -174,10 +174,10 @@ int main(int argc, char** argv) {
     SDK()->m_Player = &s_Player;
     Frame(0.1);
 
-    Spin::SetEnabled(false);
+    Spin::SetTicked(Spin::g_SpinTicked, false);
     Check(g_Image[0x11cf7d0] == 0x40 && g_Image[0xe72ee0] == 0x48 && Skin(g_Image, p, r) == s_Plain,
         "untick: the game's own bytes are back");
-    Spin::SetEnabled(true);
+    Spin::SetTicked(Spin::g_SpinTicked, true);
     Frame(0.1);
     {
         Job j { &s_Entity47, { &a } };
@@ -185,7 +185,121 @@ int main(int argc, char** argv) {
         const float e = SkinError(s_Plain, j.m_Out[0], Now().m_Current);
         Check(e < c_Tolerance, "tick again: spins again", e);
     }
+
+    std::printf("\nlook down\n");
+    const auto Tick = [](std::atomic<bool>& p_Box, bool p_On) { Spin::SetTicked(p_Box, p_On); };
+    const auto Patched = [] { return g_Image[0x11cf7d0] == 0xE9 && g_Image[0xe72ee0] == 0xE9; };
+    Tick(Spin::g_SpinTicked, false);
+
+    Rig f = MakeFigureRig();
+    Pose g = MakeFigurePose();
+    const Pose s_FigureBefore = g;
+    const BoneMap s_Map = MakeBoneMap(FigureIds());
+    // The real rig object: its vtable first, its bone map at +0x128.
+    const auto MakeFigureArgs = [&](const BoneMap& p_Map) {
+        SkinArgs s_Args = MakeSkinArgs(g, f);
+        const void* s_Vtable = g_Image + 0x1F12268;
+        std::memcpy(s_Args.b.data(), &s_Vtable, 8);
+        std::memcpy(s_Args.b.data() + 0x128, p_Map.m_Header.data(), p_Map.m_Header.size());
+        return s_Args;
+    };
+    SkinArgs s_Figure = MakeFigureArgs(s_Map);
+    const auto s_FigurePlain = Skin(g_Image, g, f);
+    const auto s_FigureModel = Model(g_Image, g, f);
+    float s_AxisRaw[3] = {};
+    Spin::LeftAxis(g.m_Data.data(), f.m_Parents.data(), c_Bones, c_LeftThigh, c_RightThigh, s_AxisRaw);
+    const Vec s_Axis { s_AxisRaw[0], s_AxisRaw[1], s_AxisRaw[2] };
+
+    const auto Draw = [&](SkinArgs& p_Args) {
+        Job j { &s_Entity47, { &p_Args } };
+        Run(j);
+        return j.m_Out[0];
+    };
+    const auto Error = [&](const std::vector<float>& p_Drawn, float p_PitchDeg, float p_Yaw) {
+        return LookDownError(s_FigurePlain, p_Drawn, s_FigureModel, f, c_Neck, c_Head, s_Axis, p_PitchDeg / 360.f * c_Full, p_Yaw);
+    };
+
+    Spin::SetLookDownAngle(60.f);
+    Tick(Spin::g_LookDownTicked, true);
+    Check(Patched() && !Spin::g_SpinTicked.load(), "Look down alone turns the hooks on, Spin stays off");
+    Check(Draw(s_Figure) == s_FigurePlain, "before the next game frame: untouched");
+    Frame(0.1);
+    float e = Error(Draw(s_Figure), 60.f, 0.f);
+    Check(e < c_Tolerance && Spin::g_PitchResult.load() == Spin::PitchResult::Bent, "Look down alone: bent, no yaw", e);
+    Check(g.m_Data == s_FigureBefore.m_Data, "the game's pose wasn't written");
+    {
+        Job j { &s_Entity47, { &s_Figure, &s_Figure } };
+        Run(j);
+        Check(j.m_Out[0] == j.m_Out[1], "both calls of a job bend the same");
+        Job n { &s_EntityNpc, { &s_Figure } };
+        Run(n);
+        Check(n.m_Out[0] == s_FigurePlain, "another entity: untouched");
+    }
+    Spin::SetLookDownAngle(30.f);
+    e = Error(Draw(s_Figure), 30.f, 0.f);
+    Check(e < c_Tolerance, "the slider applies at once", e);
+
+    Tick(Spin::g_SpinTicked, true);
+    Frame(0.1);
+    Check(Now().m_Current != 0.f && Now().m_Previous == Now().m_Current, "Spin ticked second: first frame previous = current");
+    Frame(0.1);
+    e = Error(Draw(s_Figure), 30.f, Now().m_Current);
+    Check(e < c_Tolerance, "both: bent, then turned", e);
+
+    Tick(Spin::g_SpinTicked, false);
+    Frame(0.1);
+    e = Error(Draw(s_Figure), 30.f, 0.f);
+    Check(Patched() && e < c_Tolerance, "untick Spin first: still bent, faces the normal way", e);
+    Tick(Spin::g_SpinTicked, true);
+    Frame(0.1);
+    Tick(Spin::g_LookDownTicked, false);
+    Frame(0.1);
+    const auto s_SpinOnly = Draw(s_Figure);
+    e = SkinError(s_FigurePlain, s_SpinOnly, Now().m_Current);
+    Check(Patched() && e < c_Tolerance, "untick Look down first: still spinning, head normal", e);
+
+    // The same frame's angle from here on, so spin-only can be compared bit for bit.
+    Tick(Spin::g_LookDownTicked, true);
+    Spin::SetLookDownAngle(0.f);
+    Check(Draw(s_Figure) == s_SpinOnly, "angle 0: today's spin, bit for bit");
+    Spin::SetLookDownAngle(60.f);
+    Check(Draw(s_Figure) != s_SpinOnly, "control: 60 is not");
+
+    const auto SpinsOnly = [&](SkinArgs& p_Args, Spin::PitchResult p_Why, const char* p_What) {
+        Check(Draw(p_Args) == s_SpinOnly && Spin::g_PitchResult.load() == p_Why &&
+            Spin::g_PoseResult.load() == Spin::PoseResult::Turned, p_What);
+    };
+    {
+        auto s_Ids = FigureIds();
+        std::erase_if(s_Ids, [](const auto& x) { return x.first == 7; });
+        const BoneMap s_NoHead = MakeBoneMap(s_Ids);
+        SkinArgs s_Args = MakeFigureArgs(s_NoHead);
+        SpinsOnly(s_Args, Spin::PitchResult::NoBone, "no head ID: spin only");
+
+        BoneMap s_Wild = MakeBoneMap(FigureIds());
+        const uintptr_t s_Bad = 0x10;
+        std::memcpy(s_Wild.m_Header.data() + 0x10, &s_Bad, 8);
+        s_Args = MakeFigureArgs(s_Wild);
+        SpinsOnly(s_Args, Spin::PitchResult::Fault, "wild map pointer: caught, spin only");
+
+        s_Args = MakeFigureArgs(s_Map);
+        std::memset(s_Args.b.data(), 0, 8);
+        SpinsOnly(s_Args, Spin::PitchResult::NoMap, "not a bone data object: spin only");
+    }
+
+    Tick(Spin::g_SpinTicked, false);
+    Tick(Spin::g_LookDownTicked, false);
+    Check(!Patched() && Spin::g_TargetEntity.load() == 0 && Skin(g_Image, g, f) == s_FigurePlain,
+        "both unticked: the game's own bytes are back");
+    Tick(Spin::g_LookDownTicked, true);
+    Check(Spin::g_PitchResult.load() == Spin::PitchResult::None, "ticking again clears the old reason");
+    Frame(0.1);
+    e = Error(Draw(s_Figure), 60.f, 0.f);
+    Check(e < c_Tolerance, "Look down again, after a spin: no leftover yaw", e);
+    Tick(Spin::g_SpinTicked, true);
+
     Spin::Stop();
+    Check(!Spin::g_SpinTicked.load() && !Spin::g_LookDownTicked.load(), "Stop: both boxes off");
     Check(g_Image[0xe72ee0] == 0x48 && Spin::g_InFlight.load() == 0, "Stop: hooks off");
 
     std::printf("\n%s (%d failed)\n", g_Failed ? "FAILED" : "ALL PASSED", g_Failed);

@@ -24,12 +24,83 @@ PASS  tail, position z and w, extra slot and deeper bones unchanged
 PASS  PoseBytes ends at the last tail float, and the game reads it
 PASS  HasSingleRoot: rejects a second root, an out-of-range parent, a rooted bone 0, an empty rig
 
+look down, no tail, 200 random rigs, poses, axes and angles
+PASS  bones not under the neck: bit-identical to spin only
+PASS  angle 0 leaves the pose bit-identical
+PASS  neck, head and all below = original bent about the joints, then yaw  (largest error 6.68e-06)
+PASS  no neck: the head takes the whole angle  (largest error 5.25e-06)
+PASS  control: spin only fails the same comparison (smallest)  (largest error 0.14)
+PASS  control: the opposite angle fails (smallest)  (largest error 0.27)
+
+look down, all scales 1, 200 random rigs, poses, axes and angles
+PASS  bones not under the neck: bit-identical to spin only
+PASS  angle 0 leaves the pose bit-identical
+PASS  neck, head and all below = original bent about the joints, then yaw  (largest error 5.72e-06)
+PASS  no neck: the head takes the whole angle  (largest error 4.53e-06)
+PASS  control: spin only fails the same comparison (smallest)  (largest error 0.18)
+PASS  control: the opposite angle fails (smallest)  (largest error 0.332)
+
+look down, random scales, x = y = z, 200 random rigs, poses, axes and angles
+PASS  bones not under the neck: bit-identical to spin only
+PASS  angle 0 leaves the pose bit-identical
+PASS  neck, head and all below = original bent about the joints, then yaw  (largest error 5.25e-06)
+PASS  no neck: the head takes the whole angle  (largest error 3.7e-06)
+PASS  control: spin only fails the same comparison (smallest)  (largest error 0.0813)
+PASS  control: the opposite angle fails (smallest)  (largest error 0.163)
+
+look down, uneven scales, but not on the head or above it, 200 random rigs, poses, axes and angles
+PASS  bones not under the neck: bit-identical to spin only
+PASS  angle 0 leaves the pose bit-identical
+PASS  neck, head and all below = original bent about the joints, then yaw  (largest error 4.29e-06)
+PASS  no neck: the head takes the whole angle  (largest error 4.77e-06)
+PASS  control: spin only fails the same comparison (smallest)  (largest error 0.198)
+PASS  control: the opposite angle fails (smallest)  (largest error 0.375)
+
+look down, uneven scales everywhere, 200 random rigs, poses, axes and angles
+PASS  bones not under the neck: bit-identical to spin only
+PASS  angle 0 leaves the pose bit-identical
+INFO  uneven scales: largest difference from a rigid bend 4.2
+
+look down, standing figure
+PASS  left axis found, level
+PASS  left axis = the game's own hip positions, right to left  (largest error 1.49e-08)
+PASS  60 degrees applied
+  face direction (-0.15, -0.97, -0.18) -> (-0.05, -0.33, -0.94), -10.6 -> -70.5 deg
+PASS  the face turns down, not up
+PASS  still down with every scale 10% off unevenly
+  smallest drop there 47.5 of 60 deg
+PASS  the head moves forward and down
+
+look down, refusals
+PASS  a loop in the parents: refused, pose untouched
+PASS  a loop above the hips: no axis
+PASS  a parent out of range: refused, pose untouched
+PASS  a NaN rotation above the neck: refused, pose untouched
+PASS  a zero rotation: refused, pose untouched
+PASS  hips on one spot: no axis
+
+bone lookup
+PASS  neck, head and thighs found
+PASS  no ID 5: neck is ID 6
+PASS  no head ID: refused
+PASS  no thigh ID: refused
+PASS  neck and head the same bone: refused
+PASS  neck not above the head: refused
+PASS  head index out of range: refused
+PASS  head index out of range: refused
+PASS  head index out of range: refused
+PASS  an arm hanging off the neck: head only, so the hands stay on the gun
+PASS  a looping chain ends
+PASS  empty map: refused
+PASS  absurd bucket count: refused
+PASS  null nodes: refused
+
 ALL PASSED (0 failed)
 
   log: [Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
   log: [Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
   log: [Spin] hooks created (disabled), AimAssist.dll pinned
-  log: [Spin] setup took 54.4 ms (one time, first tick only)
+  log: [Spin] setup took 52.8 ms (one time, first tick only)
   log: [Spin] hooks enabled
 PASS  both patterns found once at the expected RVAs, hooks on
 PASS  both prologues patched
@@ -47,7 +118,7 @@ PASS  short parent table: passed through unturned
 PASS  empty pose: the game's own early return
 PASS  count differs from nBoneCount: passed through
 PASS  unreadable pose: caught, not a crash
-  8 threads, 6412 jobs, 0 bad
+  8 threads, 5348 jobs, 0 bad
 PASS  worker threads against a moving angle
 PASS  scene not playing: unturned
 PASS  back in play: previous = current again
@@ -56,7 +127,33 @@ PASS  no player: no target
 PASS  untick: the game's own bytes are back
   log: [Spin] hooks enabled
 PASS  tick again: spins again  (largest error 1.67e-06)
+
+look down
+  log: [Spin] hooks disabled
+  log: [Spin] hooks enabled
+PASS  Look down alone turns the hooks on, Spin stays off
+PASS  before the next game frame: untouched
+PASS  Look down alone: bent, no yaw  (largest error 6.91e-06)
+PASS  the game's pose wasn't written
+PASS  both calls of a job bend the same
+PASS  another entity: untouched
+PASS  the slider applies at once  (largest error 3.96e-06)
+PASS  Spin ticked second: first frame previous = current
+PASS  both: bent, then turned  (largest error 8.89e-06)
+PASS  untick Spin first: still bent, faces the normal way  (largest error 3.96e-06)
+PASS  untick Look down first: still spinning, head normal  (largest error 8.82e-06)
+PASS  angle 0: today's spin, bit for bit
+PASS  control: 60 is not
+PASS  no head ID: spin only
+PASS  wild map pointer: caught, spin only
+PASS  not a bone data object: spin only
+  log: [Spin] hooks disabled
+PASS  both unticked: the game's own bytes are back
+  log: [Spin] hooks enabled
+PASS  ticking again clears the old reason
+PASS  Look down again, after a spin: no leftover yaw  (largest error 6.91e-06)
   log: [Spin] stopped: hooks disabled, 0 job(s) still inside
+PASS  Stop: both boxes off
 PASS  Stop: hooks off
 
 ALL PASSED (0 failed)

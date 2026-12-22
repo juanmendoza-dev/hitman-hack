@@ -1,5 +1,6 @@
 #include "AimAssist.h"
 #include "Spin.h"
+#include "TracerMath.h"
 
 #include <algorithm>
 #include <bit>
@@ -8,6 +9,7 @@
 #include <cstring>
 #include <format>
 #include <numbers>
+#include <numeric>
 #include <optional>
 
 #include <IconsMaterialDesign.h>
@@ -2105,6 +2107,67 @@ namespace {
 
         return true;
     }
+
+    // Render thread. One line per NPC from the bottom centre of the screen: to the feet when they are on screen, else to
+    // the screen edge on their side (TracerMath.h). A plain line to an NPC behind the camera would be clipped correctly
+    // but leaves through the bottom of the screen right where it starts, so nothing would show.
+    void DrawTracers(IRenderer* p_Renderer, const EspFrame& p_Frame, const SVector4& p_Color) {
+        const ZRenderManager* s_RenderManager = Globals::RenderManager;
+
+        if (!s_RenderManager || !s_RenderManager->m_pDevice) {
+            return;
+        }
+
+        // The constants DirectXTKRenderer::OnPresent built this frame's matrices from.
+        const auto& s_Constants = s_RenderManager->m_pDevice->m_Constants;
+        const SVector3 s_Position = s_Constants.cameraPos;
+        const SVector3 s_Right = s_Constants.cameraRight;
+        const SVector3 s_Up = s_Constants.cameraUp;
+        const SVector3 s_Forward = s_Constants.cameraFwd;
+        const float s_ScaleX = s_Constants.cameraViewToClip.m11;
+        const float s_ScaleY = s_Constants.cameraViewToClip.m22;
+
+        if (!IsFinite(s_Position) || !IsFinite(s_Right) || !IsFinite(s_Up) || !IsFinite(s_Forward) ||
+            !std::isfinite(s_ScaleX) || !std::isfinite(s_ScaleY) || s_ScaleX <= 0.f || s_ScaleY <= 0.f) {
+            return;
+        }
+
+        // The world point 1 m in front of the camera that shows at p_X, p_Y (-1 to 1, y up).
+        const auto s_ToWorld = [&](float p_X, float p_Y) {
+            return s_Position + s_Forward + s_Right * (p_X / s_ScaleX) + s_Up * (p_Y / s_ScaleY);
+        };
+
+        const SVector3 s_Start = s_ToWorld(0.f, -Tracer::c_ScreenInset);
+        const size_t s_Count = std::min(p_Frame.m_Count, p_Frame.m_FootPositions.size());
+        const size_t s_LineCount = std::min(s_Count, c_EspMaxTracers);
+        std::array<uint16_t, c_EspMaxTargets> s_Order;
+        std::iota(s_Order.begin(), s_Order.begin() + s_Count, uint16_t { 0 });
+
+        if (s_Count > s_LineCount) {
+            std::nth_element(
+                s_Order.begin(), s_Order.begin() + s_LineCount, s_Order.begin() + s_Count,
+                [&](uint16_t p_First, uint16_t p_Second) {
+                    return p_Frame.m_DistancesSquared[p_First] < p_Frame.m_DistancesSquared[p_Second];
+                }
+            );
+        }
+
+        for (size_t i = 0; i < s_LineCount; ++i) {
+            const SVector3& s_Foot = p_Frame.m_FootPositions[s_Order[i]];
+            const SVector3 s_Offset = s_Foot - s_Position;
+            const Tracer::End s_End = Tracer::FindEnd(
+                s_Offset.Dot(s_Right), s_Offset.Dot(s_Up), s_Offset.Dot(s_Forward), s_Offset.z, s_ScaleX, s_ScaleY
+            );
+
+            if (s_End.m_Kind == Tracer::EndKind::None) {
+                continue;
+            }
+
+            const SVector3 s_Target =
+                s_End.m_Kind == Tracer::EndKind::OnScreen ? s_Foot : s_ToWorld(s_End.m_X, s_End.m_Y);
+            p_Renderer->DrawLine3D(s_Start, s_Target, p_Color, p_Color);
+        }
+    }
 }
 
 AimAssist::~AimAssist() {
@@ -2344,6 +2407,10 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
         for (size_t i = 0; i < s_Frame.m_Count && s_DrawnCount < c_EspMaxBoxes; ++i) {
             s_DrawnCount += DrawEspBox(p_Renderer, s_Frame.m_FootPositions[i], *s_Axes, s_Color) ? 1 : 0;
         }
+    }
+
+    if (s_IsLive && m_Ui.m_Tracers) {
+        DrawTracers(p_Renderer, s_Frame, s_Color);
     }
 
     m_EspTargetCount.store(s_IsLive ? s_Frame.m_Count : 0);

@@ -1,10 +1,10 @@
 # Menu cleanup: implementation notes
 
-Branch `ui-cleanup` off `tracers` (`5bef2c70`), head `33cf3268`, worktree `ZHMModSDK-headbone`, pushed to `mine`. Only
-`Mods/AimAssist` changed (176 lines added, about 1350 removed). **Built. Never run in the game, not installed.**
+Branch `ui-cleanup` off `tracers` (`5bef2c70`), head `70194e65`, worktree `ZHMModSDK-headbone`, pushed to `mine`. Only
+`Mods/AimAssist` changed (about 200 lines added, about 1350 removed). **Built. Never run in the game, not installed.**
 
-`BUILD OK`, no compiler warnings (the `binrw` notice comes from a Rust dependency, as before). Only the branch head and
-the commit before it were built. `AimAssist.dll`: 2286592 bytes, SHA-256 `53348ea7...4c90c7`.
+`BUILD OK`, no compiler warnings (the `binrw` notice comes from a Rust dependency, as before). Of the commits,
+only the last three were built. `AimAssist.dll`: 2287104 bytes, SHA-256 `90473349...51573c`.
 
 ## What the menu has now
 
@@ -57,8 +57,9 @@ while the aimbot is on, so it would have shown on every launch.
 ## The window is bigger
 
 The Aimbot tab doesn't fit in 720 x 480, and `imgui.ini` remembers that size. The window now has a minimum size based on
-the font, which the SDK scales with the resolution: about 765 x 665 at 1080p and 990 x 760 at 1440p. It keeps its
-position and can be made larger, but not smaller than that.
+the font, which the SDK scales with the resolution: about 765 x 665 at 1080p and 990 x 760 at 1440p. It can
+be made larger, but not smaller than that. If the bigger window would hang off the screen (it would from the saved
+position, 1708,348), it is moved back in, once per launch.
 
 ## Left in place, and why
 
@@ -73,8 +74,8 @@ position and can be made larger, but not smaller than that.
 
 - A script compared every function in `AimAssist.cpp`, `Spin.cpp` and `Ui.cpp` with `tracers`. Only drawing and text
   functions changed.
-- The real tab code ran in a small test program with the SDK's ImGui build, starting from a saved 720 x 480 window, at
-  720p, 1080p, 1440p and 4K, UI scale 1.0, with and without a two-line message. No tab scrolls and the status bar fits.
+- The real tab code ran in a small test program with the SDK's ImGui build, starting from a saved 720 x 480 window, both
+  mid-screen and near the edge (1708,348 at 1440p), at 720p, 1080p, 1440p and 4K, UI scale 1.0, with and without a two-line message. No tab scrolls, the status bar fits, and the window stays on screen.
   Moving the mouse down each tab gave no ID conflicts. It used Arial instead of the SDK's Roboto, and stand-ins for the
   Spin checkbox and the game data.
 
@@ -96,8 +97,8 @@ Ask Agent 0 to install it first.
 6. ESP on: Tracers, Max distance, Box colour. Then Skeleton ESP: Colour, Thickness, Range. Untick ESP: the rest of the tab
    goes grey.
 7. Spin on: no text beside it while 47 spins. Spin speed works, and is grey with Spin off.
-8. Change the accent colour, opacity, UI scale, Spin speed and Tracers, stay on the Misc tab, restart. All of them come
-   back. The aimbot and other ESP settings reset on every launch, as before.
+8. Tick ESP on, then change Tracers. On the Misc tab, tick Spin and change Spin speed, accent colour, opacity and UI
+   scale. Restart from there: the menu opens on Misc and all of those settings come back. The aimbot and other ESP settings reset on every launch, as before.
 9. Hover over controls on every tab. Tooltips show, and no ImGui "conflicting ID" popup appears.
-10. At UI scale 1.0, no tab has a scroll bar.
+10. Press Reset UI settings (UI scale 1.0). The whole window is on screen and no tab has a scroll bar.
 11. F11 hides everything, and Insert opens and closes the menu.

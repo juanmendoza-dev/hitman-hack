@@ -49,6 +49,8 @@ struct ProbeSnapshot {
 
 // Cap on boxes actually drawn per frame, counted on the render thread after the on-screen tests.
 constexpr size_t c_EspMaxBoxes = 100;
+// Cap on tracers per frame, the nearest ones.
+constexpr size_t c_EspMaxTracers = 100;
 // Capacity of ZActorManager::m_activatedActors (static_assert in AimAssist.cpp), so every alive actor in range fits.
 constexpr size_t c_EspMaxTargets = 500;
 
@@ -58,6 +60,7 @@ struct EspFrame {
     std::chrono::steady_clock::time_point m_Time;
     size_t m_Count = 0;
     std::array<SVector3, c_EspMaxTargets> m_FootPositions;
+    std::array<float, c_EspMaxTargets> m_DistancesSquared; // to the player, same order
 };
 
 // One alive actor within range, from the shared per-frame pass (ESP and aimbot). m_Id is the ZActor's address as a

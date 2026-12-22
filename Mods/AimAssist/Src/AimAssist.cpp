@@ -2219,6 +2219,7 @@ void AimAssist::UpdateEspFrame(float p_MaxDistance) {
         const ActorSample& s_Actor = m_ActorFrame.m_Actors[i];
 
         if (s_Actor.m_PlayerDistanceSquared <= s_MaxDistanceSquared) {
+            s_Frame.m_DistancesSquared[s_Frame.m_Count] = s_Actor.m_PlayerDistanceSquared;
             s_Frame.m_FootPositions[s_Frame.m_Count++] = s_Actor.m_Foot;
         }
     }

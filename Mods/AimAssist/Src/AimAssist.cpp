@@ -2046,7 +2046,7 @@ void AimAssist::OnEngineInitialized() {
     );
 }
 
-// Everything is in the one window (Ui.cpp). The probe and nudge test windows are no longer opened from here.
+// Everything is in the one window (Ui.cpp). The probe window is no longer opened from here.
 void AimAssist::OnDrawMenu() {}
 
 // Game thread. Every game pointer is read and dropped inside this call; only values leave it.
@@ -3299,7 +3299,7 @@ void AimAssist::ClearLookOutput() {
     m_LookOutputTicks.store(0);
 }
 
-// Game thread. Output to 0 first, then the numbers for the window and the dump.
+// Game thread. Output to 0 first, then the press's final numbers.
 void AimAssist::StopNudge(const char* p_Reason, const char* p_Detail) {
     ClearLookOutput();
 
@@ -4485,7 +4485,7 @@ void AimAssist::PublishAimbotOutput(float p_Horizontal, float p_Vertical, std::c
     s_MaxOutput = std::max({ s_MaxOutput, std::fabs(p_Horizontal), std::fabs(p_Vertical) });
 }
 
-// Game thread. Output to 0 first, then the numbers for the window and the dump.
+// Game thread. Output to 0 first, then the press's final numbers.
 void AimAssist::StopAimbot(const char* p_Reason, const char* p_Detail) {
     ClearLookOutput();
     CloseReactEntry(p_Reason);

@@ -277,7 +277,7 @@ struct NudgeStatus {
     NudgeResult m_Result;
 };
 
-// One game-thread frame of a press (nudge or aimbot), for the log dump. The phase is a string literal.
+// One game-thread frame of a press (nudge or aimbot), recorded but no longer shown. The phase is a string literal.
 struct TraceRow {
     float m_Seconds = 0.f;
     const char* m_Phase = "";
@@ -455,7 +455,7 @@ struct StoredURef {
     const char* m_FileReason = ""; // string literal
 };
 
-// The last (or current) press, for the window and the dump. Angles in degrees, distances in metres, NaN = not
+// The last (or current) press. Angles in degrees, distances in metres, NaN = not
 // measured.
 struct AimbotResult {
     int m_HorizontalSlot = -1;
@@ -826,7 +826,7 @@ private:
     std::atomic<AimKeyState> m_AimKeyState = AimKeyState::NotRead;
     std::atomic<AimKeyState> m_GameAimState = AimKeyState::NotRead;
     std::atomic<AimKeyState> m_ShootState = AimKeyState::NotRead;
-    std::atomic<uint32_t> m_ShootPresses = 0; // since the game started, for the window
+    std::atomic<uint32_t> m_ShootPresses = 0; // since the game started
     // From OnDrawUI. OnDrawUI doesn't run while F11 hides the SDK UI, so this can be stale; stale "true" only blocks.
     std::atomic<bool> m_UiHasFocus = false;
 

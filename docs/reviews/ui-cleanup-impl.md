@@ -1,7 +1,7 @@
 # Menu cleanup: implementation notes
 
 Branch `ui-cleanup` off `tracers` (`5bef2c70`), head `70194e65`, worktree `ZHMModSDK-headbone`, pushed to `mine`. Only
-`Mods/AimAssist` changed (about 200 lines added, about 1350 removed). **Built. Never run in the game, not installed.**
+`Mods/AimAssist` changed (about 200 lines added, about 1350 removed). **Built and installed 2026-12-21. Not tested in the game yet.**
 
 `BUILD OK`, no compiler warnings (the `binrw` notice comes from a Rust dependency, as before). Of the commits,
 only the last three were built. `AimAssist.dll`: 2287104 bytes, SHA-256 `90473349...51573c`.
@@ -85,7 +85,7 @@ Everything in the game: the look, the tooltips, which messages show when, and th
 
 ## Test steps (offline)
 
-Ask Agent 0 to install it first.
+It is installed. Rollback: copy `Retail\mods\AimAssist.dll.bak-tracers` over `AimAssist.dll` with the game closed.
 
 1. Fresh launch, load a mission. Tick Aimbot, close the menu, move the mouse sideways, hold right mouse near an NPC. It
    locks, with nothing to pick.

@@ -217,3 +217,5 @@ installed here:
 38. 2026-12-21: tracers built (`tracers` 5bef2c70, notes `docs/reviews/tracers-impl.md`) and installed (`AimAssist.dll` SHA-256 bfb27fa3...0002), backup `Retail\mods\AimAssist.dll.bak-spin`. Waiting for the user's in-game test.
 
 39. 2026-12-21: menu cleanup requested (remove dump buttons and debug stuff). Prompt `docs/handoff-prompts/agent-1-ui-cleanup.md`, branch `ui-cleanup` off `tracers`. Agent 2 skipped: menu only, no hooks or memory access.
+
+39. 2026-12-21: menu cleanup built (`ui-cleanup` 70194e65, off `tracers`, notes `docs/reviews/ui-cleanup-impl.md`) and installed by Agent 1 on the user's word (`AimAssist.dll` SHA-256 90473349...573c), backup `Retail\mods\AimAssist.dll.bak-tracers`. `ZHMModSDK.dll` not changed. Waiting for the user's in-game test.

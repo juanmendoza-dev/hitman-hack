@@ -696,15 +696,11 @@ private:
     AimbotProblem FindAimbotProblem();
     bool ReadAimKey();
     AimKeyEdge ReadAimKeyEdge(bool p_HasFocus);
-    void DrawAimKeyState();
     void HandlePanicKey();
     void ReadShootKey(std::chrono::steady_clock::time_point p_Now);
     bool ShotWithin(std::chrono::steady_clock::time_point p_Now, std::chrono::milliseconds p_Window) const;
     void UpdateActorTypeCheck();
     void ReadGameAimKey();
-    void DrawLookInputs();
-    void DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice);
-    void LogLookInputs();
 
     DECLARE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene);
     std::optional<LookDelta> FindLookDelta(const ActionName& p_Name, int64_t p_OutputTicks);

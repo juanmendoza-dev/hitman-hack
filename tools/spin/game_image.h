@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -142,5 +143,115 @@ namespace {
             }
         }
         return std::isfinite(e) ? e : INFINITY;
+    }
+
+    // ---- Look down ----
+
+    // The game's THashMap<int32, int32>: header, then buckets of node indices and { next, key, value } nodes.
+    struct BoneMap {
+        std::vector<uint32_t> m_Buckets;
+        std::vector<int32_t> m_Nodes;
+        alignas(8) std::array<uint8_t, 0x20> m_Header {};
+    };
+
+    uint32_t TestHash(int32_t p_Key) {
+        uint32_t h = 0x811C9DC5;
+        for (int b = 0; b < 4; ++b) h = (h ^ ((static_cast<uint32_t>(p_Key) >> (8 * b)) & 0xFF)) * 0x01000193;
+        return h;
+    }
+
+    BoneMap MakeBoneMap(const std::vector<std::pair<int32_t, int32_t>>& p_IdToIndex, uint32_t p_Buckets = 8) {
+        BoneMap m;
+        m.m_Buckets.assign(p_Buckets, 0xFFFFFFFF);
+        for (const auto& [s_Id, s_Index] : p_IdToIndex) {
+            uint32_t& s_First = m.m_Buckets[TestHash(s_Id) % p_Buckets];
+            const auto s_Node = static_cast<uint32_t>(m.m_Nodes.size() / 3);
+            m.m_Nodes.insert(m.m_Nodes.end(), { static_cast<int32_t>(s_First), s_Id, s_Index });
+            s_First = s_Node;
+        }
+        const auto s_Count = static_cast<uint32_t>(p_IdToIndex.size());
+        const void* s_BucketsAt = m.m_Buckets.data();
+        const void* s_NodesAt = m.m_Nodes.data();
+        std::memcpy(m.m_Header.data(), &s_Count, 4);
+        std::memcpy(m.m_Header.data() + 0x08, &p_Buckets, 4);
+        std::memcpy(m.m_Header.data() + 0x10, &s_BucketsAt, 8);
+        std::memcpy(m.m_Header.data() + 0x18, &s_NodesAt, 8);
+        return m;
+    }
+
+    using Vec = std::array<float, 3>;
+
+    // Textbook rotation about a unit axis (Rodrigues), not the mod's quaternions.
+    Vec Turn(const Vec& k, float p_Angle, const Vec& v) {
+        const float s = std::sin(p_Angle), c = std::cos(p_Angle);
+        const float d = (k[0] * v[0] + k[1] * v[1] + k[2] * v[2]) * (1.f - c);
+        return { v[0] * c + (k[1] * v[2] - k[2] * v[1]) * s + k[0] * d, v[1] * c + (k[2] * v[0] - k[0] * v[2]) * s + k[1] * d,
+            v[2] * c + (k[0] * v[1] - k[1] * v[0]) * s + k[2] * d };
+    }
+
+    Vec TurnAbout(const Vec& p_Joint, const Vec& k, float p_Angle, const Vec& v) {
+        const Vec r = Turn(k, p_Angle, { v[0] - p_Joint[0], v[1] - p_Joint[1], v[2] - p_Joint[2] });
+        return { r[0] + p_Joint[0], r[1] + p_Joint[1], r[2] + p_Joint[2] };
+    }
+
+    bool IsUnder(const Rig& r, int32_t p_Bone, int32_t p_Top) {
+        while (p_Bone > 0 && p_Bone != p_Top) p_Bone = r.m_Parents[p_Bone];
+        return p_Bone == p_Top;
+    }
+
+    Vec Joint(const std::vector<float>& p_Model, int32_t b) {
+        return { p_Model[b * 16 + 12], p_Model[b * 16 + 13], p_Model[b * 16 + 14] };
+    }
+
+    // Skinning matrices before and after: the head's bones turn half about the head joint, then with the neck's half
+    // about the neck joint, then everything by the yaw. p_Neck 0: the head takes it all.
+    float LookDownError(const std::vector<float>& a, const std::vector<float>& b, const std::vector<float>& p_Model,
+        const Rig& r, int32_t p_Neck, int32_t p_Head, const Vec& p_Axis, float p_Pitch, float p_Yaw) {
+        const float s_Share = p_Neck ? p_Pitch * 0.5f : p_Pitch;
+        float e = 0.f;
+        for (int32_t i = 1; i < static_cast<int32_t>(c_Bones); ++i) {
+            for (int col = 0; col < 4; ++col) {
+                Vec v { a[i * 12 + col], a[i * 12 + col + 4], a[i * 12 + col + 8] };
+                const auto Apply = [&](int32_t p_Joint) {
+                    v = col == 3 ? TurnAbout(Joint(p_Model, p_Joint), p_Axis, s_Share, v) : Turn(p_Axis, s_Share, v);
+                };
+                if (IsUnder(r, i, p_Head)) Apply(p_Head);
+                if (p_Neck && IsUnder(r, i, p_Neck)) Apply(p_Neck);
+                v = Turn({ 0, 0, 1 }, p_Yaw, v);
+                for (int k = 0; k < 3; ++k) e = std::max(e, std::fabs(v[k] - b[i * 12 + col + k * 4]));
+                if (!std::isfinite(b[i * 12 + col])) return INFINITY;
+            }
+        }
+        return e;
+    }
+
+    // A standing figure from the bone probe's log (NPC 2: pelvis rotation, hip offsets). Local x is up, y the front.
+    constexpr int32_t c_Pelvis = 1, c_Spine = 2, c_Neck = 3, c_Neck1 = 4, c_Head = 5, c_Face = 6, c_LeftThigh = 7,
+        c_RightThigh = 8, c_LeftArm = 9, c_RightArm = 10;
+
+    Rig MakeFigureRig() {
+        Rig r = MakeRig();
+        const int32_t s_Parents[] = { -1, 0, c_Pelvis, c_Spine, c_Neck, c_Neck1, c_Head, c_Pelvis, c_Pelvis, c_Spine, c_Spine };
+        std::copy(std::begin(s_Parents), std::end(s_Parents), r.m_Parents.begin());
+        for (uint32_t i = 11; i < c_Bones; ++i) r.m_Parents[i] = static_cast<int32_t>(1 + i % 10);
+        return r;
+    }
+
+    Pose MakeFigurePose() {
+        Pose p = MakePose(true);
+        std::fill(p.m_Data.begin() + (c_Bones + 1) * 8, p.m_Data.end(), 1.f);
+        const float s_Bones[11][7] = {
+            { 0, 0, 0, -1, 0, 0, 0 }, { 0.70588f, -0.11973f, 0.69805f, 0.01130f, 0.00171f, -0.023f, 0.89508f },
+            { 0, 0, 0, 1, 0.0988f, -0.0119f, 0 }, { 0, 0, 0, 1, 0.4f, 0, 0 }, { 0, 0, 0, 1, 0.05f, 0, 0 },
+            { 0, 0, 0, 1, 0.05f, 0, 0 }, { 0, 0, 0, 1, 0.08f, 0.12f, 0 }, { 0, 0, 0, 1, 0, 0, 0.0972f },
+            { 0, 0, 0, 1, 0, 0, -0.0972f }, { 0, 0, 0, 1, 0.3f, 0, 0.17f }, { 0, 0, 0, 1, 0.3f, 0, -0.17f }
+        };
+        for (int i = 0; i < 11; ++i) std::copy(s_Bones[i], s_Bones[i] + 7, p.m_Data.begin() + i * 8);
+        return p;
+    }
+
+    std::vector<std::pair<int32_t, int32_t>> FigureIds() {
+        return { { 1, c_Pelvis }, { 5, c_Neck }, { 6, c_Neck1 }, { 7, c_Head }, { 8, c_LeftThigh }, { 16, c_RightThigh },
+            { 25, c_LeftArm }, { 50, c_RightArm } };
     }
 }

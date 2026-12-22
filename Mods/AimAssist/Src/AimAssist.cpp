@@ -2153,8 +2153,10 @@ bool AimAssist::UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now) {
 // Game thread. The ESP's part of this frame's actors: those within its own range, in the same order.
 void AimAssist::UpdateEspFrame(float p_MaxDistance) {
     const Perf::Scope s_Timer(Perf::Step::EspFrame);
-    EspFrame s_Frame;
+    std::scoped_lock s_Lock(m_EspMutex);
+    EspFrame& s_Frame = m_EspFrame;
     s_Frame.m_Time = std::chrono::steady_clock::now();
+    s_Frame.m_Count = 0;
 
     const float s_MaxDistanceSquared = p_MaxDistance * p_MaxDistance;
 
@@ -2166,9 +2168,6 @@ void AimAssist::UpdateEspFrame(float p_MaxDistance) {
             s_Frame.m_FootPositions[s_Frame.m_Count++] = s_Actor.m_Foot;
         }
     }
-
-    std::scoped_lock s_Lock(m_EspMutex);
-    m_EspFrame = s_Frame;
 }
 
 // eUpdatePlayMode stops in menus, loading and pause, so an old snapshot means "no live data".
@@ -2262,12 +2261,12 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
         return;
     }
 
-    EspFrame s_Frame;
+    EspFrame& s_Frame = m_EspDrawFrame;
     SVector4 s_Color;
 
     {
         std::scoped_lock s_Lock(m_EspMutex);
-        s_Frame = m_EspFrame;
+        s_Frame.CopyFrom(m_EspFrame);
         s_Color = SVector4(m_EspColor[0], m_EspColor[1], m_EspColor[2], m_EspColor[3]);
     }
 
@@ -2415,7 +2414,7 @@ void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
     );
 
     std::scoped_lock s_Lock(m_EspMutex);
-    m_SkeletonFrame = m_SkeletonWork;
+    m_SkeletonFrame.CopyFrom(m_SkeletonWork);
     m_SkeletonTime = std::chrono::steady_clock::now();
 }
 
@@ -2467,14 +2466,13 @@ void AimAssist::DrawSkeletons(IRenderer* p_Renderer) {
         return;
     }
 
-    // 14 KB; the render thread's stack holds it as DrawEspBoxes holds its frame.
-    SkeletonFrame s_Frame;
+    SkeletonFrame& s_Frame = m_SkeletonDrawFrame;
     SVector4 s_Color;
     std::chrono::steady_clock::time_point s_Time;
 
     {
         std::scoped_lock s_Lock(m_EspMutex);
-        s_Frame = m_SkeletonFrame;
+        s_Frame.CopyFrom(m_SkeletonFrame);
         s_Time = m_SkeletonTime;
         s_Color = SVector4(m_SkeletonColor[0], m_SkeletonColor[1], m_SkeletonColor[2], m_SkeletonColor[3]);
     }

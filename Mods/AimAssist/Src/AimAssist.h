@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -61,6 +62,14 @@ struct EspFrame {
     size_t m_Count = 0;
     std::array<SVector3, c_EspMaxTargets> m_FootPositions;
     std::array<float, c_EspMaxTargets> m_DistancesSquared; // to the player, same order
+
+    // Only the entries in use: the arrays hold 500 and a frame has a few dozen.
+    void CopyFrom(const EspFrame& p_Other) {
+        m_Time = p_Other.m_Time;
+        m_Count = std::min(p_Other.m_Count, c_EspMaxTargets);
+        std::copy_n(p_Other.m_FootPositions.begin(), m_Count, m_FootPositions.begin());
+        std::copy_n(p_Other.m_DistancesSquared.begin(), m_Count, m_DistancesSquared.begin());
+    }
 };
 
 // One alive actor within range, from the shared per-frame pass (ESP and aimbot). m_Id is the ZActor's address as a
@@ -771,6 +780,7 @@ private:
     std::atomic<float> m_EspMaxDistance = 60.f;
     std::mutex m_EspMutex;
     EspFrame m_EspFrame;
+    EspFrame m_EspDrawFrame; // render thread only, its copy of m_EspFrame
     float m_EspColor[4] = { 1.f, 0.f, 0.f, 1.f }; // RGBA, guarded by m_EspMutex
     std::atomic<size_t> m_EspTargetCount = 0;
     std::atomic<size_t> m_EspDrawnCount = 0;
@@ -782,6 +792,7 @@ private:
     std::atomic<int> m_SkeletonThickness = 1;  // pixels
     float m_SkeletonColor[4] = { 1.f, 1.f, 1.f, 1.f }; // RGBA, guarded by m_EspMutex
     SkeletonFrame m_SkeletonFrame;                     // guarded by m_EspMutex
+    SkeletonFrame m_SkeletonDrawFrame;                 // render thread only, its copy of m_SkeletonFrame
     std::chrono::steady_clock::time_point m_SkeletonTime; // of m_SkeletonFrame, guarded by m_EspMutex
     std::atomic<size_t> m_SkeletonDrawnCount = 0;
     // Game thread only.

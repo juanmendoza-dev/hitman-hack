@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -43,7 +44,7 @@ struct SkeletonStats {
     float m_ReadMicrosMax = 0.f;   // largest single read this frame
 };
 
-// Game thread to render thread. Fixed size, copied whole.
+// Game thread to render thread. Fixed size.
 struct SkeletonFrame {
     size_t m_Count = 0;
     std::array<SkeletonFigure, c_SkeletonMaxFigures> m_Figures;
@@ -51,6 +52,16 @@ struct SkeletonFrame {
     BoneFailCounts m_FailCounts {}; // failed reads by reason since the last Clear
     float m_PassMicrosMax = 0.f;    // since the last Clear
     float m_ReadMicrosMax = 0.f;    // since the last Clear
+
+    // Only the figures in use.
+    void CopyFrom(const SkeletonFrame& p_Other) {
+        m_Count = std::min(p_Other.m_Count, m_Figures.size());
+        std::copy_n(p_Other.m_Figures.begin(), m_Count, m_Figures.begin());
+        m_Stats = p_Other.m_Stats;
+        m_FailCounts = p_Other.m_FailCounts;
+        m_PassMicrosMax = p_Other.m_PassMicrosMax;
+        m_ReadMicrosMax = p_Other.m_ReadMicrosMax;
+    }
 };
 
 // Game thread only. Picks which actors to read this frame within the budget, keeps each actor's last good model pose

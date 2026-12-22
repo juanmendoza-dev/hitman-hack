@@ -431,8 +431,9 @@ namespace Spin {
                 return false;
             }
 
-            // The outer hook stays created but disabled if this fails; it is never enabled alone.
+            // Both or neither, so the next try starts clean. The outer hook was never enabled: nothing runs in it.
             if (!CreateHook("inner", s_Inner, reinterpret_cast<void*>(&InnerDetour), &s_OrigInner)) {
+                MH_RemoveHook(reinterpret_cast<void*>(s_Outer));
                 g_Status.store(Status::HookFailed);
                 return false;
             }
@@ -594,7 +595,12 @@ namespace Spin {
             return "";
         }
 
-        // Why neither box can be used, "" when they can.
+        // A MinHook failure may pass, so the next tick tries again. The rest won't change while the game runs.
+        bool CanTick(Status p_Status) {
+            return p_Status == Status::Off || p_Status == Status::On || p_Status == Status::HookFailed;
+        }
+
+        // Why neither box works, "" when they do.
         const char* UnavailableText(Status p_Status) {
             switch (p_Status) {
                 case Status::NotStarted:
@@ -609,7 +615,7 @@ namespace Spin {
                 case Status::PatternAmbiguous:
                     return "unavailable: a skinning pattern matched more than once (see the log)";
                 case Status::HookFailed:
-                    return "unavailable: MinHook failed (see the log)";
+                    return "MinHook failed, tick to try again (see the log)";
             }
 
             return "";
@@ -620,10 +626,11 @@ namespace Spin {
         bool DrawBox(
             const char* p_Label, const char* p_Tooltip, std::atomic<bool>& p_Box, const char* p_Doing, const char* p_Reason
         ) {
-            const char* s_Unavailable = UnavailableText(g_Status.load());
+            const Status s_Status = g_Status.load();
+            const char* s_Unavailable = UnavailableText(s_Status);
             bool s_Ticked = p_Box.load();
 
-            ImGui::BeginDisabled(*s_Unavailable != 0);
+            ImGui::BeginDisabled(!CanTick(s_Status));
 
             if (ImGui::Checkbox(p_Label, &s_Ticked)) {
                 SetTicked(p_Box, s_Ticked);

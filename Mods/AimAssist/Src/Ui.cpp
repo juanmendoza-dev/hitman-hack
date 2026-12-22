@@ -186,12 +186,12 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
     const ImGuiViewport* s_Viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(s_Viewport->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
     // A minimum, not only a first size: imgui.ini remembers the older, smaller window.
-    ImGui::SetNextWindowSizeConstraints(
-        ImVec2(
-            std::min(ImGui::GetFontSize() * c_UiMinWidthFonts, s_Viewport->WorkSize.x),
-            std::min(ImGui::GetFrameHeightWithSpacing() * c_UiMinHeightRows, s_Viewport->WorkSize.y)
-        ), ImVec2(FLT_MAX, FLT_MAX)
+    const ImVec2 s_MinSize(
+        std::min(ImGui::GetFontSize() * c_UiMinWidthFonts, s_Viewport->WorkSize.x),
+        std::min(ImGui::GetFrameHeightWithSpacing() * c_UiMinHeightRows, s_Viewport->WorkSize.y)
     );
+    ImGui::SetNextWindowSizeConstraints(s_MinSize, ImVec2(FLT_MAX, FLT_MAX));
+    ImGui::SetNextWindowSize(s_MinSize, ImGuiCond_FirstUseEver);
 
     // No close button and no collapse: with hide_sdk_menus the window is all there is, and Insert closes it.
     ImGui::PushFont(SDK()->GetImGuiBlackFont());

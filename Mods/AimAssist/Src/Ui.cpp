@@ -1,6 +1,7 @@
 #include "AimAssist.h"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
 #include <string_view>
 
@@ -8,9 +9,11 @@
 
 namespace {
     constexpr char c_UiSection[] = "ui";
-    constexpr float c_UiWindowWidth = 720.f;
-    constexpr float c_UiWindowHeight = 480.f;
-    constexpr float c_UiNavWidth = 120.f;
+    // In font sizes and widget rows, because the SDK scales the font with the resolution (16.8 px at 1080p). The
+    // smallest window that shows the longest tab (Aimbot, with a two-line message) without scrolling at UI scale 1.
+    constexpr float c_UiMinWidthFonts = 45.f;
+    constexpr float c_UiMinHeightRows = 19.f;
+    constexpr float c_UiNavWidthFonts = 7.2f;
     // White text on the accent (buttons, headers, the selected tab) stays readable between these luminances.
     constexpr float c_UiMinAccentLuminance = 0.08f;
     constexpr float c_UiMaxAccentLuminance = 0.40f;
@@ -182,7 +185,13 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
 
     const ImGuiViewport* s_Viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(s_Viewport->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(c_UiWindowWidth, c_UiWindowHeight), ImGuiCond_FirstUseEver);
+    // A minimum, not only a first size: imgui.ini remembers the older, smaller window.
+    ImGui::SetNextWindowSizeConstraints(
+        ImVec2(
+            std::min(ImGui::GetFontSize() * c_UiMinWidthFonts, s_Viewport->WorkSize.x),
+            std::min(ImGui::GetFrameHeightWithSpacing() * c_UiMinHeightRows, s_Viewport->WorkSize.y)
+        ), ImVec2(FLT_MAX, FLT_MAX)
+    );
 
     // No close button and no collapse: with hide_sdk_menus the window is all there is, and Insert closes it.
     ImGui::PushFont(SDK()->GetImGuiBlackFont());
@@ -195,7 +204,7 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
         const float s_StatusHeight = ImGui::GetFrameHeightWithSpacing();
         const UiTab s_TabBefore = s_Ui.m_Tab;
 
-        ImGui::BeginChild("##nav", ImVec2(c_UiNavWidth * s_Ui.m_AppliedScale, -s_StatusHeight), ImGuiChildFlags_Borders);
+        ImGui::BeginChild("##nav", ImVec2(ImGui::GetFontSize() * c_UiNavWidthFonts, -s_StatusHeight), ImGuiChildFlags_Borders);
         TabButton("Aimbot", UiTab::Aimbot, s_Ui.m_Tab);
         TabButton("ESP", UiTab::Esp, s_Ui.m_Tab);
         TabButton("Misc", UiTab::Misc, s_Ui.m_Tab);

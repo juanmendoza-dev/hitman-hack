@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <thread>
 #include <vector>
 
@@ -343,6 +344,40 @@ int main() {
         ExpectFail("iface kernel address", a, BoneFail::Unreadable);
         a.Build(Posture::Standing); *(uintptr_t*)(a.m_Mem + 0x90) = (uintptr_t)reserved + 0x88;
         ExpectFail("entity in reserved memory", a, BoneFail::Unreadable);
+    }
+
+    // Pages asked about together (network with bone data; pose header, parent table, map buckets, map nodes): one bad page
+    // fails the read and stays untouched, whatever the good pages beside it said. And a good read keeps its answer.
+    {
+        struct Case { const char* m_Name; std::function<void(Npc&, uintptr_t)> m_Point; };
+        const Case s_Cases[] = {
+            { "bone data", [](Npc& n, uintptr_t p) { *(uintptr_t*)(n.Entity() + 0xE0) = p; } },
+            { "pose header", [](Npc& n, uintptr_t p) { *(uintptr_t*)(*(uintptr_t*)(n.Entity() + 0x150) + 0x18) = p; } },
+            { "parent table", [](Npc& n, uintptr_t p) { *(uintptr_t*)(n.Bd() + 0x78) = p; *(uintptr_t*)(n.Bd() + 0x80) = p + 4 * 300; } },
+            { "map buckets", [](Npc& n, uintptr_t p) { *(uintptr_t*)(n.Bd() + 0x138) = p; } },
+            { "map nodes", [](Npc& n, uintptr_t p) { *(uintptr_t*)(n.Bd() + 0x140) = p; } },
+        };
+        for (const Case& s_Case : s_Cases) {
+            for (DWORD s_Protect : { DWORD(PAGE_READWRITE | PAGE_GUARD), DWORD(PAGE_NOACCESS), DWORD(PAGE_READWRITE | PAGE_NOCACHE) }) {
+                // No-cache has to be there from the start: VirtualProtect ignores it on a page in use.
+                const bool s_NoCache = (s_Protect & PAGE_NOCACHE) != 0;
+                auto* s_Page = (uint8_t*)VirtualAlloc(nullptr, 0x2000, MEM_COMMIT | MEM_RESERVE, s_NoCache ? s_Protect : PAGE_READWRITE);
+                std::memset(s_Page, 0, 0x2000); // in the working set, so only the protection can fail it
+                DWORD s_Old;
+                VirtualProtect(s_Page, 0x2000, s_Protect, &s_Old);
+                a.Build(Posture::Standing);
+                s_Case.m_Point(a, (uintptr_t)s_Page);
+                BoneFail s_Why = Run(a);
+                MEMORY_BASIC_INFORMATION s_Info {};
+                VirtualQuery(s_Page, &s_Info, sizeof(s_Info));
+                CHECK(s_Why == BoneFail::Unreadable, "%s, protection 0x%lx: %s", s_Case.m_Name, s_Protect, BoneFailName(s_Why));
+                CHECK(s_Info.Protect == s_Protect, "%s: protection was 0x%lx, now 0x%lx", s_Case.m_Name, s_Protect, s_Info.Protect);
+                VirtualFree(s_Page, 0, MEM_RELEASE);
+            }
+            printf("  %-42s -> guard, no-access and no-cache pages refused, untouched\n", s_Case.m_Name);
+        }
+        a.Build(Posture::Standing);
+        ExpectHead("good read after the bad ones", a);
     }
 
     // VirtualQuery budget: two non-resident pages in one frame, the second fails without a VirtualQuery.

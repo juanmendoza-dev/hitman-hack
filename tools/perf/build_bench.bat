@@ -1,7 +1,7 @@
 @echo off
 REM Builds the off-game benchmark into a folder. It runs a real AimAssist.dll, so build that first.
 REM Arguments: the SDK worktree, the mod's Src folder the DLL was built from (its AimAssist.h must match), the AimAssist.dll, the output folder.
-REM Run: <output>\bench.exe <AimAssist.dll> [npcs] [frames] [timing]
+REM Run: <output>\bench.exe <AimAssist.dll> [npcs] [frames] [timing or faults]
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 set HERE=%~dp0
 set VCPKG=%~1\_build\x64-Release\vcpkg_installed\x64-windows-zhm

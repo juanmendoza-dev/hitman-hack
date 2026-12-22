@@ -15,6 +15,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -208,6 +209,7 @@ namespace {
     FakeInterface<IModSDK> g_Sdk;
     FakeInterface<IRenderer> g_Renderer;
     bool g_Timing = false;
+    bool g_Faults = false;
 
     // ---- The camera and the drawing side ----
 
@@ -487,6 +489,44 @@ namespace {
         s_Draw.Print("drawing");
     }
 
+    // Pose pages lose their access and get it back while the mod reads them, so some reads fault after their page check.
+    // The DLL has to catch each one itself: a miss ends the process.
+    int CheckFaultsAreCaught() {
+        std::vector<Npc*> s_Near;
+        for (Npc& s_Npc : g_Npcs)
+            if (std::hypot(s_Npc.m_World.Trans.x, s_Npc.m_World.Trans.y) < 25.f) s_Near.push_back(&s_Npc);
+
+        std::atomic<bool> s_Stop = false;
+        std::vector<std::thread> s_Flippers;
+        for (size_t t = 0; t < 3; ++t) {
+            s_Flippers.emplace_back([&, t] {
+                for (size_t i = t; !s_Stop; i += 3) {
+                    auto* s_Pose = reinterpret_cast<volatile uint8_t*>(s_Near[i % s_Near.size()]->Pose());
+                    DWORD s_Old;
+                    VirtualProtect(const_cast<uint8_t*>(s_Pose), 0x2000, PAGE_NOACCESS, &s_Old);
+                    VirtualProtect(const_cast<uint8_t*>(s_Pose), 0x2000, PAGE_READWRITE, &s_Old);
+                    // Back in the working set, as the game's own writes would do, or the page check refuses it for good.
+                    s_Pose[0] = s_Pose[0];
+                    s_Pose[0x1000] = s_Pose[0x1000];
+                }
+            });
+        }
+        SGameUpdateEvent s_Event {};
+        const double s_End = Now() + 15e6;
+        uint32_t s_Faults = 0;
+        while (Now() < s_End && s_Faults < 20) {
+            for (auto& s_Update : g_FrameUpdates) s_Update(s_Event);
+            s_Faults = g_Mod->m_SkeletonFrame.m_FailCounts[static_cast<size_t>(BoneFail::Fault)];
+        }
+        s_Stop = true;
+        for (auto& s_Flipper : s_Flippers) s_Flipper.join();
+        const auto& s_Counts = g_Mod->m_SkeletonFrame.m_FailCounts;
+        printf("faults caught inside bone reads: %u (%u unreadable, %u torn)\n", s_Faults,
+            s_Counts[static_cast<size_t>(BoneFail::Unreadable)], s_Counts[static_cast<size_t>(BoneFail::Torn)]);
+        fflush(stdout);
+        return s_Faults > 0 ? 0 : 4;
+    }
+
     // One analog read of an action through the hook, caches warm: what the detour adds is this minus "mod idle".
     void MeasureAnalog(const char* p_Name) {
         static const char* c_Names[] = { "eIAKBMLookHorizontal", "eIAKBMLookVertical", "eIAKBMMoveLeft", "eIAKBMZoomIn",
@@ -535,11 +575,12 @@ LONG WINAPI PrintCrash(EXCEPTION_POINTERS* p_Info) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
-// bench.exe <AimAssist.dll> [npcs] [frames] [timing]
+// bench.exe <AimAssist.dll> [npcs] [frames] [timing | faults]
 extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     const int s_Count = argc > 2 ? std::atoi(argv[2]) : 300;
     const int s_Frames = argc > 3 ? std::atoi(argv[3]) : 1000;
-    g_Timing = argc > 4;
+    g_Timing = argc > 4 && std::strcmp(argv[4], "timing") == 0;
+    g_Faults = argc > 4 && std::strcmp(argv[4], "faults") == 0;
     SetUnhandledExceptionFilter(&PrintCrash);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 
@@ -562,6 +603,13 @@ extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     s_Plugin->Init();
     s_Plugin->OnEngineInitialized();
     if (!g_Mod->m_Bones.IsRightBuild() || g_Mod->m_EspMaxDistance != 60.f) { printf("wrong header for this DLL\n"); return 1; }
+
+    if (g_Faults) {
+        g_Mod->m_EspEnabled = true;
+        g_Mod->m_SkeletonEnabled = true;
+        g_Mod->m_SkeletonReads = 32;
+        TerminateProcess(GetCurrentProcess(), CheckFaultsAreCaught());
+    }
 
     printf("\n%d NPCs in 100 m, %d frames each\n", s_Count, s_Frames);
     MeasureAnalog("all off");

@@ -213,3 +213,5 @@ installed here:
 36. 2026-12-21: user tested the spin in-game: works perfectly. User decided to skip the Agent 2 review of the spin branch (so the spin and C1 to C3 stay unreviewed).
 
 37. 2026-12-21: new feature: ESP tracers (user request). Spec `docs/specs/tracers.md`, prompt `docs/handoff-prompts/agent-1-tracers.md`, branch `tracers` off `spin`. Agent 2 skipped: drawing only, on confirmed reads.
+
+38. 2026-12-21: tracers built (`tracers` 5bef2c70, notes `docs/reviews/tracers-impl.md`) and installed (`AimAssist.dll` SHA-256 bfb27fa3...0002), backup `Retail\mods\AimAssist.dll.bak-spin`. Waiting for the user's in-game test.

@@ -218,4 +218,6 @@ installed here:
 
 39. 2026-12-21: menu cleanup requested (remove dump buttons and debug stuff). Prompt `docs/handoff-prompts/agent-1-ui-cleanup.md`, branch `ui-cleanup` off `tracers`. Agent 2 skipped: menu only, no hooks or memory access.
 
-39. 2026-12-21: menu cleanup built (`ui-cleanup` 70194e65, off `tracers`, notes `docs/reviews/ui-cleanup-impl.md`) and installed by Agent 1 on the user's word (`AimAssist.dll` SHA-256 90473349...573c), backup `Retail\mods\AimAssist.dll.bak-tracers`. `ZHMModSDK.dll` not changed. Waiting for the user's in-game test.
+40. 2026-12-21: menu cleanup built (`ui-cleanup` 70194e65, off `tracers`, notes `docs/reviews/ui-cleanup-impl.md`) and installed by Agent 1 on the user's word (`AimAssist.dll` SHA-256 90473349...573c), backup `Retail\mods\AimAssist.dll.bak-tracers`. `ZHMModSDK.dll` not changed. Waiting for the user's in-game test.
+
+41. 2026-12-21: new feature: anti-aim (user request): 47 looks down, with or without the spin. Spec `docs/specs/anti-aim.md`, prompt `docs/handoff-prompts/agent-1-anti-aim.md`, branch `anti-aim` off `ui-cleanup`. Agent 2 recommended: hook on/off handling changes and new map reads on render threads.

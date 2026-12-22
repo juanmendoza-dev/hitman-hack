@@ -121,9 +121,14 @@ void AimAssist::LoadUiSettings() {
         Spin::c_DefaultSpeed
     );
     Spin::SetSpeed(m_Ui.m_SpinSpeed);
+    m_Ui.m_LookDownAngle = ClampFinite(
+        static_cast<float>(GetSettingDouble("spin", "look_down_angle", Spin::c_DefaultLookDown)), Spin::c_MinLookDown,
+        Spin::c_MaxLookDown, Spin::c_DefaultLookDown
+    );
+    Spin::SetLookDownAngle(m_Ui.m_LookDownAngle);
     m_Ui.m_Tracers = GetSettingBool("esp", "tracers", false);
     m_Ui.m_Saved = UiSaved { { m_Ui.m_Accent[0], m_Ui.m_Accent[1], m_Ui.m_Accent[2] }, m_Ui.m_Opacity, m_Ui.m_Scale,
-                             m_Ui.m_Tab, m_Ui.m_SpinSpeed, m_Ui.m_Tracers };
+                             m_Ui.m_Tab, m_Ui.m_SpinSpeed, m_Ui.m_LookDownAngle, m_Ui.m_Tracers };
 }
 
 // Render thread, once a changed value is let go of. Each SetSetting* rewrites mods/AimAssist.ini, so only the values
@@ -158,6 +163,11 @@ void AimAssist::SaveUiSettings() {
     if (s_Saved.m_SpinSpeed != s_Ui.m_SpinSpeed) {
         SetSettingDouble("spin", "speed", s_Ui.m_SpinSpeed);
         s_Saved.m_SpinSpeed = s_Ui.m_SpinSpeed;
+    }
+
+    if (s_Saved.m_LookDownAngle != s_Ui.m_LookDownAngle) {
+        SetSettingDouble("spin", "look_down_angle", s_Ui.m_LookDownAngle);
+        s_Saved.m_LookDownAngle = s_Ui.m_LookDownAngle;
     }
 
     if (s_Saved.m_Tracers != s_Ui.m_Tracers) {
@@ -289,7 +299,7 @@ void AimAssist::DrawEspTab() {
 void AimAssist::DrawMiscTab() {
     UiState& s_Ui = m_Ui;
 
-    ImGui::SeparatorText("Spin");
+    ImGui::SeparatorText("Anti-aim");
     ImGui::BeginDisabled(!Spin::DrawCheckbox());
 
     if (ImGui::SliderFloat(
@@ -297,6 +307,20 @@ void AimAssist::DrawMiscTab() {
     )) {
         s_Ui.m_SpinSpeed = ClampFinite(s_Ui.m_SpinSpeed, Spin::c_MinSpeed, Spin::c_MaxSpeed, Spin::c_DefaultSpeed);
         Spin::SetSpeed(s_Ui.m_SpinSpeed);
+        s_Ui.m_Dirty = true;
+    }
+
+    ImGui::EndDisabled();
+    ImGui::BeginDisabled(!Spin::DrawLookDownCheckbox());
+
+    if (ImGui::SliderFloat(
+        "Look-down angle", &s_Ui.m_LookDownAngle, Spin::c_MinLookDown, Spin::c_MaxLookDown, "%.0f deg",
+        ImGuiSliderFlags_AlwaysClamp
+    )) {
+        s_Ui.m_LookDownAngle = ClampFinite(
+            s_Ui.m_LookDownAngle, Spin::c_MinLookDown, Spin::c_MaxLookDown, Spin::c_DefaultLookDown
+        );
+        Spin::SetLookDownAngle(s_Ui.m_LookDownAngle);
         s_Ui.m_Dirty = true;
     }
 

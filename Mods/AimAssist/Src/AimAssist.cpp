@@ -3270,95 +3270,6 @@ void AimAssist::DrawAimKeyState() {
     }
 }
 
-// Render thread. The checkbox can't be ticked until both names, u_ref and the binding are there; it can always be
-// unticked. The game thread checks the same things again when a press starts a nudge.
-void AimAssist::DrawNudgeControls() {
-    DrawNameCombo("Horizontal look name", m_HorizontalChoice);
-    DrawNameCombo("Vertical look name", m_VerticalChoice);
-
-    if (!m_AimKeyBound.load()) {
-        ImGui::TextUnformatted("Aim key binding failed (see log): the nudge test can't run.");
-        return;
-    }
-
-    DrawAimKeyState();
-
-    const int s_Horizontal = m_HorizontalChoice.load();
-    const int s_Vertical = m_VerticalChoice.load();
-    const bool s_IsReady = FindReadyName(s_Horizontal) && FindReadyName(s_Vertical) && s_Horizontal != s_Vertical &&
-        m_URef.load() > 0.f;
-    bool s_IsEnabled = m_NudgeEnabled.load();
-
-    ImGui::BeginDisabled(!s_IsEnabled && !s_IsReady);
-
-    // The nudge test and the aimbot share the look output, so ticking one unticks the other.
-    if (ImGui::Checkbox("Nudge test", &s_IsEnabled)) {
-        m_NudgeEnabled.store(s_IsEnabled);
-
-        if (s_IsEnabled) {
-            m_AimbotEnabled.store(false);
-        }
-    }
-
-    ImGui::EndDisabled();
-
-    if (!s_IsReady && !s_IsEnabled) {
-        ImGui::TextUnformatted("Needs two different look names picked and u_ref measured.");
-    }
-
-    ImGui::TextUnformatted("While ticked: close the panel, then hold right mouse. One nudge per press, toward the x.");
-
-    DrawNudgeStatus(CopyNudgeStatus());
-
-    if (ImGui::Button("Dump nudge result to log")) {
-        LogNudge();
-    }
-}
-
-void AimAssist::DrawNudgeStatus(const NudgeStatus& p_Status) {
-    const NudgeResult& s_Result = p_Status.m_Result;
-    const ActionName* s_Horizontal = FindReadyName(s_Result.m_HorizontalSlot);
-    const ActionName* s_Vertical = FindReadyName(s_Result.m_VerticalSlot);
-
-    ImGui::Text(
-        "Status: %s%s%s%s%s", NudgePhaseName(p_Status.m_Phase), *p_Status.m_Message ? ", " : "", p_Status.m_Message,
-        *p_Status.m_Detail ? ": " : "", p_Status.m_Detail
-    );
-
-    if (p_Status.m_Phase == NudgePhase::Idle && !s_Horizontal) {
-        return;
-    }
-
-    ImGui::Text(
-        "Last nudge: names %s / %s, u_ref %s, %.2f s since the press", s_Horizontal ? s_Horizontal->m_Chars : "-",
-        s_Vertical ? s_Vertical->m_Chars : "-", FormatMeasured(s_Result.m_URef, "").c_str(), s_Result.m_Seconds
-    );
-    ImGui::TextWrapped(
-        "Horizontal pulse: %s", DescribeCalibration(s_Result.m_CalibrationYaw, "yaw", "pitch").c_str()
-    );
-    ImGui::TextWrapped(
-        "Vertical pulse: %s", DescribeCalibration(s_Result.m_CalibrationPitch, "pitch", "yaw").c_str()
-    );
-    ImGui::Text(
-        "Closed loop: %d frames, %s, last 30-frame turn ratio %s", s_Result.m_LoopFrames,
-        s_Result.m_FramesToConverge >= 0 ? std::format("converged after {} frames", s_Result.m_FramesToConverge).c_str()
-                                         : "not converged",
-        FormatMeasured(s_Result.m_ProgressRatio, "").c_str()
-    );
-    ImGui::Text(
-        "Error: yaw %s, pitch %s. Largest overshoot: yaw %.3f deg, pitch %.3f deg. Total turn %.2f deg",
-        FormatMeasured(s_Result.m_ErrorYaw, " deg").c_str(), FormatMeasured(s_Result.m_ErrorPitch, " deg").c_str(),
-        s_Result.m_OvershootYaw, s_Result.m_OvershootPitch, s_Result.m_TotalTurn
-    );
-    ImGui::Text(
-        "Calls per frame (output frames the game took, 1 = all): horizontal %s, vertical %s. Your mouse input while it "
-        "ran: calibration %.4g, loop %.4g",
-        FormatMeasured(s_Result.m_CallsPerFrameHorizontal, "").c_str(),
-        FormatMeasured(s_Result.m_CallsPerFrameVertical, "").c_str(), s_Result.m_CalibrationMouseInput,
-        s_Result.m_LoopMouseInput
-    );
-}
-
 // Render thread. Ready slot names never change, so they are read without a lock; everything else is atomics.
 void AimAssist::DrawLookInputs() {
     bool s_Find = m_FindLookInputs.load();
@@ -3479,28 +3390,6 @@ void AimAssist::LogLookInputs() {
         "[AimAssist] u_ref {:.4g} from {} moving frames of {} (0 = not measured)", m_URef.load(),
         m_URefSamplesUsed.load(), s_Horizontal ? s_Horizontal->View() : std::string_view("<none>")
     );
-}
-
-void AimAssist::DrawNudgeWindow() {
-    bool s_ShowWindow = true;
-
-    ImGui::PushFont(SDK()->GetImGuiBlackFont());
-    const bool s_IsExpanded = ImGui::Begin(ICON_MD_MOUSE " AIM NUDGE TEST", &s_ShowWindow);
-    ImGui::PushFont(SDK()->GetImGuiRegularFont());
-
-    if (s_IsExpanded) {
-        DrawLookInputs();
-        ImGui::Separator();
-        DrawNudgeControls();
-    }
-
-    ImGui::PopFont();
-    ImGui::End();
-    ImGui::PopFont();
-
-    if (!s_ShowWindow) {
-        m_ShowNudgeWindow.store(false);
-    }
 }
 
 // Game thread, every frame update. Stops come first; a nudge only starts on a new right-mouse press with the toggle
@@ -3821,65 +3710,12 @@ void AimAssist::PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock
     }
 }
 
-NudgeStatus AimAssist::CopyNudgeStatus() {
-    std::scoped_lock s_Lock(m_NudgeMutex);
-    return m_NudgeStatus;
-}
-
 // Render thread, on a dump button.
 void AimAssist::LogOutputLifetime() {
     Logger::Info(
         "[AimAssist] delta: each frame's value added to the game at most once per axis, never when over {} ms old",
         c_MaxOutputAge.count()
     );
-}
-
-// Render thread, on the button. Copies under the lock, logs outside it.
-void AimAssist::LogNudge() {
-    NudgeStatus s_Status;
-    std::vector<TraceRow> s_Trace;
-
-    {
-        std::scoped_lock s_Lock(m_NudgeMutex);
-        s_Status = m_NudgeStatus;
-        s_Trace.assign(m_NudgeTrace.m_Rows.begin(), m_NudgeTrace.m_Rows.begin() + m_NudgeTrace.m_Count);
-    }
-
-    const NudgeResult& s_Result = s_Status.m_Result;
-    const ActionName* s_Horizontal = FindReadyName(s_Result.m_HorizontalSlot);
-    const ActionName* s_Vertical = FindReadyName(s_Result.m_VerticalSlot);
-
-    Logger::Info("[AimAssist] ---- nudge test ----");
-    Logger::Info(
-        "[AimAssist] status: {}, {}{}{}", NudgePhaseName(s_Status.m_Phase), s_Status.m_Message,
-        *s_Status.m_Detail ? ": " : "", s_Status.m_Detail
-    );
-    Logger::Info(
-        "[AimAssist] names {} / {}, u_ref {}, {:.3f} s since the press",
-        s_Horizontal ? s_Horizontal->View() : std::string_view("-"),
-        s_Vertical ? s_Vertical->View() : std::string_view("-"), FormatMeasured(s_Result.m_URef, ""), s_Result.m_Seconds
-    );
-    Logger::Info(
-        "[AimAssist] horizontal pulse: {}", DescribeCalibration(s_Result.m_CalibrationYaw, "yaw", "pitch")
-    );
-    Logger::Info(
-        "[AimAssist] vertical pulse: {}", DescribeCalibration(s_Result.m_CalibrationPitch, "pitch", "yaw")
-    );
-    Logger::Info(
-        "[AimAssist] closed loop {} frames, frames to converge {}, final error yaw {} pitch {}, overshoot yaw {:.3f} "
-        "pitch {:.3f} deg, total turn {:.2f} deg, last 30-frame turn ratio {}",
-        s_Result.m_LoopFrames, s_Result.m_FramesToConverge, FormatMeasured(s_Result.m_ErrorYaw, " deg"),
-        FormatMeasured(s_Result.m_ErrorPitch, " deg"), s_Result.m_OvershootYaw, s_Result.m_OvershootPitch,
-        s_Result.m_TotalTurn, FormatMeasured(s_Result.m_ProgressRatio, "")
-    );
-    Logger::Info(
-        "[AimAssist] calls per frame (output frames the game took, 1 = all) horizontal {} vertical {}, user mouse input "
-        "calibration {:.4g} loop {:.4g}",
-        FormatMeasured(s_Result.m_CallsPerFrameHorizontal, ""), FormatMeasured(s_Result.m_CallsPerFrameVertical, ""),
-        s_Result.m_CalibrationMouseInput, s_Result.m_LoopMouseInput
-    );
-    LogOutputLifetime();
-    LogTrace(s_Trace);
 }
 
 // Render thread. The x sits at the nudge target from the end of settling until right mouse is let go.

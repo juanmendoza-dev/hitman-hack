@@ -702,10 +702,8 @@ private:
     bool ShotWithin(std::chrono::steady_clock::time_point p_Now, std::chrono::milliseconds p_Window) const;
     void UpdateActorTypeCheck();
     void ReadGameAimKey();
-    void DrawNudgeWindow();
     void DrawLookInputs();
     void DrawNameCombo(const char* p_Label, std::atomic<int>& p_Choice);
-    void DrawNudgeControls();
     void LogLookInputs();
 
     DECLARE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene);
@@ -726,10 +724,7 @@ private:
     void PublishNudgeOutput(float p_Horizontal, float p_Vertical, std::chrono::steady_clock::time_point p_Now);
     void StopNudge(const char* p_Reason, const char* p_Detail = "");
     void PublishNudgeStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
-    NudgeStatus CopyNudgeStatus();
-    void DrawNudgeStatus(const NudgeStatus& p_Status);
     void LogOutputLifetime();
-    void LogNudge();
     void DrawNudgeMarker(IRenderer* p_Renderer);
 
     void UpdateAimbot(const FrameInput& p_Frame);

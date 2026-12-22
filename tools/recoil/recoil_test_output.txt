@@ -1,0 +1,87 @@
+'vswhere.exe' is not recognized as an internal or external command,
+operable program or batch file.
+recoil_test.cpp
+  log: [Recoil] burst: unexpected code at RVA 0x708440, no hook installed
+PASS  unexpected code at one address: no hook at all
+PASS  wrong build: no hook, the menu says so
+PASS  hooks created, disabled
+  log: [Recoil] hooks on: bullet direction, trigger, burst
+PASS  hooks on
+
+slider, the game's own recoil code
+PASS  50: every byte of the controller as the game left it, 5 guns
+PASS  0: the view doesn't move, magnum
+PASS  50: the magnum's own 5 deg  (largest error 0.0244)
+PASS  25: half of it
+PASS  100: a weak gun kicks, drifts right and recovers like the magnum  (largest error 0.0249)
+PASS  100: a weak gun kicks, drifts right and recovers like the magnum  (largest error 0.0249)
+PASS  100: a weak gun kicks, drifts right and recovers like the magnum  (largest error 0.0249)
+PASS  75: halfway between its own and the magnum's
+PASS  100: a gun that kicks harder keeps its own kick
+PASS  full auto stays under the limit, reached  (largest error 2.55)
+PASS  full auto stays under the limit, reached  (largest error 7.56)
+PASS  full auto stays under the limit, reached  (largest error 40)
+PASS  controller and gun disagree (a wrong offset): nothing written, the menu says so
+PASS  NaN kick: nothing written
+
+bullet direction, through the hook
+PASS  no lock: the game's own direction, out returned
+PASS  no lock: the game's spread is there (6 deg asked), widest deg  (largest error 5.99)
+PASS  locked, 6 deg spread, any start: through the head, worst miss m  (largest error 8.54e-06)
+PASS  500 m/s at a runner 50 m off: 0.4 m ahead
+PASS  locked, someone else's gun: the game's direction
+PASS  NaN head: the game's direction
+PASS  head on top of the muzzle: the game's direction
+PASS  infinite velocity: the game's direction
+PASS  lock older than 100 ms (pause, menu, loading): the game's direction
+PASS  lock cleared: the game's direction at once
+PASS  4 threads shooting while the head is published: never half a head
+
+Wait mode, through the hooks
+PASS  Always hit, aim off the head: fires at once
+PASS  Wait, no lock: fires at once
+PASS  Wait, on the head: fires at once
+PASS  Wait, off the head: held, the click is kept
+PASS  aim back: fires once
+PASS  and not again
+PASS  on the head but the last kick hasn't reached the view yet: held
+PASS  kick over: fires
+PASS  lock ends with the button up: the click is forgotten, other bits kept
+PASS  lock ends with the button down: normal shooting
+PASS  gun changed: the click is forgotten
+PASS  pause in between: the click is forgotten
+PASS  aim never comes back: forgotten after a second
+PASS  the next click works
+PASS  full auto, aim off: next bullet held
+PASS  nothing left to fire, or the first bullet: not held
+PASS  someone else's gun: never held, frame time passed on
+PASS  aim back: goes on
+PASS  no lock: goes on
+PASS  Always hit: never held
+
+model: the lock against a Desert Eagle kick on every bullet of a 900 rpm gun
+   60 fps, Always hit: worst error 5.4 deg soft start (96.8 without the raise), 5.4 deg after it
+PASS  stays inside the smallest cone (4 deg) plus the allowance
+   60 fps, Wait,  5 m: 50 shots in 6 s, longest wait 0.05 s
+PASS  every held click fires within the second
+   60 fps, Wait, 10 m: 44 shots in 6 s, longest wait 0.07 s
+PASS  every held click fires within the second
+   60 fps, Wait, 30 m: 35 shots in 6 s, longest wait 0.10 s
+PASS  every held click fires within the second
+   60 fps, Wait, 50 m: 35 shots in 6 s, longest wait 0.10 s
+PASS  every held click fires within the second
+  165 fps, Always hit: worst error 3.1 deg soft start (3.1 without the raise), 3.1 deg after it
+PASS  stays inside the smallest cone (4 deg) plus the allowance
+  165 fps, Wait,  5 m: 87 shots in 6 s, longest wait 0.00 s
+PASS  every held click fires within the second
+  165 fps, Wait, 10 m: 87 shots in 6 s, longest wait 0.00 s
+PASS  every held click fires within the second
+  165 fps, Wait, 30 m: 74 shots in 6 s, longest wait 0.01 s
+PASS  every held click fires within the second
+  165 fps, Wait, 50 m: 69 shots in 6 s, longest wait 0.02 s
+PASS  every held click fires within the second
+  log: [Recoil] gun: right 0.050 up 0.170 random 0.170/0.050 delay 0.010 recovery 0.500 x 1.000 kick 0.080 s max 2.5, bullet 10000 m/s; slider 100: kick -0.03/-0.19 -> 1.00/-5.00 deg
+  log: [Recoil] so far: 463580 bullet directions, 459891 sent to a head, 1447 kicks, 49 frames held, 4 clicks forgotten (threads: game 11032, direction 13236, trigger 11032)
+PASS  stopped: the game's code is back
+
+all passed

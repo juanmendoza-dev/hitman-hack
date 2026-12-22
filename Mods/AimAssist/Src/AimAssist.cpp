@@ -2017,13 +2017,16 @@ AimAssist::~AimAssist() {
 void AimAssist::Init() {
     LoadUiSettings();
 
+    // Head bone: the build gate reads HITMAN3.exe's PE timestamp once, before the frame update runs.
+    const auto s_ModuleBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    m_Bones.Init(s_ModuleBase);
+    Spin::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
+
     Hooks::ZInputAction_Analog->AddDetour(this, &AimAssist::ZInputAction_Analog);
     Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &AimAssist::OnClearScene);
 }
 
 void AimAssist::OnEngineInitialized() {
-    // Head bone: the build gate reads HITMAN3.exe's PE timestamp once, before the frame update runs.
-    m_Bones.Init(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)));
     Logger::Info(
         "[AimAssist] head bone: HITMAN3.exe PE timestamp 0x{:08X}, {}", m_Bones.PeTimestamp(),
         m_Bones.IsRightBuild() ? "the build the bone offsets are for" : "not 0x6B128685, head bone off (foot + height)"

@@ -13,7 +13,11 @@ namespace Spin {
     constexpr float c_MinLookDown = 0.f;
     constexpr float c_MaxLookDown = 80.f;
 
-    // Game thread, AimAssist::OnEngineInitialized. Hooks are not created here, only on the first tick.
+    // AimAssist::Init, inside the SDK's DllMain on a normal launch. Creates the hooks and leaves them disabled: MinHook
+    // needs free memory within 1 GB of the game's code, and later the game may have used it up. Never enables here.
+    void CreateHooksEarly(uintptr_t p_ModuleBase, bool p_RightBuild);
+
+    // Game thread, AimAssist::OnEngineInitialized.
     void Start(uintptr_t p_ModuleBase, bool p_RightBuild);
 
     // ~AimAssist. Disables the hooks (never removes them) and waits for any 47 job still inside a detour.

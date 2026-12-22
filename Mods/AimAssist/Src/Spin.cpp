@@ -273,8 +273,8 @@ namespace Spin {
             HookFailed,
         };
 
-        // MinHook calls and the hook state below happen only under this mutex, from the UI's tick handler and from
-        // Stop. The detours never take it.
+        // MinHook calls and the hook state below happen only under this mutex, from CreateHooksEarly, the UI's tick
+        // handler and Stop. The detours never take it.
         std::mutex g_HookMutex;
         bool g_RightBuild = false;
         bool g_Created = false;
@@ -373,7 +373,9 @@ namespace Spin {
         }
 
         // Under g_HookMutex. Finds both targets, creates both hooks (disabled) and pins this DLL, or creates nothing.
-        bool CreateHooks() {
+        // Returns Off when they exist, else what went wrong.
+        Status CreateHooks() {
+            const auto s_SetupStart = std::chrono::steady_clock::now();
             uintptr_t s_Outer = 0;
             uintptr_t s_Inner = 0;
             const size_t s_OuterCount = CountMatches(c_OuterPattern, sizeof(c_OuterPattern), s_Outer);
@@ -389,15 +391,13 @@ namespace Spin {
             );
 
             if (s_OuterCount == 0 || s_InnerCount == 0) {
-                g_Status.store(Status::PatternMissing);
                 Logger::Error("[Spin] a pattern was not found; no hook installed");
-                return false;
+                return Status::PatternMissing;
             }
 
             if (s_OuterCount != 1 || s_InnerCount != 1) {
-                g_Status.store(Status::PatternAmbiguous);
                 Logger::Error("[Spin] a pattern matched more than once; no hook installed");
-                return false;
+                return Status::PatternAmbiguous;
             }
 
             // MinHook is linked statically into this DLL (vcpkg triplet x64-windows-zhm), so this is our own copy:
@@ -405,9 +405,8 @@ namespace Spin {
             const MH_STATUS s_Init = MH_Initialize();
 
             if (s_Init != MH_OK && s_Init != MH_ERROR_ALREADY_INITIALIZED) {
-                g_Status.store(Status::HookFailed);
                 Logger::Error("[Spin] MH_Initialize failed: {}", MH_StatusToString(s_Init));
-                return false;
+                return Status::HookFailed;
             }
 
             // Pin first: once a detour has run, a thread may be inside this DLL's code at any time, so FreeLibrary
@@ -418,24 +417,21 @@ namespace Spin {
                 GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&g_TargetEntity), &s_Self
             )) {
-                g_Status.store(Status::HookFailed);
                 Logger::Error("[Spin] could not pin AimAssist.dll ({}); no hook installed", GetLastError());
-                return false;
+                return Status::HookFailed;
             }
 
             void* s_OrigOuter = nullptr;
             void* s_OrigInner = nullptr;
 
             if (!CreateHook("outer", s_Outer, reinterpret_cast<void*>(&OuterDetour), &s_OrigOuter)) {
-                g_Status.store(Status::HookFailed);
-                return false;
+                return Status::HookFailed;
             }
 
             // Both or neither, so the next try starts clean. The outer hook was never enabled: nothing runs in it.
             if (!CreateHook("inner", s_Inner, reinterpret_cast<void*>(&InnerDetour), &s_OrigInner)) {
                 MH_RemoveHook(reinterpret_cast<void*>(s_Outer));
-                g_Status.store(Status::HookFailed);
-                return false;
+                return Status::HookFailed;
             }
 
             g_OrigOuter = reinterpret_cast<OuterFn>(s_OrigOuter);
@@ -443,8 +439,11 @@ namespace Spin {
             g_OuterTarget = reinterpret_cast<void*>(s_Outer);
             g_InnerTarget = reinterpret_cast<void*>(s_Inner);
             g_Created = true;
-            Logger::Info("[Spin] hooks created (disabled), AimAssist.dll pinned");
-            return true;
+            Logger::Info(
+                "[Spin] hooks created (disabled) in {:.1f} ms, AimAssist.dll pinned",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s_SetupStart).count()
+            );
+            return Status::Off;
         }
 
         // Under g_HookMutex. Both hooks flip in one MH_ApplyQueued (one thread freeze).
@@ -470,22 +469,17 @@ namespace Spin {
             return true;
         }
 
-        // Under g_HookMutex. Creates the hooks the first time, then switches them on or off.
+        // Under g_HookMutex. Switches the hooks on or off. Creates them first if CreateHooksEarly couldn't.
         void SetEnabled(bool p_Enable) {
             if (p_Enable) {
                 g_PoseResult.store(PoseResult::None);
             }
 
             if (p_Enable && !g_Created) {
-                // One-off, on the thread that ticked the box: two scans of .text and creating the hooks.
-                const auto s_SetupStart = std::chrono::steady_clock::now();
-                const bool s_Created = CreateHooks();
-                Logger::Info(
-                    "[Spin] setup took {:.1f} ms (one time, first tick only)",
-                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s_SetupStart).count()
-                );
+                const Status s_Result = CreateHooks();
 
-                if (!s_Created) {
+                if (s_Result != Status::Off) {
+                    g_Status.store(s_Result);
                     return;
                 }
             }
@@ -705,6 +699,21 @@ namespace Spin {
 
     void SetLookDownAngle(float p_Degrees) {
         g_LookDownDeg.store(p_Degrees, std::memory_order_relaxed);
+    }
+
+    void CreateHooksEarly(uintptr_t p_ModuleBase, bool p_RightBuild) {
+        std::scoped_lock s_Lock(g_HookMutex);
+
+        // Already created: the mod was unloaded and loaded again, and the pin kept this DLL and its hooks.
+        if (!p_RightBuild || g_Created) {
+            return;
+        }
+
+        g_Base = p_ModuleBase;
+
+        if (CreateHooks() != Status::Off) {
+            Logger::Error("[Spin] no hooks yet, ticking a box tries again");
+        }
     }
 
     void Start(uintptr_t p_ModuleBase, bool p_RightBuild) {

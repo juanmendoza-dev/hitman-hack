@@ -221,3 +221,5 @@ installed here:
 40. 2026-12-21: menu cleanup built (`ui-cleanup` 70194e65, off `tracers`, notes `docs/reviews/ui-cleanup-impl.md`) and installed by Agent 1 on the user's word (`AimAssist.dll` SHA-256 90473349...573c), backup `Retail\mods\AimAssist.dll.bak-tracers`. `ZHMModSDK.dll` not changed. Waiting for the user's in-game test.
 
 41. 2026-12-21: new feature: anti-aim (user request): 47 looks down, with or without the spin. Spec `docs/specs/anti-aim.md`, prompt `docs/handoff-prompts/agent-1-anti-aim.md`, branch `anti-aim` off `ui-cleanup`. Agent 2 recommended: hook on/off handling changes and new map reads on render threads.
+
+42. 2026-12-21: anti-aim (`anti-aim` 6c118f3b) installed on the user's word (`AimAssist.dll` SHA-256 d8907d25...d881), backup `Retail\mods\AimAssist.dll.bak-uicleanup` (90473349...). Agent 2 not run. Waiting for the in-game test.

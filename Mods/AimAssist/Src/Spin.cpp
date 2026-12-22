@@ -435,7 +435,7 @@ namespace Spin {
                 case PoseResult::None:
                     return "on, waiting for 47 to be drawn";
                 case PoseResult::Turned:
-                    return "on, spinning";
+                    return "";
                 case PoseResult::NoPose:
                     return "on, but not spinning: no pose";
                 case PoseResult::BadBoneCount:
@@ -446,6 +446,28 @@ namespace Spin {
                     return "on, but not spinning: unexpected skeleton root";
                 case PoseResult::Fault:
                     return "on, but not spinning: the pose couldn't be read";
+            }
+
+            return "";
+        }
+
+        // Why Spin can't be used or isn't working, "" when it's fine.
+        const char* ProblemText(Status p_Status) {
+            switch (p_Status) {
+                case Status::NotStarted:
+                    return "not started yet (engine not initialised)";
+                case Status::WrongBuild:
+                    return "unavailable: made for HITMAN 3 3.300.1.0 only";
+                case Status::Off:
+                    return "";
+                case Status::On:
+                    return PoseResultText(g_PoseResult.load(std::memory_order_relaxed));
+                case Status::PatternMissing:
+                    return "unavailable: a skinning function was not found (see the log)";
+                case Status::PatternAmbiguous:
+                    return "unavailable: a skinning pattern matched more than once (see the log)";
+                case Status::HookFailed:
+                    return "unavailable: MinHook failed (see the log)";
             }
 
             return "";
@@ -541,7 +563,7 @@ namespace Spin {
     }
 
     // Render thread. The box is not saved: off on every launch.
-    void DrawCheckbox() {
+    bool DrawCheckbox() {
         const Status s_Status = g_Status.load();
         const bool s_Usable = s_Status == Status::Off || s_Status == Status::On;
         bool s_Ticked = g_Enabled.load();
@@ -552,31 +574,14 @@ namespace Spin {
             SetEnabled(s_Ticked);
         }
 
+        ImGui::SetItemTooltip("47's body turns in place, only on screen.");
         ImGui::EndDisabled();
-        ImGui::SameLine();
 
-        switch (s_Status) {
-            case Status::NotStarted:
-                ImGui::TextDisabled("not started yet (engine not initialised)");
-                break;
-            case Status::WrongBuild:
-                ImGui::TextDisabled("unavailable: made for HITMAN 3 3.300.1.0 only");
-                break;
-            case Status::Off:
-                ImGui::TextDisabled("47's body turns in place, only on screen");
-                break;
-            case Status::On:
-                ImGui::TextDisabled("%s", PoseResultText(g_PoseResult.load(std::memory_order_relaxed)));
-                break;
-            case Status::PatternMissing:
-                ImGui::TextDisabled("unavailable: a skinning function was not found (see the log)");
-                break;
-            case Status::PatternAmbiguous:
-                ImGui::TextDisabled("unavailable: a skinning pattern matched more than once (see the log)");
-                break;
-            case Status::HookFailed:
-                ImGui::TextDisabled("unavailable: MinHook failed (see the log)");
-                break;
+        if (const char* s_Problem = ProblemText(s_Status); *s_Problem) {
+            ImGui::SameLine();
+            ImGui::TextDisabled("%s", s_Problem);
         }
+
+        return g_Enabled.load();
     }
 }

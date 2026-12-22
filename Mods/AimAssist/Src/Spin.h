@@ -18,6 +18,6 @@ namespace Spin {
     // Any thread. The caller keeps it within c_MinSpeed and c_MaxSpeed.
     void SetSpeed(float p_DegreesPerSecond);
 
-    // Render thread, Misc tab.
-    void DrawCheckbox();
+    // Render thread, Misc tab. Returns whether Spin is on.
+    bool DrawCheckbox();
 }

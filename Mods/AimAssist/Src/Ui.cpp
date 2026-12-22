@@ -257,7 +257,8 @@ void AimAssist::DrawEspTab() {
 void AimAssist::DrawMiscTab() {
     UiState& s_Ui = m_Ui;
 
-    Spin::DrawCheckbox();
+    ImGui::SeparatorText("Spin");
+    ImGui::BeginDisabled(!Spin::DrawCheckbox());
 
     if (ImGui::SliderFloat(
         "Spin speed", &s_Ui.m_SpinSpeed, Spin::c_MinSpeed, Spin::c_MaxSpeed, "%.0f deg/s", ImGuiSliderFlags_AlwaysClamp
@@ -267,7 +268,8 @@ void AimAssist::DrawMiscTab() {
         s_Ui.m_Dirty = true;
     }
 
-    ImGui::Separator();
+    ImGui::EndDisabled();
+    ImGui::SeparatorText("Appearance");
 
     float s_Accent[3] = { s_Ui.m_Accent[0], s_Ui.m_Accent[1], s_Ui.m_Accent[2] };
 
@@ -276,14 +278,13 @@ void AimAssist::DrawMiscTab() {
         s_Ui.m_Dirty = true;
     }
 
+    ImGui::SetItemTooltip("Very light or dark colours are toned so the text stays readable.");
     ImGui::SameLine();
 
     if (ImGui::Button("Reset##accent")) {
         s_Ui.SetAccent(c_UiDefaultAccent);
         s_Ui.m_Dirty = true;
     }
-
-    ImGui::TextDisabled("Very light or very dark colours are toned so the text stays readable.");
 
     if (ImGui::SliderFloat(
         "Window opacity", &s_Ui.m_Opacity, c_UiMinOpacity, c_UiMaxOpacity, "%.2f", ImGuiSliderFlags_AlwaysClamp
@@ -311,11 +312,12 @@ void AimAssist::DrawMiscTab() {
         s_Ui.m_Dirty = true;
     }
 
-    ImGui::Separator();
-    ImGui::TextUnformatted("Keys");
-    ImGui::BulletText("Insert: open and close this window (the game gets the mouse back when it closes).");
-    ImGui::BulletText("F11: hide the SDK UI, ESP drawing included. Press again to show it.");
-    ImGui::BulletText("End: panic key, unticks Aimbot and stops any turn.");
+    ImGui::SetItemTooltip("Colour, opacity, scale and tracers go back to their defaults.");
+
+    ImGui::SeparatorText("Keys");
+    ImGui::TextUnformatted("Insert: menu");
+    ImGui::TextUnformatted("F11: hide all");
+    ImGui::TextUnformatted("End: panic (aimbot off)");
 
     ImGui::Separator();
     ImGui::TextDisabled("AimAssist built " __DATE__ " " __TIME__ ", for HITMAN 3 3.300.1.0");

@@ -215,3 +215,5 @@ installed here:
 37. 2026-12-21: new feature: ESP tracers (user request). Spec `docs/specs/tracers.md`, prompt `docs/handoff-prompts/agent-1-tracers.md`, branch `tracers` off `spin`. Agent 2 skipped: drawing only, on confirmed reads.
 
 38. 2026-12-21: tracers built (`tracers` 5bef2c70, notes `docs/reviews/tracers-impl.md`) and installed (`AimAssist.dll` SHA-256 bfb27fa3...0002), backup `Retail\mods\AimAssist.dll.bak-spin`. Waiting for the user's in-game test.
+
+39. 2026-12-21: menu cleanup requested (remove dump buttons and debug stuff). Prompt `docs/handoff-prompts/agent-1-ui-cleanup.md`, branch `ui-cleanup` off `tracers`. Agent 2 skipped: menu only, no hooks or memory access.

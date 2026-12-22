@@ -1,0 +1,20 @@
+﻿tracer_test.cpp
+      ahead 10 m                   kind 1  (0.000, 0.000)
+      left 90                      kind 2  (-0.995, -0.301)
+      left rear 135                kind 2  (-0.995, -0.425)
+      left rear 170                kind 2  (-0.572, -0.995)
+      behind 180                   kind 2  (0.000, -0.995)
+      1 m ahead, feet cut off      kind 2  (0.029, -0.995)
+      behind, looking up 20        kind 2  (-0.287, -0.995)
+pass  ahead ends at the feet
+pass  feet cut off: bottom edge, near the NPC
+pass  NPC at the camera: no line
+pass  NaN: no line
+      96273 on screen, 499209 behind
+pass  on screen exactly when the reference projection says so
+pass  off screen or behind: always the NPC's own side
+pass  behind: never in the upper half
+pass  edge ends sit on the inset border
+      largest move per 0.01 degrees: 0.0057 (screen is 2 wide)
+pass  no jump while turning a full circle
+ALL PASS

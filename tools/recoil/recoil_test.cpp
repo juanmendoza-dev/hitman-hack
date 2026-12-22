@@ -264,6 +264,19 @@ namespace {
         s_Reset(); Lock(false, { 0, 9, 0 }); s_Click(); s_Frame(); f &= ~4;
         Recoil::ClearLock(); s_Frame();
         Check(g_Fired == 0 && f == 0, "lock ends with the button up: the click is forgotten, other bits kept");
+        const auto s_ForgetWith = [&](uint8_t p_OtherHand, uint8_t p_Aiming) {
+            s_Reset(); Lock(false, { 0, 9, 0 }); s_Click(); s_Frame(); f &= ~4;
+            s_Control[0x1c] = p_OtherHand; s_Control[0x60] = p_Aiming; s_Control[0x6e] = s_Control[0x6f] = 1;
+            s_Control[0x6d] = s_Control[0x70] = 0xAA;
+            Recoil::ClearLock(); s_Frame();
+            const int s_Raise = s_Control[0x6e] + s_Control[0x6f];
+            const bool s_Ok = f == 0 && g_Fired == 0 && s_Control[0x1c] == p_OtherHand && s_Control[0x6d] == 0xAA && s_Control[0x70] == 0xAA;
+            s_Control[0x1c] = s_Control[0x60] = 0;
+            return s_Ok ? s_Raise : -1;
+        };
+        Check(s_ForgetWith(0, 0) == 0, "click forgotten, not aiming: the raised gun is let down, nothing around it touched");
+        Check(s_ForgetWith(1, 0) == 2, "click forgotten, other hand's button down: the gun stays up");
+        Check(s_ForgetWith(0, 1) == 2, "click forgotten while aiming: the gun stays up");
         s_Reset(); Lock(false, { 0, 9, 0 }); s_Click(); f |= 1; s_Frame(); f &= ~4;
         Recoil::ClearLock(); s_Frame();
         Check(g_Fired == 1, "lock ends with the button down: normal shooting");

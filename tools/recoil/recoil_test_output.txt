@@ -47,6 +47,9 @@ PASS  and not again
 PASS  on the head but the last kick hasn't reached the view yet: held
 PASS  kick over: fires
 PASS  lock ends with the button up: the click is forgotten, other bits kept
+PASS  click forgotten, not aiming: the raised gun is let down, nothing around it touched
+PASS  click forgotten, other hand's button down: the gun stays up
+PASS  click forgotten while aiming: the gun stays up
 PASS  lock ends with the button down: normal shooting
 PASS  gun changed: the click is forgotten
 PASS  pause in between: the click is forgotten
@@ -80,8 +83,8 @@ PASS  every held click fires within the second
 PASS  every held click fires within the second
   165 fps, Wait, 50 m: 69 shots in 6 s, longest wait 0.02 s
 PASS  every held click fires within the second
-  log: [Recoil] gun: right 0.050 up 0.170 random 0.170/0.050 delay 0.010 recovery 0.500 x 1.000 kick 0.080 s max 2.5, bullet 10000 m/s; slider 100: kick -0.03/-0.19 -> 1.00/-5.00 deg
-  log: [Recoil] so far: 463580 bullet directions, 459891 sent to a head, 1447 kicks, 49 frames held, 4 clicks forgotten (threads: game 11032, direction 13236, trigger 11032)
+  log: [Recoil] gun: right 0.050 up 0.170 random 0.170/0.050 delay 0.010 recovery 0.500 x 1.000 kick 0.080 s max 2.5, bullet 10000 m/s; slider 100: kick 0.08/-0.18 -> 1.00/-5.00 deg
+  log: [Recoil] so far: 256792 bullet directions, 253167 sent to a head, 1447 kicks, 54 frames held, 7 clicks forgotten (threads: game 5604, direction 9112, trigger 5604)
 PASS  stopped: the game's code is back
 
 all passed

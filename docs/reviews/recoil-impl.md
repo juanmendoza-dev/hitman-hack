@@ -1,6 +1,6 @@
 # Recoil control: implementation notes
 
-Branch `recoil` off `perf` (`fe64d6ff..84895cce`, 4 commits, on `mine`). Spec: `docs/specs/recoil.md`. Not installed, never run in the game.
+Branch `recoil` off `perf` (`fe64d6ff..ff79c34d`, 5 commits, on `mine`). Spec: `docs/specs/recoil.md`. Not installed, never run in the game.
 
 ## Status
 
@@ -21,7 +21,7 @@ Addresses are RVAs in HITMAN3.exe 3.300.1.0.
 
 - With no lock, the three MinHook hooks go straight to the original. At slider 50 the kick hook only reads. So 50 with the aimbot off changes nothing.
 - The hooks are created at mod load and disabled, as in Spin, and enabled at engine start. They need the exact build and the expected bytes at all three addresses. All three or none.
-- The bullet still flies as a normal projectile, so cover blocks it.
+- The bullet still flies as a normal projectile, so cover blocks it. It leaves from the same point the direction is worked out from (spawn position at 0x7090ff and 0x709633).
 - The lock (head, its speed, on the head or not, 47's entity) is published once per frame and ignored after 100 ms.
 
 ## Slider
@@ -41,6 +41,7 @@ Addresses are RVAs in HITMAN3.exe 3.300.1.0.
 
 - Fires when the crosshair is within 10 cm of the head and the last kick has reached the view.
 - A held click is forgotten, never fired later, when the lock ends, the gun changes, updates stop for 0.1 s, or a second passes. With the button still down when the lock ends, the gun shoots as normal.
+- Letting the button go ends an automatic's burst even while a bullet is held: 0x6eb385 goes to 0x705890, which sets to-fire = fired by itself.
 - **Fast clicks merge.** The game keeps one pending click, so three clicks during one hold give one shot. I did not add a queue: that would fire shots after the user stopped clicking.
 
 ## Writes to game memory
@@ -50,9 +51,10 @@ Addresses are RVAs in HITMAN3.exe 3.300.1.0.
 | Recoil controller +0x48, +0x4C | kick, degrees | per shot, slider not 50 |
 | Recoil controller +0x28, +0x24, +0x2C | kick time, recovery time, recovery share | same |
 | Weapon control +0x18 + 4 x hand | clears bit 8 | a held click is forgotten |
+| Weapon control +0x6E, 2 bytes | 0: the gun is no longer raised to fire | same, only if neither button is down and 47 isn't aiming |
 
 - The game sets all five controller fields again on every shot. The kick writes are skipped if a value isn't finite, and the total is limited (40 deg at 100).
-- Clearing bit 8 is what the game does itself at 0x6ea971.
+- The two weapon control writes are what the game does itself at 0x6ea950, for one hand and with the aiming check added. Without the second, the gun could stay raised: the game's button-up code skips its lowering timer while a click is pending. While aiming it is left alone, because the game would raise the gun again.
 - Below 50 the three timing fields get their own value back.
 
 ## Offsets and how they were checked
@@ -67,6 +69,8 @@ All from the disassembly.
 | weapon +0x938, +0x940 | to fire, fired | 0x70850e |
 | controller +0x18 to +0x54 | delay, times, max, kick, accumulated | 0x6ecb90 and 0x6ec9b0, both run in the test |
 | control +0x18 | trigger flags | 0x6eba30 writes them, 0x6eb710 reads them |
+| control +0x60 | aiming | 0x6ea731, 0x6eb3b8 |
+| control +0x6E, +0x6F | gun being raised, gun up | 0x6eb480 sets them on a press, 0x6eb46b and 0x6ea967 clear them, 0x6eb850 reads +0x6F |
 
 If a recoil offset is wrong, it shows: the controller must hold the gun's own numbers after the original ran. If not, nothing is written, the menu says so and the log has `OFFSETS DON'T FIT`.
 
@@ -89,6 +93,7 @@ If a recoil offset is wrong, it shows: the controller must hold the gun's own nu
 
 ## Not covered
 
+- Wait with Lead turned down: earlier notes give an 11.8 cm miss on a walking target at 60 fps, outside the 10 cm limit. Those clicks would be forgotten after a second. The default Lead of 1 is fine. The Wait model only used a target standing still.
 - Dart guns (50 m/s): lead is limited to 0.5 s, and drop is ignored.
 - The gun and arm animation is not changed, only the view.
 - Head bone on but unreadable: shooting is normal until it reads again.
@@ -104,7 +109,7 @@ Installing needs both DLLs from this build, because `perf` changed `ZHMModSDK.dl
 3. Slider 100, Always hit, locked: three fast clicks. The view jumps, all three hit the head.
 4. Slider 100, Wait, locked: three fast clicks. Shots only come with the aim back, each at the head. Fewer than three shots is expected if the clicks came during one hold.
 5. Same with an automatic, button held: it fires in steps, and stops when you let go.
-6. In Wait, click while the view is up and let go of right mouse at once: no shot comes later.
+6. In Wait, click while the view is up and let go of right mouse at once: no shot comes later, and 47 lowers the gun as normal.
 7. Let go of right mouse and shoot a wall: normal spread.
 8. Lock on an NPC behind cover: the bullet hits the cover.
 9. NPCs shoot at 47 as normal.

@@ -113,6 +113,7 @@ namespace {
         ImVec2 m_Mouse {}; // in the menu window, in font sizes; {} = away from it
         bool m_Click = false;
         ImGuiKey m_Modifier = ImGuiKey_None; // held during the click
+        int m_TabPresses = 0; // moves the keyboard focus this many controls on
     };
 
     void TurnEverythingOn(FakeGame& p_Game) {
@@ -179,9 +180,12 @@ namespace {
             { "aimbot-black-accent", 2560, 1080, s_Accent(0.f, 0.f, 0.f, 0.95f) },
             { "aimbot-blue-opacity-50", 2560, 1080, s_Accent(0.2f, 0.45f, 1.f, 0.5f) },
             { "aimbot-opening", 2560, 1080, s_Tab(Tab::Aimbot, true), 6 },
-            { "aimbot-tooltip", 2560, 1080, s_Tab(Tab::Aimbot, true), 120, ImVec2(20.f, 9.8f) },
-            { "aimbot-typing", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, ImVec2(20.f, 9.8f), true, ImGuiMod_Ctrl },
-            { "misc-picker", 2560, 1080, s_Tab(Tab::Misc, true), 60, ImVec2(47.4f, 4.3f), true },
+            { "aimbot-tooltip", 2560, 1080, s_Tab(Tab::Aimbot, true), 120, ImVec2(32.f, 7.9f) },
+            { "aimbot-typing", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, ImVec2(32.f, 7.9f), true, ImGuiMod_Ctrl },
+            { "misc-picker", 2560, 1080, s_Tab(Tab::Misc, true), 60, ImVec2(26.4f, 9.9f), true },
+            { "aimbot-focus-tab", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 1 },
+            { "aimbot-focus-switch", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 4 },
+            { "aimbot-focus-slider", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 5 },
         };
     }
 
@@ -223,6 +227,10 @@ namespace {
                     }
 
                     s_IO.AddMouseButtonEvent(ImGuiMouseButton_Left, i == 24);
+                }
+
+                if (s_Shot.m_TabPresses > 0 && i >= 20 && i < 20 + s_Shot.m_TabPresses * 4 && i % 2 == 0) {
+                    s_IO.AddKeyEvent(ImGuiKey_Tab, i % 4 == 0);
                 }
 
                 ImGui_ImplDX12_NewFrame();

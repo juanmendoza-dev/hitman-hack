@@ -17,11 +17,24 @@ They want to see and change it on the desktop before it goes into the game.
 
 ## Goals
 
-- A modern dark menu: left sidebar with icons, grouped rounded cards, on/off switches, custom sliders, a segmented
-  Always hit / Wait picker, one accent colour.
+- A modern dark menu: left sidebar with icons, flat sections (see Direction), on/off switches, custom sliders, a
+  segmented Always hit / Wait picker, one accent colour.
 - Animations: fade and small content slide on open, gliding tab highlight, content fade on tab change, sliding switch
-  knobs, soft hover glow. Short (about 0.1 to 0.2 s), driven by frame time.
+  knobs, controls brighten on hover. Short (about 0.1 to 0.2 s), driven by frame time.
 - A desktop preview the user can click through.
+
+## Direction
+
+Second round, 2026-12-23: must not look like a generic generated UI. Checked against the rules of
+github.com/miqdadbadjuber/anti-slop (read, not installed). Replaces the rounded cards and hover glow of the first round.
+
+- What it is: a settings sheet opened for a few seconds over a running game. Calm, uniform, little motion.
+- One column of rows. Section, label, control and number each have a fixed x, so the eye runs down one line.
+- The accent means "on" and nothing else. Solid white means "selected". The rest is shades of white.
+- Dark: it sits over the game. Red: the default accent the mod already had. Roboto: no new fonts allowed.
+- Icons show what the tab does: crosshair, eye, sliders.
+- Small corners on controls, slightly larger on the window. No card boxes, no glow, no pills.
+- No text or keyboard outline in the accent: a dark accent would hide it.
 
 ## Not goals
 

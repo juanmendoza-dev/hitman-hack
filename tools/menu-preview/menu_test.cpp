@@ -300,8 +300,8 @@ namespace {
         TestSlider(s, Control::RetargetDelay, "Retarget delay", m.m_RetargetDelay);
         TestSlider(s, Control::Recoil, "Recoil", m.m_Recoil);
 
-        const ImVec2 s_Wait = Center(s.ItemInId("recoil mode", "Wait"));
-        const ImVec2 s_Always = Center(s.ItemInId("recoil mode", "Always hit"));
+        const ImVec2 s_Wait = Center(s.ItemInId("While locked", "Wait"));
+        const ImVec2 s_Always = Center(s.ItemInId("While locked", "Always hit"));
         s.m_Seen = 0;
         s.Click(s_Wait);
         CHECK(m.m_RecoilMode == 1 && s.m_Seen == Bit(Control::RecoilMode), "Wait");
@@ -325,7 +325,7 @@ namespace {
         s.Click(s_Height);
         CHECK(s.m_Seen == Bit(Control::HeadHeight), "head height stays usable");
 
-        // The aimbot can't be ticked without its key, but always unticked. The message moves the cards, not the toggle.
+        // The aimbot can't be ticked without its key, but always unticked. The message moves the rows, not the toggle.
         s.m_Game.m_AimKeyBound = false;
         TestGreyed(s, s_Aimbot, "aimbot");
         m.m_Aimbot = true;
@@ -348,7 +348,7 @@ namespace {
         Menu::Model& m = s.m_Game.m_Model;
         m.m_Esp = m.m_Skeleton = true;
         s.Show(Tab::Esp);
-        TestToggle(s, Control::Esp, "ESP on", m.m_Esp);
+        TestToggle(s, Control::Esp, "ESP", m.m_Esp);
         TestToggle(s, Control::Tracers, "Tracers", m.m_Tracers);
         TestToggle(s, Control::Skeleton, "Skeleton ESP", m.m_Skeleton);
         TestSlider(s, Control::EspDistance, "Max distance", m.m_EspDistance);
@@ -393,7 +393,7 @@ namespace {
         s.Press(false);
         s.Frame(3);
         CHECK(Session::Root()->Size.x > s_Width * 1.4f, "scale applied, %.0f from %.0f", Session::Root()->Size.x, s_Width);
-        // The text inside the cards grows as well, not only the window: a slider is one text line plus its padding tall.
+        // The text inside the tab grows as well, not only the window: a slider is one text line plus its padding tall.
         s.Show(Tab::Misc);
         CHECK(
             s.Item("UI scale", true).GetHeight() > s_Scale.GetHeight() * 1.3f, "slider %.0f tall, was %.0f",
@@ -453,6 +453,21 @@ namespace {
         CHECK(s.m_Seen != 0, "keyboard navigation reaches a control");
     }
 
+    // Tab goes from the last tab of the sidebar straight to the page's first switch.
+    void TestTabKey() {
+        Session s;
+        s.Show(Tab::Aimbot);
+        s.MoveMouse(ImVec2(5.f, 5.f));
+
+        for (int i = 0; i < 4; ++i) {
+            s.Key(ImGuiKey_Tab);
+        }
+
+        s.m_Seen = 0;
+        s.Key(ImGuiKey_Space);
+        CHECK(s.m_Seen == Bit(Control::Aimbot), "4 x Tab and Space reported %llx", s.m_Seen);
+    }
+
     void CheckOnScreen(const char* p_When) {
         const ImRect s_Rect = Session::Root()->Rect();
         const ImVec2 s_Screen = ImGui::GetIO().DisplaySize;
@@ -492,7 +507,7 @@ namespace {
             s.Frame(3);
 
             const ImVec2 s_Before = Session::Root()->Pos;
-            const ImVec2 s_Empty(s_Before.x + Session::Root()->Size.x * 0.6f, s_Before.y + Session::Root()->Size.y * 0.85f);
+            const ImVec2 s_Empty(s_Before.x + Session::Root()->Size.x * 0.1f, s_Before.y + Session::Root()->Size.y * 0.7f);
             s.MoveMouse(s_Empty);
             s.Press(true);
             s.MoveMouse(ImVec2(s_Empty.x - 100.f, s_Empty.y + 40.f));
@@ -582,6 +597,7 @@ int RunMenuTests() {
     TestAllocations();
     TestAccentLimit();
     TestTabsAndKeyboard();
+    TestTabKey();
     TestAimbotTab();
     TestEspTab();
     TestMiscTab();

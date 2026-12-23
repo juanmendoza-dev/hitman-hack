@@ -297,6 +297,18 @@ namespace {
         int m_Vertices = 0;
     };
 
+    // Not RenderPlatformWindowsDefault: the SDK's ImGui is patched to take the draw data as an argument.
+    void RenderDetachedWindows() {
+        ImGuiPlatformIO& s_Platform = ImGui::GetPlatformIO();
+
+        for (ImGuiViewport* s_Viewport : s_Platform.Viewports) {
+            if (s_Viewport != ImGui::GetMainViewport() && !(s_Viewport->Flags & ImGuiViewportFlags_IsMinimized)) {
+                s_Platform.Renderer_RenderWindow(s_Viewport, s_Viewport->DrawData);
+                s_Platform.Renderer_SwapBuffers(s_Viewport, nullptr);
+            }
+        }
+    }
+
     template<size_t N>
     void StateCombo(const char* p_Label, int& p_Value, const char* const (&p_Items)[N]) {
         ImGui::Combo(p_Label, &p_Value, p_Items, static_cast<int>(N));
@@ -398,7 +410,7 @@ namespace {
             ImGui::Render();
             g_Gpu.Render(ImGui::GetDrawData());
             ImGui::UpdatePlatformWindows();
-            ImGui::RenderPlatformWindowsDefault();
+            RenderDetachedWindows();
 
             // As the mod does: the texts are rebuilt a few times a second.
             if (Clock::now() - s_Refresh > std::chrono::milliseconds(250)) {

@@ -249,6 +249,16 @@ namespace {
         CHECK(!ImGui::IsAnyItemActive(), "%s picker still active", p_Label);
         CHECK(!std::equal(s_Before, s_Before + 3, p_Rgb), "%s didn't change", p_Label);
         CHECK(p_Session.m_Seen == Bit(p_Control), "%s reported %llx", p_Label, p_Session.m_Seen);
+
+        // The ESP colours have an alpha bar, somewhere right of the hue bar.
+        if (p_Control != Control::Accent) {
+            for (float x = s_Picker.Min.x; x < s_Picker.Max.x && p_Rgb[3] == 1.f; x += 6.f) {
+                p_Session.Click(ImVec2(x, s_Picker.Min.y + s_Picker.GetHeight() * 0.35f));
+            }
+
+            CHECK(p_Rgb[3] < 1.f && p_Session.m_Seen == Bit(p_Control), "%s has no alpha bar", p_Label);
+        }
+
         p_Session.Click(ImVec2(5.f, 5.f));
         p_Session.Frame(5);
         CHECK(g.OpenPopupStack.Size == 0, "%s picker doesn't close", p_Label);
@@ -443,6 +453,57 @@ namespace {
         CHECK(s.m_Seen != 0, "keyboard navigation reaches a control");
     }
 
+    void CheckOnScreen(const char* p_When) {
+        const ImRect s_Rect = Session::Root()->Rect();
+        const ImVec2 s_Screen = ImGui::GetIO().DisplaySize;
+        CHECK(
+            s_Rect.Min.x >= 0.f && s_Rect.Min.y >= 0.f && s_Rect.Max.x <= s_Screen.x && s_Rect.Max.y <= s_Screen.y,
+            "%s: %.0f,%.0f to %.0f,%.0f", p_When, s_Rect.Min.x, s_Rect.Min.y, s_Rect.Max.x, s_Rect.Max.y
+        );
+    }
+
+    // From the old window's saved position and from the centre: the UI scale never pushes the window off the screen, and
+    // it can be dragged by its empty parts.
+    void TestPosition() {
+        for (const bool s_Saved : { true, false }) {
+            Session s;
+
+            if (s_Saved) {
+                ImGui::LoadIniSettingsFromMemory("[Window][AimAssistWindow]\nPos=1669,129\nSize=765,770\nCollapsed=0\n");
+            }
+
+            s.Show(Tab::Misc);
+            CHECK(!s_Saved || Session::Root()->Pos.x == 1669.f, "saved position used, x is %.0f", Session::Root()->Pos.x);
+            CheckOnScreen("start");
+
+            const ImRect s_Scale = s.Item("UI scale", true);
+            s.MoveMouse(Center(s_Scale));
+            s.Press(true);
+            s.MoveMouse(ImVec2(s_Scale.Max.x + 20.f, s_Scale.GetCenter().y));
+            ImGui::GetIO().AddMouseButtonEvent(0, false);
+
+            for (int i = 0; i < 5; ++i) {
+                s.Frame();
+                CheckOnScreen("after scaling up");
+            }
+
+            CHECK(Session::Root()->Size.x > 1200.f, "scaled up");
+            s.m_Game.m_Model.m_Scale.m_Value = 1.f;
+            s.Frame(3);
+
+            const ImVec2 s_Before = Session::Root()->Pos;
+            const ImVec2 s_Empty(s_Before.x + Session::Root()->Size.x * 0.6f, s_Before.y + Session::Root()->Size.y * 0.85f);
+            s.MoveMouse(s_Empty);
+            s.Press(true);
+            s.MoveMouse(ImVec2(s_Empty.x - 100.f, s_Empty.y + 40.f));
+            s.Press(false);
+            CHECK(
+                Session::Root()->Pos.x == s_Before.x - 100.f && Session::Root()->Pos.y == s_Before.y + 40.f,
+                "dragged to %.0f,%.0f from %.0f,%.0f", Session::Root()->Pos.x, Session::Root()->Pos.y, s_Before.x, s_Before.y
+            );
+        }
+    }
+
     void TestLayout() {
         const ImVec2 c_Sizes[] = { { 1280.f, 720.f }, { 1920.f, 1080.f }, { 2560.f, 1080.f }, { 2560.f, 1440.f }, { 3840.f, 2160.f } };
 
@@ -517,6 +578,7 @@ int RunMenuTests() {
     );
 
     TestLayout();
+    TestPosition();
     TestAllocations();
     TestAccentLimit();
     TestTabsAndKeyboard();

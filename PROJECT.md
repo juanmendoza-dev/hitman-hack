@@ -241,3 +241,5 @@ installed here:
 50. 2026-12-23: user tested everything and is happy with it, about 140 fps (peak 186) on an RTX 2060. No per-step recoil or performance results given. Next idea before wrapping up: a better-looking UI, previewed off game before it goes in. Brainstorming, nothing decided.
 
 51. 2026-12-23: user picked a custom animated ImGui menu with a desktop preview (not a plain restyle, not a web menu). Spec drafted: `docs/specs/menu-redesign.md`, waiting for the user's OK.
+
+52. 2026-12-23: menu split and desktop preview built (SDK branch `menu` off `recoil`, `Menu.h/.cpp` and `MenuWidgets.h/.cpp`; preview in `tools/menu-preview`, build with `build.bat <SDK worktree>`, then `out\menu_preview.exe`, `--shots <folder>` or `--test`). The old menu is still the one that draws in the game. Not installed. The SDK builds one UI frame per game frame at most, and text is sharp at any size. Two differences from the old window: it has a fixed size (UI scale changes it, no dragging the edges), and the UI scale now covers tooltips and the colour picker. Next: the user judges the look in the preview, then it gets wired in.

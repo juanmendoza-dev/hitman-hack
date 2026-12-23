@@ -1,0 +1,528 @@
+// Scripted input against the real menu code: every control changes its own value and nothing else, sliders hold the
+// active item until release (saving waits for that), limits hold, greyed controls do nothing, no tab scrolls at UI scale 1,
+// and an open menu allocates nothing per frame.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <vector>
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include "fake_game.h"
+#include "sdk_setup.h"
+
+namespace {
+    using Menu::Control;
+    using Menu::Tab;
+
+    int g_Failures = 0;
+    int g_Checks = 0;
+    int g_Allocations = 0;
+
+#define CHECK(condition, ...)                                 \
+    do {                                                      \
+        ++g_Checks;                                           \
+        if (!(condition)) {                                   \
+            ++g_Failures;                                     \
+            printf("FAIL line %d: %s  ", __LINE__, #condition); \
+            printf(__VA_ARGS__);                              \
+            printf("\n");                                     \
+        }                                                     \
+    } while (false)
+
+    uint64_t Bit(Control p_Control) {
+        return 1ull << static_cast<int>(p_Control);
+    }
+
+    class Session {
+    public:
+        FakeGame m_Game;
+        Menu::State m_State;
+        uint64_t m_Seen = 0; // changes since the last Clear
+
+        explicit Session(float p_Width = 2560.f, float p_Height = 1080.f) {
+            ImGui::CreateContext();
+            ImGuiIO& s_IO = ImGui::GetIO();
+            s_IO.IniFilename = nullptr;
+            s_IO.DisplaySize = ImVec2(p_Width, p_Height);
+            s_IO.DeltaTime = 1.f / 60.f;
+            s_IO.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+            m_Game.m_Model.m_Fonts = SetupSdkFonts();
+            SetupSdkStyle();
+        }
+
+        ~Session() {
+            for (ImTextureData* s_Texture : ImGui::GetPlatformIO().Textures) {
+                s_Texture->SetStatus(ImTextureStatus_Destroyed);
+            }
+
+            ImGui::DestroyContext();
+        }
+
+        void Frame(int p_Count = 1, bool p_Open = true) {
+            for (int i = 0; i < p_Count; ++i) {
+                SetSdkFontScale(ImGui::GetIO().DisplaySize.y);
+                ImGui::NewFrame();
+
+                if (p_Open) {
+                    m_Game.Update();
+                    Menu::Draw(m_Game.m_Model, m_State);
+                    m_Game.Apply();
+                    m_Seen |= m_Game.m_Model.m_Changes;
+                }
+
+                ImGui::Render();
+
+                for (ImTextureData* s_Texture : ImGui::GetPlatformIO().Textures) {
+                    if (s_Texture->Status == ImTextureStatus_WantDestroy) {
+                        s_Texture->SetStatus(ImTextureStatus_Destroyed);
+                    }
+                    else if (s_Texture->Status != ImTextureStatus_Destroyed) {
+                        s_Texture->SetTexID(1);
+                        s_Texture->SetStatus(ImTextureStatus_OK);
+                    }
+                }
+            }
+        }
+
+        void Show(Tab p_Tab) {
+            m_Game.m_Model.m_Tab = p_Tab;
+            Frame(30);
+            FindItems();
+            m_Seen = 0;
+        }
+
+        void MoveMouse(const ImVec2& p_Pos) {
+            ImGui::GetIO().AddMousePosEvent(p_Pos.x, p_Pos.y);
+            Frame(2);
+        }
+
+        void Press(bool p_Down) {
+            ImGui::GetIO().AddMouseButtonEvent(0, p_Down);
+            Frame(2);
+        }
+
+        void Click(const ImVec2& p_Pos) {
+            MoveMouse(p_Pos);
+            Press(true);
+            Press(false);
+        }
+
+        void Key(ImGuiKey p_Key) {
+            ImGui::GetIO().AddKeyEvent(p_Key, true);
+            Frame(2);
+            ImGui::GetIO().AddKeyEvent(p_Key, false);
+            Frame(2);
+        }
+
+        ImRect Item(const char* p_Label, bool p_Slider = false) {
+            ImGuiID s_Id = ImHashStr(p_Label, 0, Child()->ID);
+
+            if (p_Slider) {
+                s_Id = ImHashStr("##value", 0, s_Id);
+            }
+
+            CHECK(m_Items.contains(s_Id), "'%s' not found under the mouse", p_Label);
+            return m_Items.contains(s_Id) ? m_Items[s_Id] : ImRect(0.f, 0.f, 0.f, 0.f);
+        }
+
+        ImRect ItemInId(const char* p_Scope, const char* p_Label) {
+            return m_Items[ImHashStr(p_Label, 0, ImHashStr(p_Scope, 0, Child()->ID))];
+        }
+
+        ImRect TabItem(const char* p_Label) {
+            return m_Items[ImHashStr(p_Label, 0, Root()->ID)];
+        }
+
+        static ImGuiWindow* Root() { return ImGui::FindWindowByName("###AimAssistWindow"); }
+
+        static ImGuiWindow* Child() {
+            for (ImGuiWindow* s_Window : ImGui::GetCurrentContext()->Windows) {
+                if (s_Window->ParentWindow == Root() && s_Window->WasActive && (s_Window->Flags & ImGuiWindowFlags_ChildWindow)) {
+                    return s_Window;
+                }
+            }
+
+            return nullptr;
+        }
+
+    private:
+        std::map<ImGuiID, ImRect> m_Items;
+
+        // Where every control reacts, by moving the mouse over the whole window.
+        void FindItems() {
+            m_Items.clear();
+            const ImRect s_Window = Root()->Rect();
+
+            for (float y = s_Window.Min.y + 2.f; y < s_Window.Max.y; y += 5.f) {
+                for (float x = s_Window.Min.x + 2.f; x < s_Window.Max.x; x += 9.f) {
+                    ImGui::GetIO().AddMousePosEvent(x, y);
+                    Frame();
+                    const ImGuiContext& g = *ImGui::GetCurrentContext();
+                    CHECK(g.HoveredIdPreviousFrameItemCount <= 1, "two controls share an ID at %.0f, %.0f", x, y);
+
+                    if (g.HoveredId != 0) {
+                        const auto [s_It, s_New] = m_Items.try_emplace(g.HoveredId, ImRect(x, y, x, y));
+
+                        if (!s_New) {
+                            s_It->second.Add(ImVec2(x, y));
+                        }
+                    }
+                }
+            }
+        }
+    };
+
+    ImVec2 Center(const ImRect& p_Rect) { return p_Rect.GetCenter(); }
+
+    void TestToggle(Session& p_Session, Control p_Control, const char* p_Label, const bool& p_Value) {
+        const bool s_Before = p_Value;
+        p_Session.m_Seen = 0;
+        p_Session.Click(Center(p_Session.Item(p_Label)));
+        CHECK(p_Value == !s_Before, "%s didn't flip", p_Label);
+        CHECK(p_Session.m_Seen == Bit(p_Control), "%s reported %llx", p_Label, p_Session.m_Seen);
+        // The label works too, not only the switch.
+        const ImRect s_Rect = p_Session.Item(p_Label);
+        p_Session.Click(ImVec2(s_Rect.Min.x + 3.f, s_Rect.GetCenter().y));
+        CHECK(p_Value == s_Before, "%s didn't flip back from its label", p_Label);
+    }
+
+    template<typename T>
+    void TestSlider(Session& p_Session, Control p_Control, const char* p_Label, Menu::Ranged<T>& p_Value) {
+        const T s_Default = p_Value.m_Value;
+        const ImRect s_Rect = p_Session.Item(p_Label, true);
+        const float s_Y = s_Rect.GetCenter().y;
+        p_Session.m_Seen = 0;
+        p_Session.MoveMouse(Center(s_Rect));
+        p_Session.Press(true);
+        CHECK(ImGui::IsAnyItemActive(), "%s isn't active while held", p_Label);
+        const float s_Middle = (static_cast<float>(p_Value.m_Value) - p_Value.m_Min) / (p_Value.m_Max - p_Value.m_Min);
+        // Thickness has 4 steps, so its middle is a step away from half.
+        CHECK(std::fabs(s_Middle - 0.5f) < (p_Value.m_Max - p_Value.m_Min < 4 ? 0.2f : 0.06f), "%s is at %.2f with the mouse in the middle", p_Label, s_Middle);
+        p_Session.MoveMouse(ImVec2(s_Rect.Max.x + 200.f, s_Y));
+        CHECK(p_Value.m_Value == p_Value.m_Max, "%s", p_Label);
+        CHECK(ImGui::IsAnyItemActive(), "%s let go during the drag", p_Label);
+        p_Session.MoveMouse(ImVec2(s_Rect.Min.x - 200.f, s_Y));
+        CHECK(p_Value.m_Value == p_Value.m_Min, "%s", p_Label);
+        p_Session.Press(false);
+        CHECK(!ImGui::IsAnyItemActive(), "%s still active after release", p_Label);
+        CHECK(p_Session.m_Seen == Bit(p_Control), "%s reported %llx", p_Label, p_Session.m_Seen);
+
+        // Ctrl+click and type something far too big.
+        p_Session.MoveMouse(Center(s_Rect));
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+        p_Session.Press(true);
+        p_Session.Press(false);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+        p_Session.Frame(2);
+        CHECK(ImGui::GetIO().WantTextInput, "%s has no text box on Ctrl+click", p_Label);
+        ImGui::GetIO().AddInputCharactersUTF8("99999");
+        p_Session.Frame(2);
+        p_Session.Key(ImGuiKey_Enter);
+        CHECK(p_Value.m_Value == p_Value.m_Max, "%s typed past its limit", p_Label);
+        CHECK(!ImGui::IsAnyItemActive(), "%s still active after typing", p_Label);
+        p_Value.m_Value = s_Default;
+        p_Session.Frame(2);
+    }
+
+    // The swatch opens the picker, and dragging in it changes this colour only.
+    void TestColour(Session& p_Session, Control p_Control, const char* p_Label, const float* p_Rgb) {
+        const float s_Before[3] = { p_Rgb[0], p_Rgb[1], p_Rgb[2] };
+        p_Session.Click(Center(p_Session.ItemInId(p_Label, "##ColorButton")));
+        p_Session.Frame(5);
+        const ImGuiContext& g = *ImGui::GetCurrentContext();
+        CHECK(g.OpenPopupStack.Size == 1 && g.OpenPopupStack[0].Window, "%s has no picker", p_Label);
+
+        if (g.OpenPopupStack.Size != 1 || !g.OpenPopupStack[0].Window) {
+            return;
+        }
+
+        const ImRect s_Picker = g.OpenPopupStack[0].Window->Rect();
+        p_Session.m_Seen = 0;
+        p_Session.MoveMouse(ImVec2(s_Picker.Min.x + s_Picker.GetWidth() * 0.3f, s_Picker.Min.y + s_Picker.GetHeight() * 0.35f));
+        p_Session.Press(true);
+        CHECK(ImGui::IsAnyItemActive(), "%s picker isn't active while held", p_Label);
+        p_Session.Press(false);
+        CHECK(!ImGui::IsAnyItemActive(), "%s picker still active", p_Label);
+        CHECK(!std::equal(s_Before, s_Before + 3, p_Rgb), "%s didn't change", p_Label);
+        CHECK(p_Session.m_Seen == Bit(p_Control), "%s reported %llx", p_Label, p_Session.m_Seen);
+        p_Session.Click(ImVec2(5.f, 5.f));
+        p_Session.Frame(5);
+        CHECK(g.OpenPopupStack.Size == 0, "%s picker doesn't close", p_Label);
+    }
+
+    // Clicking where the control is changes nothing.
+    void TestGreyed(Session& p_Session, const ImVec2& p_Pos, const char* p_What) {
+        p_Session.Frame(2);
+        p_Session.m_Seen = 0;
+        p_Session.Click(p_Pos);
+        CHECK(p_Session.m_Seen == 0, "greyed %s reported %llx", p_What, p_Session.m_Seen);
+    }
+
+    bool TooltipShown() {
+        for (const ImGuiWindow* s_Window : ImGui::GetCurrentContext()->Windows) {
+            if ((s_Window->Flags & ImGuiWindowFlags_Tooltip) && s_Window->WasActive) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    void TestAimbotTab() {
+        Session s;
+        Menu::Model& m = s.m_Game.m_Model;
+        s.Show(Tab::Aimbot);
+        TestToggle(s, Control::Aimbot, "Aimbot", m.m_Aimbot);
+        TestToggle(s, Control::HeadBone, "Use head bone", m.m_HeadBone);
+        TestToggle(s, Control::HardLock, "Hard lock", m.m_HardLock);
+        TestToggle(s, Control::AutoSwitch, "Auto switch target", m.m_AutoSwitch);
+        TestSlider(s, Control::AimFov, "FOV", m.m_AimFov);
+        TestSlider(s, Control::AimRange, "Range##aimbot", m.m_AimRange);
+        TestSlider(s, Control::BoneOffset, "Aim offset up", m.m_BoneOffset);
+        TestSlider(s, Control::HeadHeight, "Head height", m.m_HeadHeight);
+        TestSlider(s, Control::LockSpeed, "Lock speed", m.m_LockSpeed);
+        TestSlider(s, Control::Strength, "Strength", m.m_Strength);
+        TestSlider(s, Control::Lead, "Lead", m.m_Lead);
+        TestSlider(s, Control::RetargetDelay, "Retarget delay", m.m_RetargetDelay);
+        TestSlider(s, Control::Recoil, "Recoil", m.m_Recoil);
+
+        const ImVec2 s_Wait = Center(s.ItemInId("recoil mode", "Wait"));
+        const ImVec2 s_Always = Center(s.ItemInId("recoil mode", "Always hit"));
+        s.m_Seen = 0;
+        s.Click(s_Wait);
+        CHECK(m.m_RecoilMode == 1 && s.m_Seen == Bit(Control::RecoilMode), "Wait");
+        s.m_Seen = 0;
+        s.Click(s_Wait);
+        CHECK(m.m_RecoilMode == 1 && s.m_Seen == 0, "Wait again is no change");
+        s.Click(s_Always);
+        CHECK(m.m_RecoilMode == 0, "Always hit");
+
+        // Greyed controls. Head height is never one of them.
+        const ImVec2 s_Aimbot = Center(s.Item("Aimbot"));
+        const ImVec2 s_Offset = Center(s.Item("Aim offset up", true));
+        const ImVec2 s_Height = Center(s.Item("Head height", true));
+        const ImVec2 s_Delay = Center(s.Item("Retarget delay", true));
+        m.m_HeadBone = m.m_AutoSwitch = false;
+        TestGreyed(s, s_Offset, "aim offset");
+        TestGreyed(s, s_Delay, "retarget delay");
+        s.Frame(60);
+        CHECK(TooltipShown(), "a greyed control still has its tooltip");
+        s.m_Seen = 0;
+        s.Click(s_Height);
+        CHECK(s.m_Seen == Bit(Control::HeadHeight), "head height stays usable");
+
+        // The aimbot can't be ticked without its key, but always unticked. The message moves the cards, not the toggle.
+        s.m_Game.m_AimKeyBound = false;
+        TestGreyed(s, s_Aimbot, "aimbot");
+        m.m_Aimbot = true;
+        s.Frame(2);
+        s.Click(s_Aimbot);
+        CHECK(!m.m_Aimbot, "the aimbot can be unticked without its key");
+
+        // The panic key unticks it from outside: the menu reports nothing.
+        s.m_Game.m_AimKeyBound = true;
+        m.m_Aimbot = true;
+        s.Frame(2);
+        s.m_Seen = 0;
+        m.m_Aimbot = false;
+        s.Frame(20);
+        CHECK(!m.m_Aimbot && s.m_Seen == 0, "panic");
+    }
+
+    void TestEspTab() {
+        Session s;
+        Menu::Model& m = s.m_Game.m_Model;
+        m.m_Esp = m.m_Skeleton = true;
+        s.Show(Tab::Esp);
+        TestToggle(s, Control::Esp, "ESP on", m.m_Esp);
+        TestToggle(s, Control::Tracers, "Tracers", m.m_Tracers);
+        TestToggle(s, Control::Skeleton, "Skeleton ESP", m.m_Skeleton);
+        TestSlider(s, Control::EspDistance, "Max distance", m.m_EspDistance);
+        TestSlider(s, Control::SkeletonThickness, "Thickness##skeleton", m.m_SkeletonThickness);
+        TestSlider(s, Control::SkeletonRange, "Range##skeleton", m.m_SkeletonRange);
+
+        TestColour(s, Control::BoxColour, "Box colour", m.m_BoxColour);
+        TestColour(s, Control::SkeletonColour, "Colour##skeleton", m.m_SkeletonColour);
+
+        const ImVec2 s_Tracers = Center(s.Item("Tracers"));
+        const ImVec2 s_Range = Center(s.Item("Range##skeleton", true));
+        const ImVec2 s_Skeleton = Center(s.Item("Skeleton ESP"));
+        m.m_Skeleton = false;
+        TestGreyed(s, s_Range, "skeleton range");
+        m.m_Skeleton = true;
+        m.m_Esp = false;
+        TestGreyed(s, s_Tracers, "tracers");
+        TestGreyed(s, s_Skeleton, "skeleton");
+        TestGreyed(s, s_Range, "skeleton range under ESP off");
+    }
+
+    void TestMiscTab() {
+        Session s;
+        Menu::Model& m = s.m_Game.m_Model;
+        m.m_Spin = m.m_LookDown = true;
+        s.Show(Tab::Misc);
+        TestToggle(s, Control::Spin, "Spin", m.m_Spin);
+        TestToggle(s, Control::LookDown, "Look down", m.m_LookDown);
+        TestSlider(s, Control::SpinSpeed, "Spin speed", m.m_SpinSpeed);
+        TestSlider(s, Control::LookDownAngle, "Look-down angle", m.m_LookDownAngle);
+        TestSlider(s, Control::Opacity, "Window opacity", m.m_Opacity);
+
+        TestColour(s, Control::Accent, "Accent colour", m.m_Accent);
+
+        // UI scale applies on release.
+        const ImRect s_Scale = s.Item("UI scale", true);
+        const float s_Width = Session::Root()->Size.x;
+        s.MoveMouse(Center(s_Scale));
+        s.Press(true);
+        s.MoveMouse(ImVec2(s_Scale.Max.x + 50.f, s_Scale.GetCenter().y));
+        CHECK(m.m_Scale.m_Value == m.m_Scale.m_Max && Session::Root()->Size.x == s_Width, "scale waits for the release");
+        s.Press(false);
+        s.Frame(3);
+        CHECK(Session::Root()->Size.x > s_Width * 1.4f, "scale applied, %.0f from %.0f", Session::Root()->Size.x, s_Width);
+        // The text inside the cards grows as well, not only the window: a slider is one text line plus its padding tall.
+        s.Show(Tab::Misc);
+        CHECK(
+            s.Item("UI scale", true).GetHeight() > s_Scale.GetHeight() * 1.3f, "slider %.0f tall, was %.0f",
+            s.Item("UI scale", true).GetHeight(), s_Scale.GetHeight()
+        );
+        m.m_Scale.m_Value = 1.f;
+        s.Show(Tab::Misc);
+
+        m.m_Accent[0] = 0.1f;
+        m.m_Tracers = true;
+        s.m_Seen = 0;
+        s.Click(Center(s.Item("Reset colour")));
+        CHECK(s.m_Seen == Bit(Control::ResetAccent) && m.m_Accent[0] == 0.85f && m.m_Tracers, "reset colour");
+        m.m_Opacity.m_Value = 0.6f;
+        s.Click(Center(s.Item("Reset UI settings")));
+        CHECK(m.m_Opacity.m_Value == 0.95f && !m.m_Tracers, "reset ui");
+
+        const ImVec2 s_Spin = Center(s.Item("Spin"));
+        m.m_Spin = false;
+        s.m_Game.m_Spin = 4;
+        TestGreyed(s, s_Spin, "spin on the wrong build");
+        s.m_Game.m_Spin = 3;
+        s.Frame(2);
+        s.Click(s_Spin);
+        CHECK(m.m_Spin, "a failed hook can be tried again");
+    }
+
+    void TestTabsAndKeyboard() {
+        Session s;
+        s.Show(Tab::Aimbot);
+        const ImVec2 s_Esp = Center(s.TabItem("ESP"));
+        s.Click(s_Esp);
+        CHECK(s.m_Game.m_Model.m_Tab == Tab::Esp && s.m_Seen == Bit(Control::Tab), "tab click");
+        s.m_Seen = 0;
+        s.Click(s_Esp);
+        CHECK(s.m_Seen == 0, "the open tab again is no change");
+
+        // Closed and opened again: starts its fade over, with the switches already where they belong.
+        s.m_Game.m_Model.m_Esp = true;
+        s.Frame(30);
+        CHECK(s.m_State.m_Open == 1.f, "fade finished");
+        s.Frame(5, false);
+        s.m_Game.m_Model.m_Esp = false;
+        s.Frame();
+        CHECK(s.m_State.m_Open < 0.2f, "fade restarted");
+        CHECK(s.m_State.m_Controls[static_cast<int>(Control::Esp)].m_On == 0.f, "switch jumped to its value");
+
+        // Keyboard: arrows reach the controls and space presses them.
+        s.MoveMouse(ImVec2(5.f, 5.f));
+        s.m_Seen = 0;
+
+        for (int i = 0; i < 12 && s.m_Seen == 0; ++i) {
+            s.Key(ImGuiKey_Tab);
+            s.Key(ImGuiKey_Space);
+        }
+
+        CHECK(s.m_Seen != 0, "keyboard navigation reaches a control");
+    }
+
+    void TestLayout() {
+        const ImVec2 c_Sizes[] = { { 1280.f, 720.f }, { 1920.f, 1080.f }, { 2560.f, 1080.f }, { 2560.f, 1440.f }, { 3840.f, 2160.f } };
+
+        for (const ImVec2& s_Size : c_Sizes) {
+            Session s(s_Size.x, s_Size.y);
+            Menu::Model& m = s.m_Game.m_Model;
+            m.m_Aimbot = m.m_Esp = m.m_Skeleton = m.m_Spin = m.m_LookDown = true;
+            s.m_Game.m_Problem = 1;
+            s.m_Game.m_Spin = 2;
+            s.m_Game.m_RecoilSliderBroken = s.m_Game.m_RecoilModesBroken = true;
+
+            for (const Tab s_Tab : { Tab::Aimbot, Tab::Esp, Tab::Misc }) {
+                m.m_Tab = s_Tab;
+                s.Frame(30);
+                const ImGuiWindow* s_Child = Session::Child();
+                CHECK(
+                    s_Child->ScrollMax.y == 0.f, "tab %d scrolls %.0f px at %.0fx%.0f", static_cast<int>(s_Tab),
+                    s_Child->ScrollMax.y, s_Size.x, s_Size.y
+                );
+                printf(
+                    "%.0fx%.0f tab %d: window %.0fx%.0f, content %.0f of %.0f\n", s_Size.x, s_Size.y, static_cast<int>(s_Tab),
+                    Session::Root()->Size.x, Session::Root()->Size.y, s_Child->ContentSize.y, s_Child->Size.y
+                );
+            }
+        }
+    }
+
+    void TestAllocations() {
+        Session s;
+        s.m_Game.m_Model.m_Aimbot = true;
+        s.m_Game.m_Problem = 1;
+
+        // Buffers grow while everything is seen for the first time.
+        for (int i = 0; i < 2; ++i) {
+            for (const Tab s_Tab : { Tab::Aimbot, Tab::Esp, Tab::Misc }) {
+                s.m_Game.m_Model.m_Tab = s_Tab;
+                s.Frame(60);
+            }
+        }
+
+        for (const Tab s_Tab : { Tab::Aimbot, Tab::Esp, Tab::Misc }) {
+            s.m_Game.m_Model.m_Tab = s_Tab;
+            s.Frame(2);
+            g_Allocations = 0;
+            s.Frame(200);
+            CHECK(g_Allocations == 0, "%d allocations in 200 frames of tab %d", g_Allocations, static_cast<int>(s_Tab));
+        }
+    }
+
+    void TestAccentLimit() {
+        const float c_Picked[][3] = { { 1.f, 1.f, 1.f }, { 1.f, 1.f, 0.f }, { 0.f, 0.f, 0.f }, { 0.f, 0.f, 1.f } };
+        Session s;
+
+        for (const auto& s_Picked : c_Picked) {
+            std::copy_n(s_Picked, 3, s.m_Game.m_Model.m_Accent);
+            s.Frame();
+            const ImVec4& s_Accent = s.m_State.m_Theme.m_Accent;
+            const float s_Luminance = 0.2126f * s_Accent.x + 0.7152f * s_Accent.y + 0.0722f * s_Accent.z;
+            CHECK(s_Luminance > 0.0799f && s_Luminance < 0.4001f, "luminance %.3f", s_Luminance);
+            CHECK(s.m_Game.m_Model.m_Accent[0] == s_Picked[0], "the picked colour itself is kept");
+        }
+    }
+}
+
+int RunMenuTests() {
+    ImGui::SetAllocatorFunctions(
+        [](size_t p_Size, void*) {
+            ++g_Allocations;
+            return malloc(p_Size);
+        },
+        [](void* p_Pointer, void*) { free(p_Pointer); }
+    );
+
+    TestLayout();
+    TestAllocations();
+    TestAccentLimit();
+    TestTabsAndKeyboard();
+    TestAimbotTab();
+    TestEspTab();
+    TestMiscTab();
+    printf("%d checks, %d failed\n", g_Checks, g_Failures);
+    return g_Failures == 0 ? 0 : 1;
+}

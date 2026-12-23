@@ -1,6 +1,6 @@
 # Spec: modern menu with animations, previewed off game
 
-Status: draft 2026-12-23, waiting for the user's OK.
+Status: approved 2026-12-23. Split and preview built (steps 1 and 2 of the workflow), look not approved yet, not wired into the mod.
 
 ## Intent
 

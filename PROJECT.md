@@ -239,3 +239,5 @@ installed here:
 49. 2026-12-22: `recoil` ff79c34d installed by Agent 1 on the user's word, with `perf` in it: `AimAssist.dll` (SHA-256 40f40be2...63af) and `ZHMModSDK.dll` (2eb67b7a...34b8). Backups: `Retail\ZHMModSDK.dll.bak-hookfix` (fd60a655...), `Retail\mods\AimAssist.dll.bak-hookfix` (69e157f7...), `Retail\mods\aimassist.ini.bak-hookfix`. To go back, restore both DLLs. Agent 2 not run on `perf` or `recoil`. Waiting for the in-game test.
 
 50. 2026-12-23: user tested everything and is happy with it, about 140 fps (peak 186) on an RTX 2060. No per-step recoil or performance results given. Next idea before wrapping up: a better-looking UI, previewed off game before it goes in. Brainstorming, nothing decided.
+
+51. 2026-12-23: user picked a custom animated ImGui menu with a desktop preview (not a plain restyle, not a web menu). Spec drafted: `docs/specs/menu-redesign.md`, waiting for the user's OK.

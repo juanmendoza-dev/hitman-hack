@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 namespace Menu {
@@ -14,13 +15,21 @@ namespace Menu {
 
         // In font sizes. The SDK scales the font with the resolution, so the window follows.
         constexpr float c_Width = 50.f;
-        constexpr float c_Height = 43.f;
-        constexpr float c_SidebarWidth = 10.5f;
+        constexpr float c_Height = 38.5f;
+        constexpr float c_SidebarWidth = 9.f;
         constexpr float c_StatusHeight = 2.4f;
-        constexpr float c_Rounding = 0.75f;
-        constexpr float c_SlideDistance = 0.7f;
+        constexpr float c_Rounding = 0.3f;
+        constexpr float c_ContentPadding = 1.5f;
+        // The columns of a tab. The number ends at the right edge, the control takes what is left.
+        constexpr float c_SectionWidth = 6.5f;
+        constexpr float c_LabelWidth = 8.8f;
+        constexpr float c_ValueWidth = 4.8f;
+        constexpr float c_SlideDistance = 0.5f;
 
-        // White on the accent stays readable between these luminances.
+        constexpr float c_QuietAlpha = 0.66f; // white text that steps back
+        constexpr ImVec4 c_Amber(1.f, 0.72f, 0.25f, 1.f); // something is wrong
+
+        // The white knob on the accent stays visible between these luminances.
         constexpr float c_MinAccentLuminance = 0.08f;
         constexpr float c_MaxAccentLuminance = 0.40f;
 
@@ -81,7 +90,8 @@ namespace Menu {
             );
         }
 
-        // One frame of the open menu: the model's values through the painter's controls.
+        // One frame of the open menu: the model's values through the painter's controls. A tab is one column of rows, in
+        // sections: section name, label, control, number, each at its own fixed x.
         class Frame {
         public:
             Frame(Model& p_Model, State& p_State, const Painter& p_Painter) :
@@ -93,22 +103,12 @@ namespace Menu {
 
         private:
             void DrawAimbotTab();
-            void DrawProblem();
             void DrawEspTab();
             void DrawMiscTab();
 
-            // Cards fill two columns, each card under the last one of its column.
-            void BeginCard(const char* p_Title, int p_Column);
-            void EndCard();
-            void BeginWideCard();
-            void EndWideCard();
-
-            // The tab's main switch, in a card of its own.
-            void MainToggle(Control p_Control, const char* p_Label, bool& p_Value, const char* p_Tooltip) {
-                ImGui::PushFont(m_Painter.m_Fonts.m_Bold, 0.f);
-                Toggle(p_Control, p_Label, p_Value, p_Tooltip);
-                ImGui::PopFont();
-            }
+            void Header(Control p_Control, const char* p_Label, bool& p_Value, const char* p_Tooltip);
+            void Problem();
+            void Section(const char* p_Title);
 
             ControlAnim& Anim(Control p_Control) { return m_State.m_Controls[static_cast<int>(p_Control)]; }
 
@@ -118,8 +118,18 @@ namespace Menu {
                 }
             }
 
+            // The next row of the section.
+            Row NextRow() {
+                const Row s_Row {
+                    ImVec2(m_Origin.x + m_Em * c_SectionWidth, m_Y), m_Width - m_Em * c_SectionWidth, m_Em * c_RowHeight,
+                    m_Em * c_LabelWidth, m_Em * c_ValueWidth
+                };
+                m_Y += s_Row.m_Height;
+                return s_Row;
+            }
+
             void Toggle(Control p_Control, const char* p_Label, bool& p_Value, const char* p_Tooltip) {
-                Report(p_Control, m_Painter.Toggle(p_Label, p_Value, Anim(p_Control), m_Inner));
+                Report(p_Control, m_Painter.Toggle(NextRow(), p_Label, p_Value, Anim(p_Control)));
                 Tooltip(p_Tooltip);
             }
 
@@ -128,7 +138,7 @@ namespace Menu {
                 Control p_Control, const char* p_Label, Ranged<T>& p_Value, const char* p_Format, const char* p_Tooltip = ""
             ) {
                 Report(p_Control, m_Painter.Slider(
-                    p_Label, p_Value.m_Value, p_Value.m_Min, p_Value.m_Max, p_Format, Anim(p_Control), m_Inner
+                    NextRow(), p_Label, p_Value.m_Value, p_Value.m_Min, p_Value.m_Max, p_Format, Anim(p_Control)
                 ));
                 Tooltip(p_Tooltip);
             }
@@ -139,10 +149,20 @@ namespace Menu {
                 }
             }
 
-            void Note(const char* p_Text) const {
+            // What is wrong with the row above, under its control.
+            void Note(const char* p_Text) {
                 if (*p_Text) {
-                    m_Painter.Note(p_Text, m_Inner);
+                    const float s_X = m_Origin.x + m_Em * (c_SectionWidth + c_LabelWidth);
+                    m_Y += m_Painter.Note(
+                        ImVec2(s_X, m_Y), m_Origin.x + m_Width - s_X, ImGui::GetColorU32(c_Amber), p_Text
+                    ) + m_Em * 0.35f;
                 }
+            }
+
+            void KeyRow(const char* p_Key, const char* p_Text) {
+                const Row s_Row = NextRow();
+                m_Painter.Key(s_Row.m_Pos, p_Key);
+                m_Painter.Label(ImVec2(s_Row.ControlX(), s_Row.m_Pos.y), s_Row.m_Height, Painter::White(c_QuietAlpha), p_Text);
             }
 
             Model& m_Model;
@@ -150,54 +170,38 @@ namespace Menu {
             const Painter& m_Painter;
             const float m_Em;
 
-            ImVec2 m_Origin; // top left of the cards
-            float m_ColumnWidth = 0.f;
-            float m_FullWidth = 0.f;
-            float m_Gap = 0.f;
-            float m_Bottom[2] = {}; // where the next card of each column goes
-            int m_Column = 0;
-            ImVec2 m_CardMin;
-            float m_Inner = 0.f; // width of the open card's content
+            ImVec2 m_Origin; // top left of the tab
+            float m_Width = 0.f;
+            float m_Y = 0.f; // where the next row goes
         };
 
         void Frame::DrawSidebar(const ImVec2& p_Min, const ImVec2& p_Max) {
             ImDrawList* s_List = ImGui::GetWindowDrawList();
-            const float s_Padding = m_Em * 0.8f;
-            const float s_ItemHeight = m_Em * 2.3f;
-            const float s_ItemGap = m_Em * 0.25f;
-            const float s_ItemWidth = p_Max.x - p_Min.x - s_Padding * 2.f;
+            const float s_Left = p_Min.x + m_Em * 1.1f;
+            const float s_ItemHeight = std::round(m_Em * 2.4f);
+            const float s_ItemWidth = p_Max.x - p_Min.x;
 
             s_List->AddRectFilled(
-                p_Min, p_Max, ImGui::GetColorU32(ImVec4(0.f, 0.f, 0.f, 0.22f)), ImGui::GetStyle().WindowRounding,
+                p_Min, p_Max, ImGui::GetColorU32(ImVec4(0.f, 0.f, 0.f, 0.3f)), ImGui::GetStyle().WindowRounding,
                 ImDrawFlags_RoundCornersLeft
             );
 
-            ImGui::PushFont(m_Painter.m_Fonts.m_Black, ImGui::GetStyle().FontSizeBase * 1.3f);
+            ImGui::PushFont(m_Painter.m_Fonts.m_Black, ImGui::GetStyle().FontSizeBase * 1.45f);
             const float s_TitleSize = ImGui::GetFontSize();
-            ImGui::SetCursorScreenPos(ImVec2(p_Min.x + s_Padding * 1.3f, p_Min.y + m_Em * 1.1f));
-            ImGui::BeginGroup();
-            ImGui::TextUnformatted("HITMAN");
-            ImGui::SetCursorScreenPos(ImVec2(p_Min.x + s_Padding * 1.3f, p_Min.y + m_Em * 1.1f + s_TitleSize * 0.95f));
-            ImGui::PushStyleColor(ImGuiCol_Text, m_Painter.m_Theme.m_AccentHovered);
-            ImGui::TextUnformatted("HACKS");
-            ImGui::PopStyleColor();
-            ImGui::EndGroup();
+            const float s_TitleY = std::floor(p_Min.y + m_Em * 1.f);
+            s_List->AddText(ImVec2(std::floor(s_Left), s_TitleY), Painter::White(1.f), "HITMAN");
+            s_List->AddText(ImVec2(std::floor(s_Left), std::floor(s_TitleY + s_TitleSize * 0.9f)), Painter::White(1.f), "HACKS");
             ImGui::PopFont();
 
-            const ImVec2 s_First(p_Min.x + s_Padding, p_Min.y + m_Em * 5.1f);
-            const float s_HighlightY = std::round(s_First.y + (s_ItemHeight + s_ItemGap) * m_State.m_TabPosition);
-            const float s_Rounding = m_Em * 0.45f;
+            // From edge to edge, so the open tab reads as cut out of the sidebar.
+            const ImVec2 s_First(p_Min.x, std::floor(p_Min.y + m_Em * 5.2f));
+            const float s_BlockY = std::round(s_First.y + s_ItemHeight * m_State.m_TabPosition);
             s_List->AddRectFilled(
-                ImVec2(s_First.x, s_HighlightY), ImVec2(s_First.x + s_ItemWidth, s_HighlightY + s_ItemHeight),
-                m_Painter.Accent(1.f), s_Rounding
-            );
-            s_List->AddRect(
-                ImVec2(s_First.x, s_HighlightY), ImVec2(s_First.x + s_ItemWidth, s_HighlightY + s_ItemHeight),
-                Painter::White(c_OutlineAlpha), s_Rounding
+                ImVec2(s_First.x, s_BlockY), ImVec2(s_First.x + s_ItemWidth, s_BlockY + s_ItemHeight), Painter::White(0.94f)
             );
 
             for (int i = 0; i < c_TabCount; ++i) {
-                const ImVec2 s_Pos(s_First.x, s_First.y + (s_ItemHeight + s_ItemGap) * static_cast<float>(i));
+                const ImVec2 s_Pos(s_First.x, s_First.y + s_ItemHeight * static_cast<float>(i));
                 ImGui::SetCursorScreenPos(s_Pos);
 
                 if (ImGui::InvisibleButton(c_TabNames[i], ImVec2(s_ItemWidth, s_ItemHeight), ImGuiButtonFlags_EnableNav) &&
@@ -208,47 +212,37 @@ namespace Menu {
                 }
 
                 const bool s_Selected = static_cast<int>(m_Model.m_Tab) == i;
+                const float s_Covered = std::max(0.f, 1.f - std::fabs(m_State.m_TabPosition - static_cast<float>(i)));
                 ControlAnim& s_Anim = m_State.m_Tabs[i];
                 m_Painter.Animate(s_Anim, s_Selected ? 1.f : 0.f, ImGui::IsItemHovered());
 
-                if (!s_Selected && s_Anim.m_Hover > 0.f) {
-                    s_List->AddRectFilled(
-                        s_Pos, ImVec2(s_Pos.x + s_ItemWidth, s_Pos.y + s_ItemHeight), Painter::White(0.06f * s_Anim.m_Hover),
-                        s_Rounding
-                    );
-                }
-
-                const ImU32 s_Color = Painter::White(0.6f + 0.4f * std::max(s_Anim.m_On, s_Anim.m_Hover));
-                const float s_TextY = std::floor(s_Pos.y + (s_ItemHeight - m_Em) * 0.5f);
-                s_List->AddText(ImVec2(std::floor(s_Pos.x + m_Em * 0.7f), s_TextY), s_Color, c_TabIcons[i]);
-                ImGui::PushFont(m_Painter.m_Fonts.m_Medium, 0.f);
-                s_List->AddText(ImVec2(std::floor(s_Pos.x + m_Em * 2.2f), s_TextY), s_Color, c_TabNames[i]);
+                const ImU32 s_Color = Painter::TextOnBlock(s_Covered, c_QuietAlpha + (1.f - c_QuietAlpha) * s_Anim.m_Hover);
+                m_Painter.Label(ImVec2(s_Left, s_Pos.y), s_ItemHeight, s_Color, c_TabIcons[i]);
+                ImGui::PushFont(m_Painter.m_Fonts.m_Bold, 0.f);
+                m_Painter.Label(ImVec2(s_Left + m_Em * 1.6f, s_Pos.y), s_ItemHeight, s_Color, c_TabNames[i]);
                 ImGui::PopFont();
             }
 
-            ImGui::SetCursorScreenPos(ImVec2(p_Min.x + s_Padding, p_Max.y - m_Em * 3.7f));
-            m_Painter.KeyRow("End", "panic");
-            ImGui::SetCursorScreenPos(ImVec2(p_Min.x + s_Padding, p_Max.y - m_Em * 2.f));
-            ImGui::TextDisabled("(aimbot off)");
+            const ImVec2 s_Key(s_Left, p_Max.y - m_Em * (c_StatusHeight + c_RowHeight) * 0.5f);
+            m_Painter.Key(s_Key, "End");
+            m_Painter.Label(ImVec2(s_Key.x + m_Em * 2.8f, s_Key.y), m_Em * c_RowHeight, Painter::White(c_QuietAlpha), "aimbot off");
         }
 
         void Frame::DrawTab(const ImVec2& p_Size) {
-            ImGui::BeginChild("##tab", p_Size, ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+            // Flattened: the keyboard moves from the sidebar straight to the controls.
+            ImGui::BeginChild("##tab", p_Size, ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground);
 
-            const float s_Eased = Ease(m_State.m_Content);
             const int s_FirstVertex = ImGui::GetWindowDrawList()->VtxBuffer.Size;
 
             if (m_Model.Changed(Control::Tab)) {
                 ImGui::SetScrollY(0.f);
             }
 
-            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * std::max(s_Eased, c_MinAlpha));
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * std::max(Ease(m_State.m_Content), c_MinAlpha));
 
-            m_Gap = m_Em * 0.8f;
             m_Origin = ImGui::GetCursorScreenPos();
-            m_FullWidth = ImGui::GetContentRegionAvail().x;
-            m_ColumnWidth = std::floor((m_FullWidth - m_Gap) * 0.5f);
-            m_Bottom[0] = m_Bottom[1] = m_Origin.y;
+            m_Width = ImGui::GetContentRegionAvail().x;
+            m_Y = m_Origin.y;
 
             switch (m_Model.m_Tab) {
                 case Tab::Aimbot:
@@ -262,13 +256,14 @@ namespace Menu {
                     break;
             }
 
-            // The cards' own bottoms, for the scroll range.
-            ImGui::SetCursorScreenPos(ImVec2(m_Origin.x, std::max(m_Bottom[0], m_Bottom[1]) - m_Gap));
+            // For the scroll range.
+            ImGui::SetCursorScreenPos(ImVec2(m_Origin.x, m_Y));
             ImGui::Dummy(ImVec2(0.f, 0.f));
             ImGui::PopStyleVar();
 
-            // Moves what was drawn, not the layout, so sliding in can't bring up a scroll bar or change the controls.
-            if (const float s_Slide = std::round((1.f - s_Eased) * m_Em * c_SlideDistance); s_Slide > 0.f) {
+            // Only when the menu opens. Moves what was drawn, not the layout, so sliding in can't bring up a scroll bar or
+            // change the controls.
+            if (const float s_Slide = std::round((1.f - Ease(m_State.m_Open)) * m_Em * c_SlideDistance); s_Slide > 0.f) {
                 ImVector<ImDrawVert>& s_Vertices = ImGui::GetWindowDrawList()->VtxBuffer;
 
                 for (int i = s_FirstVertex; i < s_Vertices.Size; ++i) {
@@ -279,61 +274,62 @@ namespace Menu {
             ImGui::EndChild();
         }
 
-        void Frame::BeginCard(const char* p_Title, int p_Column) {
-            m_Column = p_Column;
-            m_CardMin = ImVec2(m_Origin.x + (m_ColumnWidth + m_Gap) * static_cast<float>(p_Column), m_Bottom[p_Column]);
-            m_Inner = m_ColumnWidth - m_Painter.CardPadding() * 2.f;
-            m_Painter.BeginCard(p_Title, m_CardMin);
+        // The tab's name and its main switch in one line. The switch sits on the same x as every control under it.
+        void Frame::Header(Control p_Control, const char* p_Label, bool& p_Value, const char* p_Tooltip) {
+            const Row s_Row {
+                ImVec2(m_Origin.x, m_Y), m_Width, m_Em * 2.2f, m_Em * (c_SectionWidth + c_LabelWidth), m_Em * c_ValueWidth,
+                1.f
+            };
+            ImGui::PushFont(m_Painter.m_Fonts.m_Bold, ImGui::GetStyle().FontSizeBase * 1.45f);
+            Report(p_Control, m_Painter.Toggle(s_Row, p_Label, p_Value, Anim(p_Control)));
+            ImGui::PopFont();
+            Tooltip(p_Tooltip);
+            m_Y += s_Row.m_Height + m_Em * 0.4f;
         }
 
-        void Frame::EndCard() {
-            m_Bottom[m_Column] = m_Painter.EndCard(m_CardMin, m_ColumnWidth) + m_Gap;
-        }
+        void Frame::Problem() {
+            if (!*m_Model.m_Problem) {
+                return;
+            }
 
-        void Frame::BeginWideCard() {
-            m_CardMin = ImVec2(m_Origin.x, std::max(m_Bottom[0], m_Bottom[1]));
-            m_Inner = m_FullWidth - m_Painter.CardPadding() * 2.f;
-            m_Painter.BeginCard("", m_CardMin);
-        }
-
-        void Frame::EndWideCard() {
-            m_Bottom[0] = m_Bottom[1] = m_Painter.EndCard(m_CardMin, m_FullWidth) + m_Gap;
-        }
-
-        void Frame::DrawProblem() {
             const float s_Indent = m_Em * 1.6f;
-            const ImVec2 s_Pos = ImGui::GetCursorScreenPos();
-            const ImVec4 s_Amber(1.f, 0.72f, 0.25f, 1.f);
-
-            ImGui::PushStyleColor(ImGuiCol_Text, s_Amber);
-            ImGui::TextUnformatted(c_WarningIcon);
-            ImGui::SetCursorScreenPos(ImVec2(s_Pos.x + s_Indent, s_Pos.y));
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + m_Inner - s_Indent);
-            ImGui::Text(
-                "%s%s%s", m_Model.m_Problem, *m_Model.m_ProblemDetail ? ": " : "", m_Model.m_ProblemDetail
+            const ImU32 s_Color = ImGui::GetColorU32(c_Amber);
+            char s_Text[256];
+            snprintf(
+                s_Text, sizeof(s_Text), "%s%s%s", m_Model.m_Problem, *m_Model.m_ProblemDetail ? ": " : "",
+                m_Model.m_ProblemDetail
             );
-            ImGui::PopTextWrapPos();
-            ImGui::PopStyleColor();
+            m_Painter.Note(ImVec2(m_Origin.x, m_Y), m_Width, s_Color, c_WarningIcon);
+            m_Y += m_Painter.Note(ImVec2(m_Origin.x + s_Indent, m_Y), m_Width - s_Indent, s_Color, s_Text) + m_Em * 0.6f;
+        }
+
+        // A rule across the tab, then the name level with the section's first row. The first thing in a tab has no rule.
+        void Frame::Section(const char* p_Title) {
+            if (m_Y > m_Origin.y) {
+                m_Y = std::floor(m_Y + m_Em * 0.55f);
+                ImGui::GetWindowDrawList()->AddRectFilled(
+                    ImVec2(m_Origin.x, m_Y), ImVec2(m_Origin.x + m_Width, m_Y + 1.f), Painter::White(0.16f)
+                );
+                m_Y += m_Em * 0.55f;
+            }
+
+            ImGui::PushFont(m_Painter.m_Fonts.m_Bold, 0.f);
+            m_Painter.Label(ImVec2(m_Origin.x, m_Y), m_Em * c_RowHeight, Painter::White(1.f), p_Title);
+            ImGui::PopFont();
         }
 
         void Frame::DrawAimbotTab() {
             Model& m = m_Model;
 
-            BeginWideCard();
             ImGui::BeginDisabled(!m.m_Aimbot && !m.m_CanTickAimbot);
-            MainToggle(
+            Header(
                 Control::Aimbot, "Aimbot", m.m_Aimbot,
                 "Hold right mouse to lock on. Changed settings apply from the next press."
             );
             ImGui::EndDisabled();
+            Problem();
 
-            if (*m.m_Problem) {
-                DrawProblem();
-            }
-
-            EndWideCard();
-
-            BeginCard("Targeting", 0);
+            Section("Targeting");
             Slider(Control::AimFov, "FOV", m.m_AimFov, "%.0f deg", "How far from the crosshair a target can be.");
             Slider(Control::AimRange, "Range##aimbot", m.m_AimRange, "%.0f m", "How far from 47 a target can be.");
             Toggle(
@@ -348,38 +344,16 @@ namespace Menu {
                 Control::HeadHeight, "Head height", m.m_HeadHeight, "%.2f m",
                 "Height above the feet. Used when the head bone is off or can't be read."
             );
-            EndCard();
 
-            BeginCard("Recoil", 0);
-            Slider(
-                Control::Recoil, "Recoil", m.m_Recoil, "%d",
-                "0: no kick. 50: the game's own. 100: every gun kicks like a Desert Eagle."
-            );
-            Note(m.m_RecoilProblem);
-            ImGui::BeginDisabled(*m.m_RecoilModeProblem != '\0');
-            ImGui::TextUnformatted("While locked");
-            Report(Control::RecoilMode, m_Painter.Segmented(
-                "recoil mode", { "Always hit", "Wait" },
-                {
-                    "Every shot goes to the head, also while the view is thrown up.",
-                    "A click fires once the aim is back on the head.",
-                },
-                m.m_RecoilMode, Anim(Control::RecoilMode), m_Inner
-            ));
-            ImGui::EndDisabled();
-            Note(m.m_RecoilModeProblem);
-            EndCard();
-
-            BeginCard("Movement", 1);
+            Section("Movement");
             Slider(
                 Control::LockSpeed, "Lock speed", m.m_LockSpeed, "%.0f deg/s", "The fastest the aimbot turns the camera."
             );
             Slider(Control::Strength, "Strength", m.m_Strength, "%.2f", "How hard it pulls toward the head each frame.");
             Slider(Control::Lead, "Lead", m.m_Lead, "%.2f", "Aims ahead of moving targets. 0 is off, 1 is full.");
             Toggle(Control::HardLock, "Hard lock", m.m_HardLock, "Ignores your mouse while locked.");
-            EndCard();
 
-            BeginCard("Switching", 1);
+            Section("Switching");
             Toggle(
                 Control::AutoSwitch, "Auto switch target", m.m_AutoSwitch,
                 "Locks the next target when this one dies or is lost."
@@ -390,43 +364,56 @@ namespace Menu {
                 "How long your mouse is free before the next lock."
             );
             ImGui::EndDisabled();
-            EndCard();
+
+            Section("Weapon");
+            Slider(
+                Control::Recoil, "Recoil", m.m_Recoil, "%d",
+                "0: no kick. 50: the game's own. 100: every gun kicks like a Desert Eagle."
+            );
+            Note(m.m_RecoilProblem);
+            ImGui::BeginDisabled(*m.m_RecoilModeProblem != '\0');
+            Report(Control::RecoilMode, m_Painter.Segmented(
+                NextRow(), "While locked", { "Always hit", "Wait" },
+                {
+                    "Every shot goes to the head, also while the view is thrown up.",
+                    "A click fires once the aim is back on the head.",
+                },
+                m.m_RecoilMode, Anim(Control::RecoilMode)
+            ));
+            ImGui::EndDisabled();
+            Note(m.m_RecoilModeProblem);
         }
 
         void Frame::DrawEspTab() {
             Model& m = m_Model;
 
-            BeginWideCard();
-            MainToggle(Control::Esp, "ESP on", m.m_Esp, "");
-            EndWideCard();
+            Header(Control::Esp, "ESP", m.m_Esp, "");
 
             ImGui::BeginDisabled(!m.m_Esp);
-            BeginCard("Boxes", 0);
+            Section("Boxes");
             Toggle(
                 Control::Tracers, "Tracers", m.m_Tracers,
                 "Lines from the bottom of the screen to each NPC, in the box colour."
             );
             Slider(Control::EspDistance, "Max distance", m.m_EspDistance, "%.0f m");
-            Report(Control::BoxColour, m_Painter.Colour("Box colour", m.m_BoxColour, true, m_Inner));
-            EndCard();
+            Report(Control::BoxColour, m_Painter.Colour(NextRow(), "Box colour", m.m_BoxColour, true));
 
-            BeginCard("Skeleton", 1);
+            Section("Skeleton");
             Toggle(Control::Skeleton, "Skeleton ESP", m.m_Skeleton, "");
             ImGui::BeginDisabled(!m.m_Skeleton);
-            Report(Control::SkeletonColour, m_Painter.Colour("Colour##skeleton", m.m_SkeletonColour, true, m_Inner));
+            Report(Control::SkeletonColour, m_Painter.Colour(NextRow(), "Colour##skeleton", m.m_SkeletonColour, true));
             Slider(Control::SkeletonThickness, "Thickness##skeleton", m.m_SkeletonThickness, "%d px");
             Slider(
                 Control::SkeletonRange, "Range##skeleton", m.m_SkeletonRange, "%.0f m", "Never further than Max distance."
             );
             ImGui::EndDisabled();
-            EndCard();
             ImGui::EndDisabled();
         }
 
         void Frame::DrawMiscTab() {
             Model& m = m_Model;
 
-            BeginCard("Anti-aim", 0);
+            Section("Anti-aim");
             ImGui::BeginDisabled(!m.m_CanTickSpin);
             Toggle(Control::Spin, "Spin", m.m_Spin, "47's body turns in place, only on screen.");
             ImGui::EndDisabled();
@@ -441,65 +428,65 @@ namespace Menu {
             ImGui::BeginDisabled(!m.m_LookDown);
             Slider(Control::LookDownAngle, "Look-down angle", m.m_LookDownAngle, "%.0f deg");
             ImGui::EndDisabled();
-            EndCard();
 
-            BeginCard("Appearance", 1);
-            Report(Control::Accent, m_Painter.Colour("Accent colour", m.m_Accent, false, m_Inner));
-            Tooltip("Very light or dark colours are toned so the text stays readable.");
-            Report(
-                Control::ResetAccent, m_Painter.Button("Reset colour", Anim(Control::ResetAccent), m_Inner)
-            );
-            ImGui::Dummy(ImVec2(0.f, 0.f));
+            Section("Appearance");
+            const Row s_Accent = NextRow();
+            Report(Control::Accent, m_Painter.Colour(s_Accent, "Accent colour", m.m_Accent, false));
+            Tooltip("Shows what is on. Very light or dark colours are toned so the switches stay readable.");
+            Report(Control::ResetAccent, m_Painter.Button(
+                ImVec2(s_Accent.ControlX() + m_Em * 2.1f, s_Accent.m_Pos.y), "Reset colour", Anim(Control::ResetAccent)
+            ));
             Slider(Control::Opacity, "Window opacity", m.m_Opacity, "%.2f");
             Slider(Control::Scale, "UI scale", m.m_Scale, "%.2f");
             m_State.m_ScaleHeld = ImGui::IsItemActive();
-            Report(Control::ResetUi, m_Painter.Button("Reset UI settings", Anim(Control::ResetUi), m_Inner));
+            const Row s_Reset = NextRow();
+            Report(Control::ResetUi, m_Painter.Button(
+                ImVec2(s_Reset.ControlX(), s_Reset.m_Pos.y), "Reset UI settings", Anim(Control::ResetUi)
+            ));
             Tooltip("Colour, opacity, scale and tracers go back to their defaults.");
-            EndCard();
 
-            BeginCard("Keys", 0);
-            m_Painter.KeyRow("Insert", "menu");
-            m_Painter.KeyRow("F11", "hide all");
-            m_Painter.KeyRow("End", "panic (aimbot off)");
-            EndCard();
+            Section("Keys");
+            KeyRow("Insert", "menu");
+            KeyRow("F11", "hide all");
+            KeyRow("End", "panic (aimbot off)");
 
-            BeginCard("Build", 1);
-            Note(m.m_Build);
-            EndCard();
+            Section("Build");
+            const Row s_Build = NextRow();
+            m_Painter.Label(s_Build.m_Pos, s_Build.m_Height, Painter::White(c_QuietAlpha), m.m_Build);
         }
 
         void Frame::DrawStatus(const ImVec2& p_Min, const ImVec2& p_Max) {
             ImDrawList* s_List = ImGui::GetWindowDrawList();
-            const float s_TextY = std::floor(p_Min.y + (p_Max.y - p_Min.y - m_Em) * 0.5f);
+            const float s_Height = p_Max.y - p_Min.y;
+            const float s_Mark = std::round(m_Em * 0.5f);
+            const float s_MarkY = std::round(p_Min.y + (s_Height - s_Mark) * 0.5f);
             float s_X = p_Min.x;
 
             const auto s_DrawPart = [&](const char* p_Text, const ImU32 p_Color) {
-                s_List->AddText(ImVec2(std::floor(s_X), s_TextY), p_Color, p_Text);
-                s_X += ImGui::CalcTextSize(p_Text).x + m_Em * 0.9f;
+                m_Painter.Label(ImVec2(s_X, p_Min.y), s_Height, p_Color, p_Text);
+                s_X += ImGui::CalcTextSize(p_Text).x + m_Em * 1.1f;
             };
+            // Filled with the accent is on, an empty outline is off.
             const auto s_DrawState = [&](const char* p_Text, bool p_On) {
-                s_List->AddCircleFilled(
-                    ImVec2(s_X + m_Em * 0.25f, s_TextY + m_Em * 0.55f), m_Em * 0.22f,
-                    p_On ? m_Painter.Accent(1.f) : Painter::White(0.25f)
-                );
+                const ImVec2 s_Min(std::floor(s_X), s_MarkY);
+                const ImVec2 s_Max(s_Min.x + s_Mark, s_Min.y + s_Mark);
 
                 if (p_On) {
-                    s_List->AddCircle(
-                        ImVec2(s_X + m_Em * 0.25f, s_TextY + m_Em * 0.55f), m_Em * 0.22f, Painter::White(c_OutlineAlpha)
-                    );
+                    s_List->AddRectFilled(s_Min, s_Max, ImGui::GetColorU32(m_Painter.m_Theme.m_Accent));
                 }
 
-                s_X += m_Em * 0.75f;
-                s_DrawPart(p_Text, Painter::White(p_On ? 0.9f : 0.5f));
+                s_List->AddRect(s_Min, s_Max, Painter::White(p_On ? 0.22f : 0.4f));
+                s_X += m_Em * 0.85f;
+                s_DrawPart(p_Text, Painter::White(p_On ? 0.95f : c_QuietAlpha));
             };
 
             s_DrawState(m_Model.m_Aimbot ? "Aimbot on" : "Aimbot off", m_Model.m_Aimbot);
             s_DrawState(m_Model.m_Esp ? "ESP on" : "ESP off", m_Model.m_Esp);
-            s_DrawPart(m_Model.m_Fps, Painter::White(0.5f));
+            s_DrawPart(m_Model.m_Fps, Painter::White(c_QuietAlpha));
 
             if (*m_Model.m_Problem) {
                 s_List->PushClipRect(p_Min, p_Max, true);
-                s_DrawPart(m_Model.m_Problem, ImGui::GetColorU32(ImVec4(1.f, 0.72f, 0.25f, 0.9f)));
+                s_DrawPart(m_Model.m_Problem, ImGui::GetColorU32(c_Amber));
                 s_List->PopClipRect();
             }
         }
@@ -544,18 +531,18 @@ namespace Menu {
             { ImGuiCol_PopupBg, ImVec4(0.095f, 0.100f, 0.115f, 0.98f) },
             { ImGuiCol_Border, ImVec4(1.f, 1.f, 1.f, 0.08f) },
             { ImGuiCol_Text, ImVec4(1.f, 1.f, 1.f, 0.88f) },
-            { ImGuiCol_TextDisabled, ImVec4(1.f, 1.f, 1.f, 0.42f) },
+            { ImGuiCol_TextDisabled, ImVec4(1.f, 1.f, 1.f, 0.6f) },
             { ImGuiCol_FrameBg, ImVec4(1.f, 1.f, 1.f, 0.08f) },
             { ImGuiCol_FrameBgHovered, ImVec4(1.f, 1.f, 1.f, 0.13f) },
             { ImGuiCol_FrameBgActive, ImVec4(1.f, 1.f, 1.f, 0.13f) },
             { ImGuiCol_Button, ImVec4(1.f, 1.f, 1.f, 0.08f) },
-            { ImGuiCol_ButtonHovered, s_Theme.m_AccentHovered },
-            { ImGuiCol_ButtonActive, s_Theme.m_Accent },
-            { ImGuiCol_Header, s_Theme.m_Accent },
-            { ImGuiCol_HeaderHovered, s_Theme.m_AccentHovered },
-            { ImGuiCol_HeaderActive, s_Theme.m_Accent },
-            { ImGuiCol_CheckMark, s_Theme.m_AccentHovered },
-            { ImGuiCol_NavCursor, s_Theme.m_AccentHovered },
+            { ImGuiCol_ButtonHovered, ImVec4(1.f, 1.f, 1.f, 0.18f) },
+            { ImGuiCol_ButtonActive, ImVec4(1.f, 1.f, 1.f, 0.25f) },
+            { ImGuiCol_Header, ImVec4(1.f, 1.f, 1.f, 0.14f) },
+            { ImGuiCol_HeaderHovered, ImVec4(1.f, 1.f, 1.f, 0.2f) },
+            { ImGuiCol_HeaderActive, ImVec4(1.f, 1.f, 1.f, 0.25f) },
+            { ImGuiCol_CheckMark, ImVec4(1.f, 1.f, 1.f, 0.9f) },
+            { ImGuiCol_NavCursor, ImVec4(1.f, 1.f, 1.f, 0.9f) },
             { ImGuiCol_ScrollbarBg, ImVec4(0.f, 0.f, 0.f, 0.f) },
             { ImGuiCol_ScrollbarGrab, ImVec4(1.f, 1.f, 1.f, 0.15f) },
         };
@@ -568,11 +555,11 @@ namespace Menu {
         const float s_Rounding = p_State.m_Detached ? 0.f : s_Em * c_Rounding;
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(Ease(p_State.m_Open), c_MinAlpha));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, s_Rounding);
-        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, s_Em * 0.4f);
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, s_Em * 0.3f);
+        ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, s_Em * c_Rounding);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, s_Em * c_ControlRounding);
         ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, 1.f);
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, s_Em * 0.5f);
-        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, s_Em * 0.25f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, s_Em * c_ControlRounding);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(s_Em * 0.5f, s_Em * 0.3f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(s_Em * 0.6f, s_Em * 0.5f)); // tooltips and the colour picker
         constexpr int c_StyleVarCount = 9;
@@ -614,8 +601,8 @@ namespace Menu {
             const Painter s_Painter { s_Fonts, s_Theme, s_Em, s_Step };
             const ImVec2 s_Min = ImGui::GetWindowPos();
             const ImVec2 s_Max(s_Min.x + ImGui::GetWindowWidth(), s_Min.y + ImGui::GetWindowHeight());
-            const float s_Padding = s_Em;
-            const ImVec2 s_Content(s_Min.x + s_Em * c_SidebarWidth, s_Min.y + s_Padding);
+            const float s_Padding = s_Em * c_ContentPadding;
+            const ImVec2 s_Content(s_Min.x + s_Em * c_SidebarWidth, s_Min.y + s_Em);
             const float s_StatusY = s_Max.y - s_Em * c_StatusHeight;
 
             Frame s_Drawer(p_Model, p_State, s_Painter);

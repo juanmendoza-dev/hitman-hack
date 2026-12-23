@@ -85,6 +85,7 @@ namespace Menu {
 
         s_List->AddRectFilled(s_Min, s_Max, White(0.16f * (1.f - s_On)), s_Radius);
         s_List->AddRectFilled(s_Min, s_Max, Accent(s_On), s_Radius);
+        s_List->AddRect(s_Min, s_Max, White(c_OutlineAlpha * s_On), s_Radius);
 
         const float s_KnobX = s_Min.x + s_Radius + (s_Max.x - s_Min.x - s_Radius * 2.f) * s_On;
         s_List->AddCircleFilled(ImVec2(s_KnobX, s_Min.y + s_Radius), s_Radius * 0.72f, White(0.75f + 0.25f * s_On));
@@ -254,10 +255,10 @@ namespace Menu {
         const float s_Inset = m_Em * 0.16f;
         const float s_X = s_Pos.x + s_Half * Ease(p_Anim.m_On);
         s_List->AddRectFilled(s_Pos, ImVec2(s_Pos.x + p_Width, s_Pos.y + s_Height), White(0.07f), s_Rounding);
-        s_List->AddRectFilled(
-            ImVec2(s_X + s_Inset, s_Pos.y + s_Inset), ImVec2(s_X + s_Half - s_Inset, s_Pos.y + s_Height - s_Inset), Accent(1.f),
-            s_Rounding - s_Inset
-        );
+        const ImVec2 s_Min(s_X + s_Inset, s_Pos.y + s_Inset);
+        const ImVec2 s_Max(s_X + s_Half - s_Inset, s_Pos.y + s_Height - s_Inset);
+        s_List->AddRectFilled(s_Min, s_Max, Accent(1.f), s_Rounding - s_Inset);
+        s_List->AddRect(s_Min, s_Max, White(c_OutlineAlpha), s_Rounding - s_Inset);
 
         for (int i = 0; i < 2; ++i) {
             const ImVec2 s_Size = ImGui::CalcTextSize(p_Labels[i]);
@@ -284,7 +285,9 @@ namespace Menu {
         ImGui::Dummy(ImVec2(p_Width, s_Height));
         ImGui::SetCursorScreenPos(ImVec2(s_Pos.x + p_Width - s_Swatch, s_Pos.y + (s_Height - s_Swatch) * 0.5f));
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(s_Padding, s_Padding));
-        const bool s_Changed = p_HasAlpha ? ImGui::ColorEdit4(p_Label, p_Rgba, c_Flags) : ImGui::ColorEdit3(p_Label, p_Rgba, c_Flags);
+        const bool s_Changed = p_HasAlpha
+            ? ImGui::ColorEdit4(p_Label, p_Rgba, c_Flags | ImGuiColorEditFlags_AlphaBar)
+            : ImGui::ColorEdit3(p_Label, p_Rgba, c_Flags);
         ImGui::PopStyleVar();
         // The row keeps its height whatever the swatch did to the cursor.
         ImGui::SetCursorScreenPos(ImVec2(s_Pos.x, s_Pos.y + s_Height));

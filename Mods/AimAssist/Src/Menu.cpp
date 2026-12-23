@@ -67,22 +67,18 @@ namespace Menu {
             );
         }
 
-        // Between Begin and End. The saved position can put the window past the edge: move it back in. One the user keeps on
-        // another monitor is left alone.
-        void KeepOnScreen(const ImGuiViewport& p_Viewport) {
-            const ImVec2 s_Pos = ImGui::GetWindowPos();
-            const ImVec2 s_Size = ImGui::GetWindowSize();
+        // Where the window goes so that all of it shows. One the user keeps on another monitor is left alone.
+        ImVec2 KeepOnScreen(const ImVec2& p_Pos, const ImVec2& p_Size, const ImGuiViewport& p_Viewport) {
             const ImVec2 s_Min = p_Viewport.WorkPos;
             const ImVec2 s_Max(s_Min.x + p_Viewport.WorkSize.x, s_Min.y + p_Viewport.WorkSize.y);
 
-            if (s_Pos.x < s_Min.x || s_Pos.y < s_Min.y || s_Pos.x >= s_Max.x || s_Pos.y >= s_Max.y) {
-                return;
+            if (p_Pos.x < s_Min.x || p_Pos.y < s_Min.y || p_Pos.x >= s_Max.x || p_Pos.y >= s_Max.y) {
+                return p_Pos;
             }
 
-            ImGui::SetWindowPos(ImVec2(
-                std::max(s_Min.x, std::min(s_Pos.x, s_Max.x - s_Size.x)),
-                std::max(s_Min.y, std::min(s_Pos.y, s_Max.y - s_Size.y))
-            ));
+            return ImVec2(
+                std::max(s_Min.x, std::min(p_Pos.x, s_Max.x - p_Size.x)), std::max(s_Min.y, std::min(p_Pos.y, s_Max.y - p_Size.y))
+            );
         }
 
         // One frame of the open menu: the model's values through the painter's controls.
@@ -194,6 +190,10 @@ namespace Menu {
             s_List->AddRectFilled(
                 ImVec2(s_First.x, s_HighlightY), ImVec2(s_First.x + s_ItemWidth, s_HighlightY + s_ItemHeight),
                 m_Painter.Accent(1.f), s_Rounding
+            );
+            s_List->AddRect(
+                ImVec2(s_First.x, s_HighlightY), ImVec2(s_First.x + s_ItemWidth, s_HighlightY + s_ItemHeight),
+                Painter::White(c_OutlineAlpha), s_Rounding
             );
 
             for (int i = 0; i < c_TabCount; ++i) {
@@ -482,6 +482,13 @@ namespace Menu {
                     ImVec2(s_X + m_Em * 0.25f, s_TextY + m_Em * 0.55f), m_Em * 0.22f,
                     p_On ? m_Painter.Accent(1.f) : Painter::White(0.25f)
                 );
+
+                if (p_On) {
+                    s_List->AddCircle(
+                        ImVec2(s_X + m_Em * 0.25f, s_TextY + m_Em * 0.55f), m_Em * 0.22f, Painter::White(c_OutlineAlpha)
+                    );
+                }
+
                 s_X += m_Em * 0.75f;
                 s_DrawPart(p_Text, Painter::White(p_On ? 0.9f : 0.5f));
             };
@@ -518,7 +525,9 @@ namespace Menu {
         p_State.m_Content = Approach(p_State.m_Content, 1.f, s_Step / c_ContentSeconds);
         p_State.m_TabPosition += (s_TabTarget - p_State.m_TabPosition) * (1.f - std::exp(-c_HighlightSpeed * s_Step));
 
-        if (!p_State.m_ScaleHeld) {
+        const bool s_Rescaled = !p_State.m_ScaleHeld && p_State.m_AppliedScale != p_Model.m_Scale.m_Value;
+
+        if (s_Rescaled) {
             p_State.m_AppliedScale = p_Model.m_Scale.m_Value;
         }
 
@@ -569,10 +578,16 @@ namespace Menu {
         constexpr int c_StyleVarCount = 9;
 
         ImGui::SetNextWindowPos(s_Viewport->GetCenter(), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
-        ImGui::SetNextWindowSize(ImVec2(
+        const ImVec2 s_Size(
             std::round(std::min(s_Em * c_Width, s_Viewport->WorkSize.x)),
             std::round(std::min(s_Em * c_Height, s_Viewport->WorkSize.y))
-        ));
+        );
+        ImGui::SetNextWindowSize(s_Size);
+
+        // The window grows with the UI scale. Moved before Begin, so it never reaches past the edge.
+        if (s_Rescaled && p_State.m_PlacedOnScreen) {
+            ImGui::SetNextWindowPos(KeepOnScreen(p_State.m_Position, s_Size, *s_Viewport));
+        }
 
         // Only for the window itself: the sidebar reaches its edges.
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.f, 0.f));
@@ -588,8 +603,10 @@ namespace Menu {
 
         if (!p_State.m_PlacedOnScreen) {
             p_State.m_PlacedOnScreen = true;
-            KeepOnScreen(*s_Viewport);
+            ImGui::SetWindowPos(KeepOnScreen(ImGui::GetWindowPos(), s_Size, *s_Viewport));
         }
+
+        p_State.m_Position = ImGui::GetWindowPos();
 
         p_State.m_Detached = ImGui::GetWindowViewport() != s_Viewport;
 

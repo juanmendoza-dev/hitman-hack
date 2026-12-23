@@ -128,6 +128,7 @@ namespace Menu {
         float m_Open = 0.f; // 0 to 1 since the menu opened
         float m_Content = 0.f; // 0 to 1 since the tab changed
         float m_TabPosition = 0.f; // of the highlight, in tabs
+        ImVec2 m_Position; // of the window, last frame
         float m_AppliedScale = 1.f; // follows the slider on release, so it doesn't move under the mouse
         bool m_ScaleHeld = false;
         bool m_PlacedOnScreen = false; // done once per launch, so the window can still be dragged anywhere

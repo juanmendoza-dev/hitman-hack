@@ -5,6 +5,9 @@
 // The menu's own drawn controls. Only imgui.h, so tools/menu-preview compiles the same file. Every control sits on a real
 // ImGui item: IDs, active state, keyboard navigation, BeginDisabled and item tooltips work as with the stock widgets.
 namespace Menu {
+    // Around everything filled with the accent, so a very dark accent still stands out from the window.
+    constexpr float c_OutlineAlpha = 0.16f;
+
     struct Fonts {
         ImFont* m_Regular = nullptr;
         ImFont* m_Medium = nullptr;

@@ -156,6 +156,9 @@ class Builder:
     def build_bench(self, folder: Path):
         self.build_stand_in(folder, TOOLS / "perf/stand_in_sdk.cpp")
 
+    def build_scenarios(self, folder: Path):
+        self.build_stand_in(folder, TOOLS / "lab/scenarios.cpp")
+
     # ---- Programs that compile parts of the mod into themselves ----
 
     def build_test(self, folder: Path, standard: str, sources: list, includes: list, libraries: list = []):

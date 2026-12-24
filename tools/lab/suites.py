@@ -136,6 +136,14 @@ def run_suite(suite: Suite, folder: Path, logs: Path) -> Result:
 
 SPIN_CREATE = {"late": 5, "early": 5, "early-fails": 3, "inner-fails": 3, "reload": 4, "bad-pattern": 2, "wrong-build": 1}
 
+# scenarios.cpp: name -> checks
+SCENARIOS = {
+    "first-press": 6, "moving-target": 2, "frame-rates": 4, "hand-on-mouse": 4, "target-dies": 6, "target-dies-no-switch": 5,
+    "dead-skipped": 2, "no-target": 3, "head-read-fails": 8, "pause": 7, "level-change": 7, "panic-key": 5, "menu-opens": 6,
+    "no-camera": 9, "stored-gain": 5, "stored-gain-wrong": 5, "stored-gain-old-build": 5, "stored-gain-garbage": 5,
+    "scope-zoom": 3, "boxes": 7, "esp-pause": 4, "skeletons": 9, "tracers": 8,
+}
+
 # Patterns that are known not to match 3.300.1.0 as they should, see docs/version-check.md. The mod uses none of them.
 KNOWN_MISSING = {"ZWorldInventory_DestroyItem"}
 KNOWN_AMBIGUOUS = {"ActiveGrid": 2, "BoolConditionListenerManager": 2, "AgentsStore": 2}
@@ -156,4 +164,6 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path) -> li
               Patterns(exe_sha, KNOWN_MISSING, KNOWN_AMBIGUOUS), 120, needs_exe=True),
         Suite("dll-faults", "bench", ["bench.exe", "AimAssist.dll", "300", "100", "faults"], 1,
               Counts(r"faults caught inside bone reads: (\d+)")),
+        *[Suite(f"scene-{name}", "scenarios", ["bench.exe", "AimAssist.dll", name], checks, PassLines("ALL PASSED"))
+          for name, checks in SCENARIOS.items()],
     ]

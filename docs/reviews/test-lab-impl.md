@@ -20,8 +20,15 @@ Spec: `docs/specs/test-lab.md`.
 file. The untouched source has to pass first, a bug that doesn't compile doesn't count, and the bug's text has to be in the
 file exactly once.
 
-With the existing suites 18 of 20 are caught. Missed: the aim angle's sign flipped, and dead NPCs not skipped. No existing suite
-looks at what the aimbot or the boxes do.
+Before the scenarios, 18 of 20 were caught. Missed: the aim angle's sign flipped, and dead NPCs not skipped. No suite looked at
+what the aimbot or the boxes do.
+
+## Scenarios
+
+`tools/lab/scenarios.cpp`: 23 small scenes played through the real `AimAssist.dll`, each in its own process. The NPCs, the
+camera and the ini are made up; the camera turns by the numbers in `docs/logs/2026-12-16-nudge-test-ZHMModLoader.log` (0.06445 and
+0.05816 degrees per unit, seen two frames later). The checks look at where the crosshair ends up, what input the game gets,
+which lines are drawn and what is in the ini. The DLL runs on a fake clock, so a run is the same every time and takes no time.
 
 ## Baseline, 2026-12-24
 

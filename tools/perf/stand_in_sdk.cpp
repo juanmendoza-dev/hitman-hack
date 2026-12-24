@@ -577,6 +577,29 @@ LONG WINAPI PrintCrash(EXCEPTION_POINTERS* p_Info) {
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+// The build check reads the exe's timestamp: makes this process look like 3.300.1.0.
+void FakeGameBuild() {
+    auto* s_Base = reinterpret_cast<uint8_t*>(GetModuleHandleA(nullptr));
+    auto* s_Timestamp = reinterpret_cast<uint32_t*>(s_Base + *reinterpret_cast<int32_t*>(s_Base + 0x3C) + 8);
+    DWORD s_Old;
+    VirtualProtect(s_Timestamp, 4, PAGE_READWRITE, &s_Old);
+    *s_Timestamp = 0x6B128685;
+    VirtualProtect(s_Timestamp, 4, s_Old, &s_Old);
+}
+
+// p_BeforeStart runs once the DLL is loaded, before any of the mod's own start code.
+bool StartMod(const char* p_Path, void (*p_BeforeStart)(HMODULE) = nullptr) {
+    HMODULE s_Mod = LoadLibraryA(p_Path);
+    if (!s_Mod) { printf("mod not loaded: %lu\n", GetLastError()); return false; }
+    if (p_BeforeStart) p_BeforeStart(s_Mod);
+    auto* s_Plugin = reinterpret_cast<GetPluginInterface_t>(GetProcAddress(s_Mod, "GetPluginInterface"))();
+    g_Mod = static_cast<AimAssist*>(s_Plugin);
+    s_Plugin->Init();
+    s_Plugin->OnEngineInitialized();
+    if (!g_Mod->m_Bones.IsRightBuild() || g_Mod->m_EspMaxDistance != 60.f) { printf("wrong header for this DLL\n"); return false; }
+    return true;
+}
+
 // bench.exe <AimAssist.dll> [npcs] [frames] [timing | faults]
 extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     const int s_Count = argc > 2 ? std::atoi(argv[2]) : 300;
@@ -586,25 +609,12 @@ extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     SetUnhandledExceptionFilter(&PrintCrash);
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
 
-    // The build check reads the exe's timestamp.
-    auto* s_Base = reinterpret_cast<uint8_t*>(GetModuleHandleA(nullptr));
-    auto* s_Timestamp = reinterpret_cast<uint32_t*>(s_Base + *reinterpret_cast<int32_t*>(s_Base + 0x3C) + 8);
-    DWORD s_Old;
-    VirtualProtect(s_Timestamp, 4, PAGE_READWRITE, &s_Old);
-    *s_Timestamp = 0x6B128685;
-    VirtualProtect(s_Timestamp, 4, s_Old, &s_Old);
-
+    FakeGameBuild();
     SetUpInterfaces();
     MakeWorld(s_Count);
     PlaceCamera();
 
-    HMODULE s_Mod = LoadLibraryA(argv[1]);
-    if (!s_Mod) { printf("mod not loaded: %lu\n", GetLastError()); return 1; }
-    auto* s_Plugin = reinterpret_cast<GetPluginInterface_t>(GetProcAddress(s_Mod, "GetPluginInterface"))();
-    g_Mod = static_cast<AimAssist*>(s_Plugin);
-    s_Plugin->Init();
-    s_Plugin->OnEngineInitialized();
-    if (!g_Mod->m_Bones.IsRightBuild() || g_Mod->m_EspMaxDistance != 60.f) { printf("wrong header for this DLL\n"); return 1; }
+    if (!StartMod(argv[1])) return 1;
 
     if (g_Faults) {
         g_Mod->m_EspEnabled = true;

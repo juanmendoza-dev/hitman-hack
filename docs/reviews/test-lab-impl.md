@@ -9,7 +9,7 @@ Spec: `docs/specs/test-lab.md`.
 - **What passes:** everything, on the current menu build (`2578b493`): 38 tests and a speed comparison.
 - **What fails:** nothing. No bug was found in the mod. Two of the older tests sometimes failed on a busy PC for no reason; both
   are fixed.
-- **Does it notice bugs?** 47 bugs were put into copies of the mod, one at a time. All 47 were noticed.
+- **Does it notice bugs?** 51 bugs were put into copies of the mod, one at a time. All 51 were noticed.
 - **Speed:** the new menu build costs the same per frame as the build in the game folder. The menu itself was closed.
 - **What it can't check:** the real game. The people, camera and mouse are made up, so a wrong idea of how the game behaves is
   wrong in the test too. It also can't judge how things look or feel. Green means "worth trying in the game", not "works".
@@ -28,7 +28,7 @@ Spec: `docs/specs/test-lab.md`.
 
 ## Result, 2026-12-24
 
-`menu` `2578b493`, tests at `3246c7f3`: ALL 39 PASSED, exit code 0, 88 s.
+`menu` `2578b493`, tests at `e701b5ac`: ALL 39 PASSED, exit code 0, 90 s.
 
 | Suite | Result | Checks |
 |---|---|---|
@@ -40,7 +40,7 @@ Spec: `docs/specs/test-lab.md`.
 | menu | pass | 126703 |
 | patterns | pass, 4 known exceptions | 267 |
 | dll-faults (memory that vanishes while it is read) | pass | 1 |
-| 23 scenes, aimbot and ESP | pass | 2 to 9 each, 125 in all |
+| 23 scenes, aimbot and ESP | pass | 2 to 10 each, 128 in all |
 | benchmark | pass, no warning | 14 timings |
 
 ## Planted bugs
@@ -50,13 +50,14 @@ file. About 4 minutes. The untouched source has to pass first, a bug that doesn'
 to be in the file exactly once.
 
 Before the scenes existed, 18 of 20 were caught: a flipped aim angle and dead NPCs not being skipped went unnoticed. Now it is
-47 of 47, and every scene has been turned red by at least one.
+51 of 51, and every scene has been turned red by at least one.
 
 | Planted bug | File | Turned red |
 |---|---|---|
 | null check on an NPC's bone data dropped | BoneRead.cpp | headbone |
 | bone count read at the wrong offset | BoneRead.cpp | headbone, dll-faults, 21 of 23 scenes |
 | pose read while the game is writing it | BoneRead.cpp | headbone |
+| memory that vanishes during a skeleton read isn't caught | BoneRead.cpp | dll-faults |
 | old skeletons never dropped | SkeletonEsp.cpp | headbone, scene skeletons |
 | a sign flipped in the turned rotation | SpinPose.h | spin-pose, spin-hook |
 | a looped bone table never ends | SpinPose.h | spin-pose |
@@ -71,7 +72,7 @@ Before the scenes existed, 18 of 20 were caught: a flipped aim angle and dead NP
 | a click held back fires after the lock ends | RecoilMath.h | recoil |
 | bullet direction hooked at the wrong address | Recoil.cpp | recoil |
 | a shot can read half of a new head and half of the old one | Recoil.cpp | recoil |
-| tracers to NPCs behind the camera go to the top | TracerMath.h | tracers |
+| tracers to NPCs behind the camera go to the top | TracerMath.h | tracers, scene tracers |
 | the range slider changes the FOV | Menu.cpp | menu |
 | sign flipped in the aim angle | AimAssist.cpp | 19 of 23 scenes |
 | dead NPCs not skipped | AimAssist.cpp | 6 of 23 scenes |
@@ -79,6 +80,9 @@ Before the scenes existed, 18 of 20 were caught: a flipped aim angle and dead NP
 | the last turn stays published after a kill | AimAssist.cpp | scene target-dies |
 | auto switch off is ignored | AimAssist.cpp | scene target-dies-no-switch |
 | the squared distance is compared with the plain range | AimAssist.cpp | dll-faults, 23 of 23 scenes |
+| the FOV is taken as the half angle twice over | AimAssist.cpp | scene no-target |
+| the aimbot's range setting isn't used | AimAssist.cpp | scene no-target |
+| a turn expires before the next frame at 30 fps | AimAssist.cpp | scene frame-rates |
 | aims behind a moving target, not ahead | AimAssist.cpp | scene moving-target |
 | a hard lock adds the user's mouse to its turn | AimAssist.cpp | scene hand-on-mouse |
 | letting go of the button doesn't end the press | AimAssist.cpp | 5 of 23 scenes |
@@ -102,12 +106,11 @@ Before the scenes existed, 18 of 20 were caught: a flipped aim angle and dead NP
 | boxes stay on a loading screen | AimAssist.cpp | scene esp-pause |
 | a skeleton line starts at the wrong arm | AimAssist.cpp | scene skeletons |
 
-- `frame-rates` was only turned red by broad bugs, none that depends on the frame rate. `dll-faults` neither by a missing fault
-  handler. Those two are proven less than the rest.
 - `patterns` has no planted bug, because it reads the SDK and the exe, not the mod. `test_lab.py` checks that a new miss fails.
-- Three bugs were replaced along the way. Two changed nothing you could notice: one of two range checks (the mod checks twice),
-  and a flag that only picks a text. The third, one failed head read moving the aim, showed that a scene checked too little; the
-  scene was made stricter.
+- Some scenes were too easy at first, and bugs in their own subject got past them: one failed head read moving the aim, a tracer to
+  someone behind and above, a cone twice as wide. Those scenes are stricter now.
+- Two bugs were replaced because they changed nothing you could notice: a flag that only picks a text, and one of the mod's two
+  range checks. The range is broken where the setting is read instead, which gets past both.
 
 ## Scenarios
 
@@ -135,6 +138,8 @@ flagged, the others quiet.
 - **`tools/perf` changed:** the two fixes listed under the baseline, and its start-up code is shared with the scenes.
 - **The lab's own DLL isn't byte-identical** to the one `build-aim.bat` makes. Same source and flags, other file paths.
 - **The benchmark warns from 2 us.** At 0.5 us it warned about differences that came and went between runs.
+- **At most three compilers at once.** Without the limit the planted bug run left 1 GB of memory free, and an earlier run was
+  stopped for it. With it at least 9 GB stayed free (12 GB in `run.bat`), and it takes as long.
 - **Two lab runs at once don't work:** they share `tools/lab/out/run`, which is emptied at every start.
 
 ## Mod bugs found

@@ -3,6 +3,7 @@
 The SDK worktree is only read. Everything in a run comes from the same copy, so a stand-in that reads the mod's private
 fields through AimAssist.h always sits next to a DLL built from that same header.
 """
+import os
 import re
 import shutil
 import subprocess
@@ -33,10 +34,12 @@ def git(folder: Path, *arguments: str) -> str:
 def compiler_environment() -> dict[str, str]:
     if not Path(VCVARS).exists():
         raise Missing("no Visual Studio compiler")
-    output = subprocess.run(f'cmd /d /s /c ""{VCVARS}" >nul 2>nul && set"', capture_output=True, text=True).stdout
-    environment = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    result = subprocess.run(f'cmd /d /s /c ""{VCVARS}" && set"', capture_output=True, text=True, errors="replace")
+    environment = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     if not shutil.which("cl.exe", path=environment.get("Path", environment.get("PATH", ""))):
-        raise Missing("no Visual Studio compiler")
+        said = " ".join((result.stdout[:2000] if result.returncode else "").split()[-40:] + result.stderr.split()[-40:])
+        raise Missing(f"compiler setup failed (exit {result.returncode}, PATH {len(os.environ.get('PATH', ''))} "
+                      f"characters): {said.replace('|', ' ')}")
     return environment
 
 

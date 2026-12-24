@@ -417,11 +417,15 @@ namespace {
     }
 
     void NoTarget() {
-        Npc& s_Aside = Add(Spot(40.f, 12.f));
-        Add(Spot(3.f, 80.f));
+        Npc& s_Aside = Add(Spot(22.f, 12.f)); // the cone is 15 degrees to each side
+        Npc& s_Far = Add(Spot(3.f, 80.f));
         TickAimbot();
         g_AimHeld = true;
-        ExpectNoAimbot("one NPC outside the cone, one out of range: nothing happens");
+        MoveTo(s_Far, Spot(180.f, 80.f));
+        ExpectNoAimbot("an NPC outside the cone: nothing happens");
+        MoveTo(s_Aside, Spot(180.f, 12.f));
+        MoveTo(s_Far, Spot(3.f, 80.f));
+        ExpectNoAimbot("one straight ahead but out of range: nothing happens");
         MoveTo(s_Aside, Spot(8.f, 12.f));
         Run(1.5f);
         ExpectOn(Head(s_Aside), "the same press locks when he walks into the cone");
@@ -674,14 +678,15 @@ namespace {
         Expect(s_Ahead.size() == 5 && Dist(s_Ahead[4].b, s_Npc.m_World.Trans) < 0.001f, "ahead: ends at his feet");
         const SVector2 s_Start = s_Ahead.size() == 5 ? Pixel(s_Ahead[4].a) : SVector2 {};
         Expect(std::fabs(s_Start.x - c_Width / 2) < 2.f && s_Start.y > c_Height * 0.98f, "starts at the bottom middle");
-        for (const float s_Side : { 90.f, -90.f, 150.f, -150.f }) {
-            MoveTo(s_Npc, Spot(s_Side, 10.f));
+        // 6 m up: above the camera, where "up" and "behind" pull the line to different halves of the screen.
+        for (const auto& [s_Side, s_Height] : { std::pair { 90.f, 0.f }, { -90.f, 0.f }, { 150.f, 0.f }, { -150.f, 0.f }, { 150.f, 6.f }, { -150.f, 6.f } }) {
+            MoveTo(s_Npc, Spot(s_Side, 10.f) + SVector3(0.f, 0.f, s_Height));
             Frame();
             const auto s_Lines = Lines();
             const SVector2 s_End = s_Lines.size() == 1 ? Pixel(s_Lines[0].b) : SVector2 { -1.f, -1.f };
             const bool s_OwnSide = s_Side > 0.f ? s_End.x >= 0.f && s_End.x < c_Width / 2 : s_End.x > c_Width / 2;
-            Expect(s_OwnSide && s_End.y > c_Height / 2, "%.0f deg to the %s: ends on his side, lower half", std::fabs(s_Side),
-                s_Side > 0.f ? "left" : "right");
+            Expect(s_OwnSide && s_End.y > c_Height / 2, "%.0f deg to the %s, %.0f m up: ends on his side, lower half", std::fabs(s_Side),
+                s_Side > 0.f ? "left" : "right", s_Height);
         }
         Kill(s_Npc);
         Frame();

@@ -139,9 +139,9 @@ SPIN_CREATE = {"late": 5, "early": 5, "early-fails": 3, "inner-fails": 3, "reloa
 # scenarios.cpp: name -> checks
 SCENARIOS = {
     "first-press": 6, "moving-target": 2, "frame-rates": 4, "hand-on-mouse": 4, "target-dies": 6, "target-dies-no-switch": 5,
-    "dead-skipped": 2, "no-target": 3, "head-read-fails": 8, "pause": 7, "level-change": 7, "panic-key": 5, "menu-opens": 6,
+    "dead-skipped": 2, "no-target": 4, "head-read-fails": 8, "pause": 7, "level-change": 7, "panic-key": 5, "menu-opens": 6,
     "no-camera": 9, "stored-gain": 5, "stored-gain-wrong": 5, "stored-gain-old-build": 5, "stored-gain-garbage": 5,
-    "scope-zoom": 3, "boxes": 7, "esp-pause": 4, "skeletons": 9, "tracers": 8,
+    "scope-zoom": 3, "boxes": 7, "esp-pause": 4, "skeletons": 9, "tracers": 10,
 }
 
 # Patterns that are known not to match 3.300.1.0 as they should, see docs/version-check.md. The mod uses none of them.

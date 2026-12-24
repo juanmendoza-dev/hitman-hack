@@ -20,6 +20,10 @@ Ground rules, never break them:
 They left this running. Don't wait for answers: take the sensible default, note it in the report and keep going. If
 one stage is blocked, finish the others. Only the ground rules are a reason to stop.
 
+The spec is approved. Skip brainstorming, design approval and plan approval, and don't ask how to execute or finish.
+Start with stage 1. You may delete files and folders you created yourself in the lab's ignored output folder or in temp.
+Nothing else.
+
 ## Read first
 
 - `docs/specs/test-lab.md` and `PROJECT.md` (latest entries) in `C:\Users\superCookie\Desktop\hitman hacks`.
@@ -60,8 +64,13 @@ Do the five stages of the spec in order, each committed and pushed before the ne
   `tools/menu-preview/out/menu_preview.exe` open: build the lab's copy elsewhere.
 - **Game code:** `MapImage` copies sections and runs no entry point, so only functions needing no startup state can
   run. Don't try to boot the game. Never commit the exe or anything extracted from it.
+- **DLL and header must match.** `stand_in_sdk.cpp` reads the mod's private fields through `AimAssist.h`. Build
+  `AimAssist.dll` from the commit under test before any stand-in suite; never reuse what is already in `_build`. For
+  benchmarks, pair each DLL with the `Src` of its own commit. If a match can't be shown, the result is FAIL or SKIP.
 - **Planted bugs:** edit temporary copies of the source, never the worktree. Pick realistic ones (a dropped null
-  check, a flipped sign in the aim angle, dead NPCs not skipped, a wrong offset).
+  check, a flipped sign in the aim angle, dead NPCs not skipped, a wrong offset). After stage 4, plant bugs against the
+  scenario tests too, with a DLL built from a temporary copy of the source. A scenario test that no planted bug can turn
+  red doesn't count as coverage.
 - **Scenario tests** assert on behaviour (where the camera ends up, what is drawn, what is written), not on internal
   names where you can avoid it. The logs in `docs/logs` are real data.
 - **Benchmarks:** timing noise warns, it doesn't fail.

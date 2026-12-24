@@ -66,6 +66,8 @@ BUGS = [
     Bug("recoil-late-click", "a click held back fires after the lock ends", "RecoilMath.h",
         "return TriggerAction::Cancel;", "return TriggerAction::Pass;"),
     Bug("recoil-offset", "bullet direction hooked at the wrong address", "Recoil.cpp", "c_DirectionRva = 0x7077E0;", "c_DirectionRva = 0x7077F0;"),
+    Bug("recoil-torn", "a shot can read half of a new head and half of the old one", "Recoil.cpp",
+        "if (s_Before % 2 == 0 && s_Before == m_Sequence.load(std::memory_order_relaxed)) {", "if (true) {"),
     Bug("tracer-behind", "tracers to NPCs behind the camera go to the top", "TracerMath.h",
         "p_Forward > 0.f ? p_Up : std::min(p_Up, -std::fabs(p_Height))", "p_Up"),
     Bug("menu-wrong-value", "the range slider changes the FOV", "Menu.cpp", '"Range##aimbot", m.m_AimRange,', '"Range##aimbot", m.m_AimFov,'),

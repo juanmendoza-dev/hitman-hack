@@ -213,7 +213,7 @@ namespace {
                 if (std::fabs(o[0] - o[1]) > 1e-5f && o[1] < 0.9999f) ++s_Torn;
             }
         });
-        for (int i = 0; i < 300000; ++i) { const float v = 5.f + i % 97; Lock(true, { v, v, 0 }); }
+        for (int i = 0; i < 300000 || s_Shots <= 1000; ++i) { const float v = 5.f + i % 97; Lock(true, { v, v, 0 }); }
         s_Stop = true;
         for (auto& t : s_Threads) t.join();
         Check(s_Torn == 0 && s_Shots > 1000, "4 threads shooting while the head is published: never half a head");

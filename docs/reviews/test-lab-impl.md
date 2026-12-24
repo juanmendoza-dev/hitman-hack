@@ -2,6 +2,18 @@
 
 Spec: `docs/specs/test-lab.md`.
 
+## Summary
+
+- **What it does:** run `tools\lab\run.bat` in a terminal (a double-click closes the window at the end). After about 90 seconds it
+  says whether the mod still passes its tests, without the game.
+- **What passes:** everything, on the current menu build (`2578b493`): 38 tests and a speed comparison.
+- **What fails:** nothing. No bug was found in the mod. Two of the older tests sometimes failed on a busy PC for no reason; both
+  are fixed.
+- **Does it notice bugs?** 47 bugs were put into copies of the mod, one at a time. All 47 were noticed.
+- **Speed:** the new menu build costs the same per frame as the build in the game folder. The menu itself was closed.
+- **What it can't check:** the real game. The people, camera and mouse are made up, so a wrong idea of how the game behaves is
+  wrong in the test too. It also can't judge how things look or feel. Green means "worth trying in the game", not "works".
+
 ## Running it
 
 `tools\lab\run.bat` builds the mod and every test program, runs them and prints one table. About 90 s. Exit code 0 all passed,
@@ -14,14 +26,88 @@ Spec: `docs/specs/test-lab.md`.
   A crash, a hang (60 s) or a build error is a FAIL. A missing or different exe, or an SDK that was never built, is a SKIP.
 - The pattern check's report is read, not its exit code. The four known patterns are listed in `suites.py`; anything else fails.
 
+## Result, 2026-12-24
+
+`menu` `2578b493`, tests at `3246c7f3`: ALL 39 PASSED, exit code 0, 88 s.
+
+| Suite | Result | Checks |
+|---|---|---|
+| headbone (reading the head and skeleton) | pass | 318 |
+| spin-pose, spin-hook | pass | 68, 43 |
+| spin create: late, early, early-fails, inner-fails, reload, bad-pattern, wrong-build | pass | 5, 5, 3, 3, 4, 2, 1 |
+| recoil | pass | 63 |
+| tracers | pass | 9 |
+| menu | pass | 126703 |
+| patterns | pass, 4 known exceptions | 267 |
+| dll-faults (memory that vanishes while it is read) | pass | 1 |
+| 23 scenes, aimbot and ESP | pass | 2 to 9 each, 125 in all |
+| benchmark | pass, no warning | 14 timings |
+
 ## Planted bugs
 
 `python -I tools\lab\planted.py` puts one bug at a time into a copy of the mod's source and runs the suites that contain that
-file. The untouched source has to pass first, a bug that doesn't compile doesn't count, and the bug's text has to be in the
-file exactly once.
+file. About 4 minutes. The untouched source has to pass first, a bug that doesn't compile doesn't count, and the bug's text has
+to be in the file exactly once.
 
-Before the scenarios, 18 of 20 were caught. Missed: the aim angle's sign flipped, and dead NPCs not skipped. No suite looked at
-what the aimbot or the boxes do.
+Before the scenes existed, 18 of 20 were caught: a flipped aim angle and dead NPCs not being skipped went unnoticed. Now it is
+47 of 47, and every scene has been turned red by at least one.
+
+| Planted bug | File | Turned red |
+|---|---|---|
+| null check on an NPC's bone data dropped | BoneRead.cpp | headbone |
+| bone count read at the wrong offset | BoneRead.cpp | headbone, dll-faults, 21 of 23 scenes |
+| pose read while the game is writing it | BoneRead.cpp | headbone |
+| old skeletons never dropped | SkeletonEsp.cpp | headbone, scene skeletons |
+| a sign flipped in the turned rotation | SpinPose.h | spin-pose, spin-hook |
+| a looped bone table never ends | SpinPose.h | spin-pose |
+| 47's body read at the wrong offset | Spin.cpp | spin-hook |
+| hooks created on the first tick, not at mod load (the MinHook failure of 2026-12-21) | Spin.cpp | spin-early, spin-inner-fails |
+| the box stays locked after a MinHook failure | Spin.cpp | spin-late, spin-early-fails |
+| the first hook stays when the second fails | Spin.cpp | spin-inner-fails |
+| only the first pattern has to be found | Spin.cpp | spin-bad-pattern |
+| the box works on an unknown game build | Spin.cpp | spin-wrong-build |
+| hooks stay on when the mod unloads | Spin.cpp | spin-hook, spin-reload |
+| the kick goes down instead of up | RecoilMath.h | recoil |
+| a click held back fires after the lock ends | RecoilMath.h | recoil |
+| bullet direction hooked at the wrong address | Recoil.cpp | recoil |
+| a shot can read half of a new head and half of the old one | Recoil.cpp | recoil |
+| tracers to NPCs behind the camera go to the top | TracerMath.h | tracers |
+| the range slider changes the FOV | Menu.cpp | menu |
+| sign flipped in the aim angle | AimAssist.cpp | 19 of 23 scenes |
+| dead NPCs not skipped | AimAssist.cpp | 6 of 23 scenes |
+| the lock stays on a dead target | AimAssist.cpp | scenes target-dies, target-dies-no-switch |
+| the last turn stays published after a kill | AimAssist.cpp | scene target-dies |
+| auto switch off is ignored | AimAssist.cpp | scene target-dies-no-switch |
+| the squared distance is compared with the plain range | AimAssist.cpp | dll-faults, 23 of 23 scenes |
+| aims behind a moving target, not ahead | AimAssist.cpp | scene moving-target |
+| a hard lock adds the user's mouse to its turn | AimAssist.cpp | scene hand-on-mouse |
+| letting go of the button doesn't end the press | AimAssist.cpp | 5 of 23 scenes |
+| the lock goes on after a pause | AimAssist.cpp | scene pause |
+| a published turn never expires | AimAssist.cpp | scene pause |
+| closing the menu with the button held counts as a press | AimAssist.cpp | scene menu-opens |
+| a scene change doesn't end the lock | AimAssist.cpp | scene level-change |
+| the panic key stops the lock but leaves the aimbot on | AimAssist.cpp | scene panic-key |
+| null check on the camera dropped | AimAssist.cpp | scene no-camera |
+| null check on the player dropped | AimAssist.cpp | scene no-camera |
+| aims at the feet when the head can't be read | AimAssist.cpp | scene head-read-fails |
+| one failed head read moves the aim at once | AimAssist.cpp | scene head-read-fails |
+| the aim jumps between head and fallback | AimAssist.cpp | scene head-read-fails |
+| the measured gain is never written | AimAssist.cpp | scenes first-press, stored-gain-wrong, stored-gain-old-build, stored-gain-garbage |
+| the stored gain's look names are swapped, so it's never used | AimAssist.cpp | scenes stored-gain, stored-gain-wrong, scope-zoom |
+| a gain from another game build is used | AimAssist.cpp | scene stored-gain-old-build |
+| the bounds check lets NaN through | AimAssist.cpp | scene stored-gain-garbage |
+| turning the wrong way isn't noticed | AimAssist.cpp | scene stored-gain-wrong |
+| a gain measured at another zoom is used | AimAssist.cpp | scene scope-zoom |
+| boxes are 1.08 m high, not 1.8 | AimAssist.cpp | scenes no-camera, boxes, esp-pause |
+| boxes stay on a loading screen | AimAssist.cpp | scene esp-pause |
+| a skeleton line starts at the wrong arm | AimAssist.cpp | scene skeletons |
+
+- `frame-rates` was only turned red by broad bugs, none that depends on the frame rate. `dll-faults` neither by a missing fault
+  handler. Those two are proven less than the rest.
+- `patterns` has no planted bug, because it reads the SDK and the exe, not the mod. `test_lab.py` checks that a new miss fails.
+- Three bugs were replaced along the way. Two changed nothing you could notice: one of two range checks (the mod checks twice),
+  and a flag that only picks a text. The third, one failed head read moving the aim, showed that a scene checked too little; the
+  scene was made stricter.
 
 ## Scenarios
 
@@ -40,6 +126,35 @@ building, crashing, or losing the target is a FAIL.
 
 Checked with a slowed copy (the actor type looked up by name for every NPC): 14 us more in the six scenes that use it, all six
 flagged, the others quiet.
+
+## Decisions
+
+- **Older tests changed.** `tools/recoil` and `tools/spin` each had a threaded check that also failed when the other threads hadn't
+  got a turn yet. They now wait for real work first. The recoil one failed in about 6% of loops under load and then in none of
+  6400; the spin one in 12 of 60 runs and then in none of 120. In every failure looked at, the bad count was 0.
+- **`tools/perf` changed:** the two fixes listed under the baseline, and its start-up code is shared with the scenes.
+- **The lab's own DLL isn't byte-identical** to the one `build-aim.bat` makes. Same source and flags, other file paths.
+- **The benchmark warns from 2 us.** At 0.5 us it warned about differences that came and went between runs.
+- **Two lab runs at once don't work:** they share `tools/lab/out/run`, which is emptied at every start.
+
+## Mod bugs found
+
+None. The mod behaved as its specs say in every scene.
+
+## Self-check
+
+- **Null checks and loop bounds:** the scenes check a line count before reading a line, and stop at the drawn count. An unknown
+  scene name, a DLL that doesn't load or a clock that can't be replaced fails the run. The two waiting loops in the recoil and spin
+  tests end when the work is done; if it never is, the lab stops them after 60 s and calls it a FAIL.
+- **Files within scope:** only `tools/`, `docs/`, `.gitignore` and `PROJECT.md`. The mod's worktree is clean and still on `menu`.
+  Nothing was installed and the game wasn't started.
+- **No game files committed:** only source and text files. Builds, logs and copies are in `tools/lab/out`, ignored by git.
+- **Not reviewed by anyone else,** as agreed for this task.
+- **Untested:**
+  - Recoil control together with the aimbot. Recoil runs on the game's own code in its own test, but no scene has a gun firing.
+  - Spin and look down inside the DLL, and the menu's buttons changing real settings.
+  - Real mouse handling, other sensitivities, controllers, and other game builds.
+  - The real SDK: it is a stand-in here, so its drawing and settings file aren't tested.
 
 ## Baseline, 2026-12-24
 

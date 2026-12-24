@@ -142,6 +142,27 @@ flagged, the others quiet.
   stopped for it. With it at least 9 GB stayed free (12 GB in `run.bat`), and it takes as long.
 - **Two lab runs at once don't work:** they share `tools/lab/out/run`, which is emptied at every start.
 
+## No compiler found, 2026-12-24
+
+At 16:07 a run from the user's PowerShell window skipped all 38 suites with "no Visual Studio compiler". A run from a new window
+at 16:12 passed, before anything was fixed.
+
+- **The flaw:** Visual Studio's setup script (`vcvars64.bat`) got everything the terminal had set. Three leftovers each made the lab
+  miss the compiler:
+
+| In the terminal | What happened |
+|---|---|
+| both a `PATH` and a `Path`, in that order | setup worked, but the lab read the old one; about 1.5 s |
+| a PATH of about 7000 to 8100 characters | "The input line is too long", exit 255; 0.1 to 0.8 s |
+| `VSINSTALLDIR` pointing to a wrong folder | exit 1; 1.1 s |
+
+- **Which one it was at 16:07 isn't known.** Nobody recorded what that window had set. The doubled PATH fits best: that run spent
+  about 1.6 s in the setup.
+- **The fix:** the script gets only what Windows itself sets, and a short PATH. Same `cl.exe`, `INCLUDE` and `LIB` as before.
+- **Checked:** ALL 39 PASSED with all three leftovers set at once. `test_lab.py` covers the long PATH and `VSINSTALLDIR`; the doubled
+  PATH was checked by hand, because Python merges the two names when it starts a program.
+- When nothing can run, the console now says why.
+
 ## Mod bugs found
 
 None. The mod behaved as its specs say in every scene.

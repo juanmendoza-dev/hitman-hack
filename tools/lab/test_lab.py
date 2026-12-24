@@ -2,6 +2,10 @@
 
 Run: python -I tools/lab/test_lab.py
 """
+import contextlib
+import io
+import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -10,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import benchmark
+import build
 import lab
 from suites import FAIL, PASS, SKIP, PassLines, Patterns, Result, Suite, Summary, run_suite
 
@@ -96,6 +101,46 @@ class Verdict(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertNotIn("ALL", text)
         self.assertEqual(lab.verdict([])[1], 1)
+
+
+class Compiler(unittest.TestCase):
+    """The lab finds the compiler whatever the terminal it is started from has set."""
+
+    def check(self, **leftover):
+        with mock.patch.dict(os.environ, leftover):
+            environment = build.compiler_environment()
+        self.assertTrue(shutil.which("cl.exe", path=environment.get("Path", environment.get("PATH"))))
+        return environment
+
+    def long_path(self, length):
+        return (os.environ["PATH"] + r";C:\some\folder" * length)[:length]
+
+    def test_long_path(self):
+        self.check(PATH=self.long_path(7500))
+
+    def test_path_longer_than_a_command_line(self):
+        self.check(PATH=self.long_path(8050))
+
+    def test_leftover_visual_studio(self):
+        self.check(VSINSTALLDIR="C:\\nothing\\")
+
+    def test_leftover_compiler_options(self):
+        self.assertFalse("CL" in self.check(CL="/Od"))  # assertNotIn would print every variable, keys and all
+
+    def test_says_why(self):
+        with tempfile.TemporaryDirectory() as folder:
+            script = Path(folder) / "vcvars64.bat"
+            script.write_text("@echo [ERROR:setup] it broke 1>&2\n@exit /b 3\n")
+            with mock.patch("build.VCVARS", str(script)), self.assertRaisesRegex(build.Missing, r"exit 3.*it broke"):
+                build.compiler_environment()
+
+    def test_console_says_why_nothing_ran(self):
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, mock.patch("lab.OUT", Path(folder)), mock.patch("sys.argv", ["lab.py"]), \
+                mock.patch("lab.copy_source", return_value="mod"), contextlib.redirect_stdout(said), \
+                mock.patch("lab.compiler_environment", side_effect=build.Missing("the reason")):
+            self.assertEqual(lab.main(), 2)
+        self.assertEqual(said.getvalue().count("the reason"), 1)
 
 
 class Benchmark(unittest.TestCase):

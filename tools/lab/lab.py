@@ -130,6 +130,7 @@ def main() -> int:
                 results.append(result)
     except Missing as error:
         results = [Result(s.name, SKIP, 0, str(error), 0) for s in suites]
+        print(f"Nothing could run: {error}")
 
     text, code = verdict(results)
     facts["Time"] = f"{time.strftime('%Y-%m-%d %H:%M')}, {time.monotonic() - start:.0f} s"

@@ -11,6 +11,9 @@ import threading
 from pathlib import Path
 
 VCVARS = r"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
+KEPT_VARIABLES = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "OS", "PROCESSOR_ARCHITECTURE",
+                  "NUMBER_OF_PROCESSORS", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles",
+                  "CommonProgramFiles(x86)", "CommonProgramW6432", "ProgramData", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
 TOOLS = Path(__file__).resolve().parent.parent
 FONTS = ["RobotoRegular", "RobotoMedium", "RobotoBold", "RobotoBlack", "MaterialIconsRegular"]
 IMGUI_NAMES = re.compile(r"@ImGui@@|@ImFont@@|@ImDrawList@@|@ImGuiStyle@@|@ImGuiIO@@")
@@ -31,15 +34,22 @@ def git(folder: Path, *arguments: str) -> str:
     return subprocess.run(["git", "-C", str(folder), *arguments], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def clean_environment() -> dict[str, str]:
+    """What Windows itself sets. A terminal can have a PATH too long for vcvars, both a Path and a PATH, or another Visual
+    Studio's variables, and each of those hides the compiler."""
+    windows = os.environ["SystemRoot"]
+    path = [rf"{windows}\System32", windows, rf"{windows}\System32\Wbem", rf"{windows}\System32\WindowsPowerShell\v1.0"]
+    return {name: os.environ[name] for name in KEPT_VARIABLES if name in os.environ} | {"PATH": ";".join(path)}
+
+
 def compiler_environment() -> dict[str, str]:
     if not Path(VCVARS).exists():
         raise Missing("no Visual Studio compiler")
-    result = subprocess.run(f'cmd /d /s /c ""{VCVARS}" && set"', capture_output=True, text=True, errors="replace")
+    result = subprocess.run(f'cmd /d /s /c ""{VCVARS}" && set"', env=clean_environment(), capture_output=True, text=True, errors="replace")
     environment = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     if not shutil.which("cl.exe", path=environment.get("Path", environment.get("PATH", ""))):
-        said = " ".join((result.stdout[:2000] if result.returncode else "").split()[-40:] + result.stderr.split()[-40:])
-        raise Missing(f"compiler setup failed (exit {result.returncode}, PATH {len(os.environ.get('PATH', ''))} "
-                      f"characters): {said.replace('|', ' ')}")
+        said = result.stderr + (result.stdout if result.returncode else "")  # after exit 0 stdout is the variables
+        raise Missing(f"compiler setup failed (exit {result.returncode}): {' '.join(said.replace('*', '').split())[:400]}")
     return environment
 
 

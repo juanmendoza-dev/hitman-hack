@@ -151,7 +151,7 @@ int main(int argc, char** argv) {
         Frame(0.01);
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
         s_Bad = 0; // jobs that began before the 0.01 s frames
-        for (int n = 0; n < 200000; ++n) Frame(0.01);
+        for (int n = 0; n < 200000 || s_Jobs <= 1000; ++n) Frame(0.01);
         s_Stop = true;
         for (auto& t : s_Threads) t.join();
         std::printf("  8 threads, %d jobs, %d bad\n", s_Jobs.load(), s_Bad.load());

@@ -1,0 +1,190 @@
+"""Builds the mod's DLL and the test programs from one copy of the mod's source, into one folder.
+
+The SDK worktree is only read. Everything in a run comes from the same copy, so a stand-in that reads the mod's private
+fields through AimAssist.h always sits next to a DLL built from that same header.
+"""
+import re
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+VCVARS = r"C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
+TOOLS = Path(__file__).resolve().parent.parent
+FONTS = ["RobotoRegular", "RobotoMedium", "RobotoBold", "RobotoBlack", "MaterialIconsRegular"]
+IMGUI_NAMES = re.compile(r"@ImGui@@|@ImFont@@|@ImDrawList@@|@ImGuiStyle@@|@ImGuiIO@@")
+TEST_FLAGS = ["/nologo", "/O2", "/EHsc", "/MT", "/W4", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN"]
+
+
+class BuildError(Exception):
+    """A program that should build didn't. A failure."""
+
+
+class Missing(Exception):
+    """Something this PC has to provide isn't there. A skip."""
+
+
+def git(folder: Path, *arguments: str) -> str:
+    return subprocess.run(["git", "-C", str(folder), *arguments], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def compiler_environment() -> dict[str, str]:
+    if not Path(VCVARS).exists():
+        raise Missing("no Visual Studio compiler")
+    output = subprocess.run(f'cmd /d /s /c ""{VCVARS}" >nul 2>nul && set"', capture_output=True, text=True).stdout
+    environment = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+    if not shutil.which("cl.exe", path=environment.get("Path", environment.get("PATH", ""))):
+        raise Missing("no Visual Studio compiler")
+    return environment
+
+
+class Builder:
+    """p_src: the copy of Mods/AimAssist/Src. include: the SDK headers that go with it, the worktree's by default."""
+
+    def __init__(self, sdk: Path, source: Path, out: Path, environment: dict[str, str], options: Path | None = None,
+                 include: Path | None = None):
+        self.sdk, self.source, self.out, self.environment = sdk, source, out, environment
+        self.options = options or sdk / "Mods/AimAssist/CMakeLists.txt"
+        self.include = include or sdk / "ZHMModSDK/Include"
+        self.build = sdk / "_build/x64-Release"
+        self.vcpkg = self.build / "vcpkg_installed/x64-windows-zhm"
+        self.locks: dict[str, threading.Lock] = {}
+        self.outcomes: dict[str, Exception | None] = {}
+        self.guard = threading.Lock()
+
+    def need(self, target: str) -> Path:
+        """Builds the target the first time it is asked for. Any thread."""
+        with self.guard:
+            lock = self.locks.setdefault(target, threading.Lock())
+        folder = self.out / target
+        with lock:
+            if target not in self.outcomes:
+                folder.mkdir(parents=True, exist_ok=True)
+                try:
+                    getattr(self, "build_" + target)(folder)
+                    self.outcomes[target] = None
+                except (BuildError, Missing) as error:
+                    self.outcomes[target] = error
+        if self.outcomes[target]:
+            raise self.outcomes[target]
+        return folder
+
+    def run(self, folder: Path, program: str, *arguments) -> str:
+        path = self.environment.get("Path", self.environment.get("PATH", ""))
+        command = [shutil.which(program, path=path), *map(str, arguments)]
+        try:
+            done = subprocess.run(command, cwd=folder, env=self.environment, capture_output=True, text=True, errors="replace", timeout=400)
+        except subprocess.TimeoutExpired:
+            raise BuildError(f"{program} took over 400 s")
+        with open(folder / "build.log", "a", encoding="utf-8") as log:
+            log.write(done.stdout + done.stderr)
+        if done.returncode:
+            first = re.search(r"^.*error.*$", done.stdout, re.M)
+            raise BuildError((first[0] if first else f"{program} failed").strip()[-200:])
+        return done.stdout
+
+    def need_sdk_build(self):
+        if not (self.vcpkg / "lib/minhook.x64.lib").exists():
+            raise Missing("the SDK worktree was never built (run build-aim.bat)")
+
+    def build_none(self, folder: Path):
+        pass
+
+    # ---- The mod ----
+
+    def ninja_block(self) -> tuple[dict[str, str], dict[str, str]]:
+        """The variables CMake uses to compile AimAssist.cpp and to link AimAssist.dll."""
+        ninja = self.build / "build.ninja"
+        if not ninja.exists() or not (self.build / "ZHMModSDK/ZHMModSDK.lib").exists():
+            raise Missing("the SDK worktree was never built (run build-aim.bat)")
+        text = ninja.read_text(encoding="utf-8")
+        blocks = []
+        for start in (r"build Mods\AimAssist\CMakeFiles\AimAssist.dir\Src\AimAssist.cpp.obj:", r"build Mods\AimAssist\AimAssist.dll "):
+            at = text.find("\n" + start)
+            if at < 0:
+                raise BuildError("build.ninja has no " + start)
+            blocks.append(dict(re.findall(r"^  (\w+) = (.*)$", text[at:text.index("\n\n", at)], re.M)))
+        return blocks[0], blocks[1]
+
+    def mod_options(self, kind: str, cmake: Path) -> list[str]:
+        found = re.search(rf"target_{kind}_options\(AimAssist PRIVATE ([^)]*)\)", cmake.read_text(encoding="utf-8"))
+        return found[1].split() if found else []
+
+    def build_mod(self, folder: Path):
+        """AimAssist.dll with the shipped build's own flags. The options in Mods/AimAssist/CMakeLists.txt are this source's."""
+        compile_with, link_with = self.ninja_block()
+        shipped = self.sdk / "Mods/AimAssist/CMakeLists.txt"
+        swap = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)] + self.mod_options(kind, self.options)
+        includes = [self.source, self.include, self.sdk / "External/IconFontCppHeaders"]
+        outside = [self.vcpkg / "include", self.vcpkg / "include/directxtk12", self.build / "_deps/zhmtools-src/Libraries/ResourceLib/Include"]
+        self.run(folder, "cl.exe", "/nologo", "/MP4", "/c", *compile_with["DEFINES"].split(), *swap(compile_with["FLAGS"], "compile"),
+                 *[f"/I{p}" for p in includes], *[f"/external:I{p}" for p in outside], "/external:W0",
+                 *sorted(self.source.glob("*.cpp")))
+        libraries = [self.build / name if "\\" in name or name.startswith("ResourceLib") else name for name in link_with["LINK_LIBRARIES"].split()]
+        self.run(folder, "link.exe", "/nologo", "/dll", "/out:AimAssist.dll", *swap(link_with["LINK_FLAGS"], "link"),
+                 *sorted(p.name for p in folder.glob("*.obj")), *libraries)
+
+    # ---- Programs that run the DLL, over the stand-in ZHMModSDK.dll ----
+
+    def build_stand_in(self, folder: Path, source: Path):
+        mod = self.need("mod")
+        for name in ("AimAssist.dll", "AimAssist.pdb"):
+            shutil.copy2(mod / name, folder / name)
+        imports = self.run(folder, "dumpbin.exe", "/imports:ZHMModSDK.dll", "AimAssist.dll")
+        names = [line.split()[1] for line in imports.splitlines() if IMGUI_NAMES.search(line)]
+        (folder / "exports.def").write_text("EXPORTS\n" + "".join(f"{n}=ImGuiStub\n" for n in names))
+        includes = [self.source, self.include, self.sdk / "External/IconFontCppHeaders", self.vcpkg / "include",
+                    self.vcpkg / "include/directxtk12", self.build / "_deps/zhmtools-src/Libraries/ResourceLib/Include"]
+        self.run(folder, "cl.exe", "/nologo", "/LD", "/std:c++latest", "/O2", "/Zi", "/EHsc", "/MT", "/Zc:__cplusplus", "/utf-8", "/w",
+                 "/DLOADER_EXPORTS", "/DNDEBUG", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/DSPDLOG_FMT_EXTERNAL", "/DUSING_WINDOWS_GAMING_INPUT",
+                 *[f"/I{p}" for p in includes], source, self.source / "BoneRead.cpp", self.source / "SkeletonEsp.cpp",
+                 "/Fe:ZHMModSDK.dll", "/link", "/DEF:exports.def", f"/LIBPATH:{self.vcpkg / 'lib'}", "fmt.lib", "dxguid.lib", "dbghelp.lib")
+        self.run(folder, "cl.exe", "/nologo", "/O2", "/MT", TOOLS / "perf/host.cpp", "/Fe:bench.exe")
+
+    def build_bench(self, folder: Path):
+        self.build_stand_in(folder, TOOLS / "perf/stand_in_sdk.cpp")
+
+    # ---- Programs that compile parts of the mod into themselves ----
+
+    def build_test(self, folder: Path, standard: str, sources: list, includes: list, libraries: list = []):
+        self.run(folder, "cl.exe", *TEST_FLAGS, f"/std:{standard}", *[f"/I{p}" for p in includes], *sources, "/Fe:test.exe",
+                 "/link", f"/LIBPATH:{self.vcpkg / 'lib'}", *libraries)
+
+    def build_headbone(self, folder: Path):
+        here = TOOLS / "headbone"
+        self.build_test(folder, "c++20", [here / "bone_read_test.cpp", self.source / "BoneRead.cpp", self.source / "SkeletonEsp.cpp"],
+                        [here / "include", self.source])
+
+    def build_spin(self, folder: Path, name: str, libraries: list):
+        here = TOOLS / "spin"
+        self.need_sdk_build()
+        self.build_test(folder, "c++latest", [here / f"{name}_test.cpp"], [self.source, here / "include", self.vcpkg / "include"], libraries)
+
+    def build_spin_pose(self, folder: Path):
+        self.build_spin(folder, "spin_pose", [])
+
+    def build_spin_hook(self, folder: Path):
+        self.build_spin(folder, "spin_hook", ["minhook.x64.lib"])
+
+    def build_spin_create(self, folder: Path):
+        self.build_spin(folder, "spin_create", ["minhook.x64.lib"])
+
+    def build_recoil(self, folder: Path):
+        here = TOOLS / "recoil"
+        self.need_sdk_build()
+        self.build_test(folder, "c++latest", [here / "recoil_test.cpp"], [self.source, here / "include", self.vcpkg / "include"], ["minhook.x64.lib"])
+
+    def build_tracers(self, folder: Path):
+        self.build_test(folder, "c++20", [TOOLS / "tracers/tracer_test.cpp"], [self.source])
+
+    def build_menu(self, folder: Path):
+        self.need_sdk_build()
+        here, renderers = TOOLS / "menu-preview", self.sdk / "ZHMModSDK/Src/Rendering/Renderers"
+        self.run(folder, "cl.exe", "/nologo", "/c", "/MP4", "/O2", "/MT", f"/I{renderers}", *[renderers / f"Fonts/{f}.gen.cpp" for f in FONTS])
+        self.run(folder, "cl.exe", "/nologo", "/std:c++latest", "/O2", "/EHsc", "/MT", "/W4", "/utf-8", "/MP4", "/DNDEBUG", "/DUNICODE", "/D_UNICODE",
+                 "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/DIMGUI_EXPORTS", f"/I{self.source}", f"/I{renderers}",
+                 f"/I{self.sdk / 'External/IconFontCppHeaders'}", f"/external:I{self.vcpkg / 'include'}", "/external:W0",
+                 here / "preview.cpp", here / "menu_test.cpp", here / "gpu.cpp", self.source / "Menu.cpp", self.source / "MenuWidgets.cpp",
+                 *[f"{f}.gen.obj" for f in FONTS], "/Fe:menu_preview.exe", "/link", f"/LIBPATH:{self.vcpkg / 'lib'}",
+                 "imgui.lib", "d3d12.lib", "dxgi.lib", "d3dcompiler.lib", "ole32.lib", "windowscodecs.lib", "user32.lib", "gdi32.lib",
+                 "dwmapi.lib", "imm32.lib", "shell32.lib")

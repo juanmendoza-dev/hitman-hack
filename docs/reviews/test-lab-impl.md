@@ -2,6 +2,18 @@
 
 Spec: `docs/specs/test-lab.md`.
 
+## Running it
+
+`tools\lab\run.bat` builds the mod and every test program, runs them and prints one table. About 40 s. Exit code 0 all passed,
+1 something failed, 2 nothing failed but something couldn't run. Report and logs: `tools/lab/out/run` (ignored by git).
+`--only recoil menu` runs some suites, `--sdk` and `--exe` point at another worktree or exe copy.
+
+- The mod's source is copied once per run, and the DLL, the stand-in and every test are built from that copy. The worktree's
+  own `_build` is only read, for its libraries and compiler flags.
+- A pass needs exit code 0, no failed check, the program's own last line, and at least the number of checks it is known to make.
+  A crash, a hang (60 s) or a build error is a FAIL. A missing or different exe, or an SDK that was never built, is a SKIP.
+- The pattern check's report is read, not its exit code. The four known patterns are listed in `suites.py`; anything else fails.
+
 ## Baseline, 2026-12-24
 
 Every existing program in `tools/`, unchanged, against `menu` `2578b493` and the 3.300.1.0 exe copy (hash checked). `build-aim.bat`

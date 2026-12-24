@@ -23,6 +23,8 @@ class BuildError(Exception):
 class Missing(Exception):
     """Something this PC has to provide isn't there. A skip."""
 
+COMPILERS = threading.Semaphore(3)  # at once, over all builders: one can take several GB
+
 
 def git(folder: Path, *arguments: str) -> str:
     return subprocess.run(["git", "-C", str(folder), *arguments], check=True, capture_output=True, text=True).stdout.strip()
@@ -75,7 +77,8 @@ class Builder:
         path = self.environment.get("Path", self.environment.get("PATH", ""))
         command = [shutil.which(program, path=path), *map(str, arguments)]
         try:
-            done = subprocess.run(command, cwd=folder, env=self.environment, capture_output=True, text=True, errors="replace", timeout=400)
+            with COMPILERS:
+                done = subprocess.run(command, cwd=folder, env=self.environment, capture_output=True, text=True, errors="replace", timeout=400)
         except subprocess.TimeoutExpired:
             raise BuildError(f"{program} took over 400 s")
         with open(folder / "build.log", "a", encoding="utf-8") as log:

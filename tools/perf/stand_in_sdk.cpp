@@ -113,6 +113,7 @@ namespace {
     }
     void RemoveFrameUpdate(ZUpdateEventContainer*, const FrameDelegate&, int, EUpdateMode) {}
     void ClearScene(ZEntitySceneContext*, bool) {}
+    void RecoilWeapon(ZHM5WeaponRecoilController*, const TEntityRef<ZHM5ItemWeapon>&) {}
 
     template <class F, class P>
     EngineFunction<F>* MakeFunction(EngineFunction<F>*, P p_Function) {
@@ -137,6 +138,7 @@ FAKE_HOOK(ZInputAction_Analog, &ReadAnalog);
 FAKE_HOOK(ZUpdateEventContainer_AddDelegate, &AddFrameUpdate);
 FAKE_HOOK(ZUpdateEventContainer_RemoveDelegate, &RemoveFrameUpdate);
 FAKE_HOOK(ZEntitySceneContext_ClearScene, &ClearScene);
+FAKE_HOOK(ZHM5WeaponRecoilController_RecoilWeapon, &RecoilWeapon);
 
 ZString::~ZString() { Free(); }
 void ZString::Allocate(const char* p_Text, uint32_t p_Size) {

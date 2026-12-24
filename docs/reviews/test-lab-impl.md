@@ -1,0 +1,28 @@
+# Test lab: implementation notes
+
+Spec: `docs/specs/test-lab.md`.
+
+## Baseline, 2026-12-24
+
+Every existing program in `tools/`, unchanged, against `menu` `2578b493` and the 3.300.1.0 exe copy (hash checked). `build-aim.bat`
+says `BUILD OK`; `AimAssist.dll` was already up to date (SHA-256 4f5cda6e...).
+
+| Program | Result | Checks |
+|---|---|---|
+| headbone | pass | 318 |
+| spin, pose | pass | 68 |
+| spin, hooks | pass | 43 |
+| spin, seven create scenarios | pass | 5, 5, 3, 3, 4, 2, 1 |
+| recoil | pass | 63 |
+| tracers | pass | 9 |
+| menu `--test` | pass | 126703 |
+| pattern check | exits 0 whatever it finds | 267 patterns: 263 unique, 3 ambiguous, 1 missing |
+| perf bench | **didn't start** (error 127) | none |
+| perf bench, `faults` | **didn't start** (error 127) | none |
+| spin bench, empty UI submit | run, timings only | the spin tests again, with the shipped flags |
+
+- **Pattern check:** missing is `ZWorldInventory_DestroyItem`; ambiguous are `ActiveGrid`, `BoolConditionListenerManager` and
+  `AgentsStore` (2 matches each). The same four as in `docs/version-check.md`. The mod uses none of them.
+- **Perf bench:** the stand-in SDK hadn't kept up with the recoil build. It lacked the `RecoilWeapon` hook the mod imports, and
+  the bench process was too small for the addresses `Recoil.cpp` compares. Both fixed in `tools/perf`; it runs again (aimbot
+  ends on the head, 21 faults caught in `faults` mode).

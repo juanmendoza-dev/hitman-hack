@@ -107,8 +107,8 @@ Before the scenes existed, 18 of 20 were caught: a flipped aim angle and dead NP
 | a skeleton line starts at the wrong arm | AimAssist.cpp | scene skeletons |
 
 - `patterns` has no planted bug, because it reads the SDK and the exe, not the mod. `test_lab.py` checks that a new miss fails.
-- Some scenes were too easy at first, and bugs in their own subject got past them: one failed head read moving the aim, a tracer to
-  someone behind and above, a cone twice as wide. Those scenes are stricter now.
+- Some scenes were too easy at first, and bugs in their own subject got past them: one failed head read moving the aim, and a tracer
+  to someone behind and above. A cone twice as wide would have too, by the angles (not run). All three scenes are stricter now.
 - Two bugs were replaced because they changed nothing you could notice: a flag that only picks a text, and one of the mod's two
   range checks. The range is broken where the setting is read instead, which gets past both.
 

@@ -6,8 +6,10 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import benchmark
 import lab
 from suites import FAIL, PASS, SKIP, PassLines, Patterns, Result, Suite, Summary, run_suite
 
@@ -94,6 +96,46 @@ class Verdict(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertNotIn("ALL", text)
         self.assertEqual(lab.verdict([])[1], 1)
+
+
+class Benchmark(unittest.TestCase):
+    def compare(self, old, new, code=0, lines="4 lines, hash 1f"):
+        """old and new: microseconds a frame of each build, or a function of the round."""
+        count = {"old": 0, "new": 0}
+
+        def run(command, folder, timeout):
+            cost = {"old": old, "new": new}[folder.name]
+            count[folder.name] += 1
+            text = f"boxes: {lines if folder.name == 'new' else '4 lines, hash 1f'}\n" \
+                   f"  game thread   median  {cost(count[folder.name]) if callable(cost) else cost:.1f}  p99 90.0\n"
+            return (code if folder.name == "new" else 0), text
+
+        with tempfile.TemporaryDirectory() as logs, mock.patch("benchmark.run_process", run):
+            return benchmark.compare(Path("old"), Path("new"), ("old", "new"), Path(logs))
+
+    def test_same(self):
+        result, _ = self.compare(20, 20.4)
+        self.assertEqual((result.state, result.note), (PASS, ""))
+
+    def test_slower_warns(self):
+        result, table = self.compare(20, 25)
+        self.assertEqual(result.state, PASS)
+        self.assertIn("slower: boxes, game thread 20.0 -> 25.0", result.note)
+        self.assertIn("| slower |", table)
+
+    def test_within_noise(self):
+        # The old build runs twice a round: its first and second runs differ by 4.
+        result, _ = self.compare(lambda run: 20 + 4 * (run % 2), 25)
+        self.assertEqual(result.note, "")
+
+    def test_crash_fails(self):
+        self.assertEqual(self.compare(20, 20, code=3)[0].state, FAIL)
+
+    def test_prints_nothing_fails(self):
+        self.assertEqual(self.compare(20, 20, lines="garbage")[0].state, FAIL)
+
+    def test_other_lines(self):
+        self.assertIn("draws other lines: boxes", self.compare(20, 20, lines="5 lines, hash 2a")[0].note)
 
 
 if __name__ == "__main__":

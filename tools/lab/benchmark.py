@@ -8,20 +8,22 @@ lose the target is one. Run it with nothing else going on.
 """
 import argparse
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build import BuildError, Builder, Missing, compiler_environment, git
+from build import BuildError, Builder, Missing, compiler_environment
 from suites import FAIL, PASS, SKIP, Result, run_process
 
 BASE = "ff79c34d"  # the build in the game folder since 2026-12-21
-ROUNDS, NPCS, FRAMES = 5, 300, 200
-SLOWER, SMALLEST = 0.05, 0.5  # a difference under 5% or half a microsecond isn't mentioned
+ROUNDS, NPCS, FRAMES = 5, 300, 50
+SLOWER, SMALLEST = 0.05, 2.0  # a difference under 5% or 2 microseconds isn't mentioned: two equal builds can be 1.5 apart
 
 
 def commit_builder(sdk: Path, commit: str, folder: Path, environment) -> Builder:
@@ -33,8 +35,14 @@ def commit_builder(sdk: Path, commit: str, folder: Path, environment) -> Builder
         raise BuildError(f"no commit {commit} in {sdk}")
     with tarfile.open(archive) as tar:
         tar.extractall(folder, filter="data")
+    # The one header the SDK's build generates. It only holds the version text.
+    shutil.copy2(sdk / "ZHMModSDK/Include/ModSDKVersion.h", folder / "ZHMModSDK/Include")
     mod = folder / "Mods/AimAssist"
     return Builder(sdk, mod / "Src", folder, environment, options=mod / "CMakeLists.txt", include=folder / "ZHMModSDK/Include")
+
+
+def build_commit(sdk: Path, commit: str, folder: Path, environment) -> Path:
+    return commit_builder(sdk, commit, folder, environment).need("bench")
 
 
 def read_run(output: str) -> tuple[dict[tuple[str, str], float], dict[str, str]]:
@@ -82,8 +90,23 @@ def compare(base: Path, new: Path, names: tuple[str, str], logs: Path, rounds: i
         table.append(f"| {key[0]} | {key[1]} | {before:.1f} | {after:.1f} | {noise:.1f} | {word} |")
     changed = [scene for scene in first[1] if first[1][scene] != last[1].get(scene)]
     table.append("\nDrawn lines: " + (f"differ in {', '.join(changed)}" if changed else "the same in both builds"))
-    note = "; ".join([f"WARNING slower: {', '.join(slower)}"] * bool(slower) + [f"draws other lines: {', '.join(changed)}"] * bool(changed))
-    return Result("benchmark", PASS, len(first[0]), note, time.monotonic() - start), "\n".join(table) + "\n"
+    notes = []
+    if slower:
+        notes.append(f"WARNING slower: {slower[0]}" + (f" and {len(slower) - 1} more" if len(slower) > 1 else ""))
+    if changed:
+        notes.append(f"draws other lines: {', '.join(changed)}")
+    return Result("benchmark", PASS, len(first[0]), "; ".join(notes), time.monotonic() - start), "\n".join(table) + "\n"
+
+
+def against_commit(new: Builder, name: str, commit: str, old: Future, logs: Path, rounds: int = ROUNDS) -> tuple[Result, str]:
+    """old: the commit's bench folder, being built (build_commit)."""
+    try:
+        folders = new.need("bench"), old.result()
+    except Missing as error:
+        return Result("benchmark", SKIP, 0, str(error), 0), ""
+    except BuildError as error:
+        return Result("benchmark", FAIL, 0, f"didn't build: {error}", 0), ""
+    return compare(folders[1], folders[0], (commit, name), logs, rounds)
 
 
 def main() -> int:
@@ -94,11 +117,12 @@ def main() -> int:
     parser.add_argument("--rounds", type=int, default=ROUNDS)
     arguments = parser.parse_args()
     top, sdk = fresh(OUT / "benchmark"), arguments.sdk.resolve()
+    name = copy_source(sdk, top / "new/src")
     environment = compiler_environment()
     new = Builder(sdk, top / "new/src", top / "new", environment)
-    names = (f"{git(sdk, 'rev-parse', '--short=8', arguments.base)}", copy_source(sdk, top / "new/src"))
-    folders = commit_builder(sdk, arguments.base, top / "base", environment).need("bench"), new.need("bench")
-    result, table = compare(*folders, names, fresh(top / "logs"), arguments.rounds)
+    with ThreadPoolExecutor(1) as pool:
+        old = pool.submit(build_commit, sdk, arguments.base, top / "base", environment)
+        result, table = against_commit(new, name, arguments.base, old, fresh(top / "logs"), arguments.rounds)
     print(table)
     print(f"{result.state}  {result.note} ({result.seconds:.0f} s)")
     return 0 if result.state == PASS else 1

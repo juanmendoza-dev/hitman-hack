@@ -4,9 +4,9 @@ Spec: `docs/specs/test-lab.md`.
 
 ## Running it
 
-`tools\lab\run.bat` builds the mod and every test program, runs them and prints one table. About 40 s. Exit code 0 all passed,
+`tools\lab\run.bat` builds the mod and every test program, runs them and prints one table. About 90 s. Exit code 0 all passed,
 1 something failed, 2 nothing failed but something couldn't run. Report and logs: `tools/lab/out/run` (ignored by git).
-`--only recoil menu` runs some suites, `--sdk` and `--exe` point at another worktree or exe copy.
+`--only recoil menu` runs some suites, `--base <commit>` picks what the benchmark compares with, `--sdk` and `--exe` point at another worktree or exe copy.
 
 - The mod's source is copied once per run, and the DLL, the stand-in and every test are built from that copy. The worktree's
   own `_build` is only read, for its libraries and compiler flags.
@@ -29,6 +29,17 @@ what the aimbot or the boxes do.
 camera and the ini are made up; the camera turns by the numbers in `docs/logs/2026-12-16-nudge-test-ZHMModLoader.log` (0.06445 and
 0.05816 degrees per unit, seen two frames later). The checks look at where the crosshair ends up, what input the game gets,
 which lines are drawn and what is in the ini. The DLL runs on a fake clock, so a run is the same every time and takes no time.
+
+## Benchmark
+
+`tools/lab/benchmark.py`, also the last row of `run.bat`: a commit (the build in the game folder, `ff79c34d`, unless `--base` says
+otherwise) against the worktree, in microseconds per frame with 300 NPCs. Both are built the same way in the same run, each
+with the stand-in SDK made from its own source, so a DLL can't be measured with another commit's headers. They take turns for 5
+rounds, and the base runs twice a round to show the noise. Slower than 5%, 2 us and twice the noise is a warning. Not
+building, crashing, or losing the target is a FAIL.
+
+Checked with a slowed copy (the actor type looked up by name for every NPC): 14 us more in the six scenes that use it, all six
+flagged, the others quiet.
 
 ## Baseline, 2026-12-24
 

@@ -1,7 +1,8 @@
 """The test lab: builds the mod and every test program, runs them all, prints one table.
 
-    run.bat                      everything
-    run.bat --only recoil menu   some suites
+    run.bat                      everything, then the benchmark against the build in the game folder
+    run.bat --base <commit>      benchmark against another commit
+    run.bat --only recoil menu   some suites, no benchmark unless it is named
     run.bat --sdk <worktree> --exe <copy of HITMAN3.exe>
 
 Exit code: 0 all passed, 1 something failed, 2 nothing failed but something was skipped. The report and every program's
@@ -18,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import TOOLS, BuildError, Builder, Missing, compiler_environment, git
+import benchmark
 from suites import FAIL, PASS, SKIP, Result, Suite, all_suites, run_suite
 
 OUT = Path(__file__).resolve().parent / "out"
@@ -73,7 +75,7 @@ def verdict(results: list[Result]) -> tuple[str, int]:
 
 
 def line(result: Result) -> str:
-    return f"{result.state}  {result.name:<22} {result.checks:>7} checks {result.seconds:>6.1f} s  {result.note}".rstrip()
+    return f"{result.state}  {result.name:<27} {result.checks:>7} checks {result.seconds:>6.1f} s  {result.note}".rstrip()
 
 
 def write_report(path: Path, facts: dict[str, str], results: list[Result], extra: str = ""):
@@ -94,6 +96,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sdk", type=Path, default=Path(SDK), help="SDK worktree with the mod's source, built at least once")
     parser.add_argument("--exe", type=Path, default=Path(EXE), help="copy of HITMAN3.exe 3.300.1.0")
+    parser.add_argument("--base", default=benchmark.BASE, help="commit the benchmark compares with")
     parser.add_argument("--only", nargs="+", metavar="SUITE", help="only these suites")
     arguments = parser.parse_args()
     sdk, exe = arguments.sdk.resolve(), arguments.exe.resolve()
@@ -102,26 +105,36 @@ def main() -> int:
     start = time.monotonic()
     suites = all_suites(str(exe), EXE_SHA, str(sdk), sys.executable, TOOLS)
     if arguments.only:
-        unknown = set(arguments.only) - {s.name for s in suites}
+        unknown = set(arguments.only) - {s.name for s in suites} - {"benchmark"}
         if unknown:
-            parser.error(f"no suite {', '.join(sorted(unknown))}. There is: {', '.join(s.name for s in suites)}")
+            parser.error(f"no suite {', '.join(sorted(unknown))}. There is: {', '.join(s.name for s in suites)}, benchmark")
         suites = [s for s in suites if s.name in arguments.only]
 
     run = fresh(OUT / "run")
     logs = fresh(run / "logs")
     facts = {"Mod": copy_source(sdk, run / "src"), "Tests": git(TOOLS, "rev-parse", "--short=8", "HEAD") +
              (" with uncommitted changes" if git(TOOLS, "status", "--porcelain", "--", str(TOOLS)) else "")}
-    print(f"Testing {facts['Mod']}\n")
+    print(f"Testing {facts['Mod']}\n", flush=True)
+    show = lambda result: print(line(result), flush=True)
+    table = ""
     try:
         environment = compiler_environment()
-        results = run_all(suites, Builder(sdk, run / "src", run, environment), logs, exe_problem(exe), lambda r: print(line(r), flush=True))
+        builder = Builder(sdk, run / "src", run, environment)
+        wanted = not arguments.only or "benchmark" in arguments.only
+        with ThreadPoolExecutor(1) as pool:
+            base = pool.submit(benchmark.build_commit, sdk, arguments.base, run / "base", environment) if wanted else None
+            results = run_all(suites, builder, logs, exe_problem(exe), show)
+            if wanted:  # measured last, with nothing else running
+                result, table = benchmark.against_commit(builder, facts["Mod"], arguments.base, base, logs)
+                show(result)
+                results.append(result)
     except Missing as error:
         results = [Result(s.name, SKIP, 0, str(error), 0) for s in suites]
 
     text, code = verdict(results)
     facts["Time"] = f"{time.strftime('%Y-%m-%d %H:%M')}, {time.monotonic() - start:.0f} s"
-    write_report(run / "report.md", facts, results)
-    print(f"\n{text}\nReport: {run / 'report.md'}")
+    write_report(run / "report.md", facts, results, table)
+    print(f"{table}\n{text}\nReport: {run / 'report.md'}")
     return code
 
 

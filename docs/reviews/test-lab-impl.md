@@ -14,6 +14,15 @@ Spec: `docs/specs/test-lab.md`.
   A crash, a hang (60 s) or a build error is a FAIL. A missing or different exe, or an SDK that was never built, is a SKIP.
 - The pattern check's report is read, not its exit code. The four known patterns are listed in `suites.py`; anything else fails.
 
+## Planted bugs
+
+`python -I tools\lab\planted.py` puts one bug at a time into a copy of the mod's source and runs the suites that contain that
+file. The untouched source has to pass first, a bug that doesn't compile doesn't count, and the bug's text has to be in the
+file exactly once.
+
+With the existing suites 18 of 20 are caught. Missed: the aim angle's sign flipped, and dead NPCs not skipped. No existing suite
+looks at what the aimbot or the boxes do.
+
 ## Baseline, 2026-12-24
 
 Every existing program in `tools/`, unchanged, against `menu` `2578b493` and the 3.300.1.0 exe copy (hash checked). `build-aim.bat`

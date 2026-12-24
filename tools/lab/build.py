@@ -39,10 +39,12 @@ def compiler_environment() -> dict[str, str]:
 
 
 class Builder:
-    """p_src: the copy of Mods/AimAssist/Src. include: the SDK headers that go with it, the worktree's by default."""
+    """source: the copy of Mods/AimAssist/Src. include: the SDK headers that go with it, the worktree's by default.
+    base and changed: another build of the same source except for this one file, to reuse what the file isn't part of."""
 
     def __init__(self, sdk: Path, source: Path, out: Path, environment: dict[str, str], options: Path | None = None,
-                 include: Path | None = None):
+                 include: Path | None = None, base: "Builder | None" = None, changed: str = ""):
+        self.base, self.changed = base, changed
         self.sdk, self.source, self.out, self.environment = sdk, source, out, environment
         self.options = options or sdk / "Mods/AimAssist/CMakeLists.txt"
         self.include = include or sdk / "ZHMModSDK/Include"
@@ -117,9 +119,13 @@ class Builder:
         swap = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)] + self.mod_options(kind, self.options)
         includes = [self.source, self.include, self.sdk / "External/IconFontCppHeaders"]
         outside = [self.vcpkg / "include", self.vcpkg / "include/directxtk12", self.build / "_deps/zhmtools-src/Libraries/ResourceLib/Include"]
+        files = sorted(self.source.glob("*.cpp"))
+        if self.base and self.changed.endswith(".cpp"):
+            for path in self.base.need("mod").glob("*.obj"):
+                shutil.copy2(path, folder)
+            files = [self.source / self.changed]
         self.run(folder, "cl.exe", "/nologo", "/MP4", "/c", *compile_with["DEFINES"].split(), *swap(compile_with["FLAGS"], "compile"),
-                 *[f"/I{p}" for p in includes], *[f"/external:I{p}" for p in outside], "/external:W0",
-                 *sorted(self.source.glob("*.cpp")))
+                 *[f"/I{p}" for p in includes], *[f"/external:I{p}" for p in outside], "/external:W0", *files)
         libraries = [self.build / name if "\\" in name or name.startswith("ResourceLib") else name for name in link_with["LINK_LIBRARIES"].split()]
         self.run(folder, "link.exe", "/nologo", "/dll", "/out:AimAssist.dll", *swap(link_with["LINK_FLAGS"], "link"),
                  *sorted(p.name for p in folder.glob("*.obj")), *libraries)
@@ -128,6 +134,12 @@ class Builder:
 
     def build_stand_in(self, folder: Path, source: Path):
         mod = self.need("mod")
+        # The stand-in has the headers and these two files in it, so any other .cpp only changes the DLL.
+        if self.base and self.changed.endswith(".cpp") and self.changed not in ("BoneRead.cpp", "SkeletonEsp.cpp"):
+            for name in ("ZHMModSDK.dll", "bench.exe"):
+                shutil.copy2(self.base.need(folder.name) / name, folder)
+            shutil.copy2(mod / "AimAssist.dll", folder)
+            return
         for name in ("AimAssist.dll", "AimAssist.pdb"):
             shutil.copy2(mod / name, folder / name)
         imports = self.run(folder, "dumpbin.exe", "/imports:ZHMModSDK.dll", "AimAssist.dll")

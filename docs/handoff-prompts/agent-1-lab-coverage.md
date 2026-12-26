@@ -1,3 +1,6 @@
+> **Moved 2026-12-26.** Mod source, build and pushes are in this repo now. `PROJECT.md`, "Where the code lives",
+> overrides every SDK clone path, branch, worktree and `mine` remote named below.
+
 # Agent 1: test lab coverage report
 
 ## Role

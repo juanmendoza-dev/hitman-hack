@@ -158,12 +158,8 @@ Open decisions and next steps:
 - Game: `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3` (D3D12 build, `Retail\HITMAN3.exe`),
   **version 3.300.1.0** since 2026-12-16 (SHA-256 `2856380E…F24F8F`). ZHMModSDK (our `probe` build) is installed in
   `Retail`; to remove it, delete `Retail\dinput8.dll`.
-- SDK clone: `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK`, current branch `probe`. `aimassist` is the old
-  branch on newer upstream, kept untouched. The upstream remote is someone else's repo and must not be pushed to.
-- Build: `build-aim.bat` in the SDK clone (CMake preset `x64-Release`, vcpkg dependencies; slow first build).
-  First full build passed 2026-12-16 on branch `probe`. The SDK also needs Rust **nightly** (rustup installed via
-  winget, nightly toolchain added). Run the build with `RUSTUP_TOOLCHAIN=nightly` set, or the Rust header step
-  fails on stable. Details: `docs/reviews/actor-camera-probe-impl.md`, section 1.
+- SDK clone and build: see "Where the code lives". The upstream remote is someone else's repo and must not be
+  pushed to. The build needs Rust **nightly**, which `build-aim.bat` sets itself.
 - GitHub: `git push` to this notes repo works (used 2026-12-16). The `gh` CLI token was invalid on 2026-12-15 and
   hasn't been rechecked.
 - Disk: about 39 GB free on C: after the first full build (2026-12-16).
@@ -270,3 +266,8 @@ installed here:
 58. 2026-12-26: user tested the current build, likes it, performance good. The menu look can wait for a later round. Next feature wanted, not planned or specced yet: chams. NPCs show green when visible, red when blocked by a wall, both colours changeable in the menu. User also wants to use more compute, including further work on the test lab.
 59. 2026-12-26: user approved moving record and replay to the front of the lab work. Plan: recorder, replay, aim scores and scene pictures, then build chams and prove it in the lab only, then the user checks it in the game. Prompt: `docs/handoff-prompts/agent-1-lab-record.md` (branch `record` off `recoil`, separate `Recorder` mod). Agent 2 needed before install.
 60. 2026-12-26: game recorder built, a separate read-only mod (`Mods/Recorder`, branch `record` at `1ba515c5`, off `ff79c34d`). F5 starts and stops, F6/F7/F8 mark an NPC visible, hidden or partly visible. It records camera, NPCs, bones, mouse and rays on three layers. Reader: `tools/lab/recording.py`. Two new lab suites, all 41 pass. Not installed, and the raycast has never run in the game: its layout comes from reading the exe. Next: Agent 2 review, install on the user's word, a 20-second test clip, then the recording session. All steps are in `docs/reviews/lab-record-impl.md`.
+
+61. 2026-12-26: all mod code moved into this repo with its history (135 commits, `record` and `menu` merged).
+Builds from here (BUILD OK) and passes the lab (41 of 41). The combined build is not installed or tested in-game.
+The bone probe experiments (`bonememprobe`, `2`, `3`) and two early `aimassist` commits are still only in the SDK
+clone and `hitman-internal`. No license file yet.

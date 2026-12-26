@@ -1,3 +1,7 @@
+> **Moved 2026-12-26.** Mod source, build and pushes are in this repo now. `PROJECT.md`, "Where the code lives",
+> overrides every SDK clone path, branch, worktree and `mine` remote named below. The recorder was rebuilt
+> from the new layout: `Recorder.dll` SHA-256 is now `9ea8cfd61d1bd4a78ecaded535a3dbe806bdc34317bee13c313b2f9608b7fc93`.
+
 # Game recorder: implementation notes
 
 Task: `docs/handoff-prompts/agent-1-lab-record.md`. SDK branch `record`, off `ff79c34d` (the commit that is installed now).

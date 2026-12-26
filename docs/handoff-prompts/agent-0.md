@@ -1,3 +1,6 @@
+> **Moved 2026-12-26.** Mod source, build and pushes are in this repo now. `PROJECT.md`, "Where the code lives",
+> overrides every SDK clone path, branch, worktree and `mine` remote named below.
+
 # You are Agent 0
 
 Paste this whole file as the first message of a fresh session. It is your orientation. After reading it, follow the

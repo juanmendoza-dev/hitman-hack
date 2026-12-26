@@ -53,7 +53,7 @@ LOOK_LAGS = range(4)  # frames between a mouse move and the camera turn
 ENOUGH_RAYS = 1000  # on one layer, before it looks odd that none hit
 CAMERA_CUT = 10.0  # degrees in one frame, over that it was a cut and not the mouse
 ENOUGH_MOVES = 60  # frames with mouse movement, to compare them with the camera
-FAR_MARK = 3.0  # degrees off the crosshair, over that it may be the wrong NPC. An estimate
+FAR_MARK = 3.0  # degrees off the crosshair, over that it may be the wrong NPC. An estimate, the same as c_FarMark in Recorder.cpp
 
 
 class NotARecording(Exception):

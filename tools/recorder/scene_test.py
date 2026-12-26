@@ -82,9 +82,10 @@ glass = rays_of(1002, SHOT)
 expect({things.get(r.thing) for r in glass} == {GLASS} and {r.layer for r in glass} == {7}, "layer 3 stops at the glass")
 
 marks = [(f, m) for f in frames for m in f.marks]
-expect([(m.kind, m.state) for _, m in marks] == [(1, 1), (2, 1), (3, 1), (1, 3)], "four marks: visible, hidden, partly, nobody. The one in the pause isn't there")
-expect([m.npc for _, m in marks[:3]] == [number[1000], number[1001], number[1002]] and marks[3][1].npc == recording.NO_NPC, "each on the right NPC")
-expect(all(any(r.id == m.npc and len(r.joints) == 7 for r in f.rays) for f, m in marks[:3]), "and its rays are in the same frame")
+expect([(m.kind, m.state) for _, m in marks] == [(1, 1), (2, 1), (3, 1), (1, 1), (1, 3)], "five marks: visible, hidden, partly, far off, nobody. The one in the pause isn't there")
+expect([m.npc for _, m in marks[:4]] == [number[1000], number[1001], number[1002], number[1000]] and marks[4][1].npc == recording.NO_NPC, "each on the right NPC")
+expect(all(m.angle < 3 for _, m in marks[:3]) and 5.9 < marks[3][1].angle < 7, f"with its angle off the crosshair ({marks[3][1].angle:.1f} for the far one)")
+expect(all(any(r.id == m.npc and len(r.joints) == 7 for r in f.rays) for f, m in marks[:4]), "and its rays are in the same frame")
 expect(all(0 <= f.time - m.press_micros / 1e6 < 0.05 for f, m in marks), "within 50 ms of the key")
 
 paused = [f for f in frames if f.flags & recording.PAUSED]
@@ -98,6 +99,8 @@ missing = recording.Checker(first).run()
 expected = {"no camera": 5, "no player": 6, "no NPC list": 7}
 expect(dict(missing.wrong) == expected, f"what was missing is noticed, and nothing else ({dict(missing.wrong)})")
 expect(any(r.kind == recording.UNIDENTIFIED for f in second_level for rays in f.rays for x in rays.joints.values() for r in x), "a hit that names nonsense is 'not identified'")
+far = [p for p in missing.problems() if "off the crosshair" in p]
+expect(len(far) == 1 and f"NPC {number[1000]}" in far[0], f"the reader reports the far mark, not the one on nobody ({far})")
 off = [f for f in second_level if f.npcs and not f.flags & recording.RAYS]
 expect(len(off) == 9 and all(npc.ray_state == 5 for f in off for npc in f.npcs) and not any(f.rays for f in off), "without a collision manager nobody counts as tested")
 expect("2 frames later" in missing.look.result()[0] and not missing.look.result()[1], f"the mouse turns the camera: {missing.look.result()[0]}")

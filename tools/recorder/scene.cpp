@@ -366,12 +366,16 @@ namespace {
         Expect(Shows("0"), "the NPC at the crosshair wears its number");
         Press(VK_F6);
         Expect(Shows("VISIBLE: NPC 0, 8 m"), "F6 marks it visible");
+        Expect(Shows(" deg off") && !Shows("FAR OFF"), "the message has the angle, and no warning for a mark on the crosshair");
         LookAt(20.f);
         Press(VK_F7);
         Expect(Shows("HIDDEN: NPC") && Shows("12 m"), "F7 marks the one behind the wall hidden");
         LookAt(-20.f);
         Press(VK_F8);
         Expect(Shows("PARTLY: NPC") && Shows("12 m"), "F8 marks the one behind the glass partly visible");
+        LookAt(-6.f); // over 10 degrees from everyone but the first
+        Press(VK_F6);
+        Expect(Shows("VISIBLE: NPC 0, 8 m, 6.") && Shows("FAR OFF, mark again"), "a mark 6 degrees off says so and asks for another");
         LookAt(150.f);
         Press(VK_F6);
         Expect(Shows("nobody near the crosshair"), "a mark with nobody there says so");

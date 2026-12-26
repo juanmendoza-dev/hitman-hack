@@ -33,6 +33,7 @@ namespace {
     constexpr uint64_t c_RenderMaxAge = 250'000;
     constexpr int c_SettleUpdates = 15;        // in a row with the scene playing, after it was cleared
     constexpr int c_BoneWarningFrames = 120;    // in a row with NPCs near and not one skeleton
+    constexpr float c_FarMark = 3.f;            // degrees off the crosshair, over that it may be the wrong NPC. An estimate
     constexpr std::chrono::seconds c_ResultTime(8); // the sign stays after the stop
 
     constexpr float c_SignTop = 0.03f; // of the screen's height
@@ -258,7 +259,8 @@ void Recorder::TellLastMark(const Mark& p_Mark) {
 
     switch (p_Mark.m_State) {
         case MarkState::Ok:
-            std::format_to_n(s_Text.data(), s_Text.size() - 1, "{}: NPC {}, {:.0f} m", s_Kind, p_Mark.m_Npc, p_Mark.m_Distance);
+            std::format_to_n(s_Text.data(), s_Text.size() - 1, "{}: NPC {}, {:.0f} m, {:.1f} deg off{}", s_Kind, p_Mark.m_Npc, p_Mark.m_Distance,
+                p_Mark.m_Angle, p_Mark.m_Angle <= c_FarMark ? "" : ". FAR OFF, mark again");
             break;
         case MarkState::Ambiguous:
             std::format_to_n(s_Text.data(), s_Text.size() - 1, "{}: NPC {} or {}? Too close together, mark again", s_Kind, p_Mark.m_Npc, p_Mark.m_RunnerUp);

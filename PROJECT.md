@@ -22,6 +22,19 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 - Never install into the game folder without the user saying so. Build output stays in the project's build folder
   until the user asks for an install.
 
+## Where the code lives (since 2026-12-26)
+
+Read this first. It replaces anything older about the SDK clone, its branches and `hitman-internal`.
+
+- All mod code is in this repo: `Mods/AimAssist`, `Mods/Recorder`. Edit, commit and push here (`origin`, the public
+  `hitman-hack` repo). Never commit mod source in the SDK clone or its worktrees, and don't push to `mine`
+  (`hitman-internal`, being retired).
+- The SDK clone `projects\hitman-aim\ZHMModSDK` stays on its branch `hitman-hack`: pinned upstream plus our few SDK
+  changes, which are saved here as `sdk/aimassist.patch` (how to regenerate: `sdk/README.md`).
+- Build: `build-aim.bat` in this repo. Output is still in the clone's `_build\x64-Release`. Never installs.
+- The worktrees `ZHMModSDK-headbone` and `ZHMModSDK-aimtune` are old copies. Don't use them.
+- Older commit hashes in these notes and in `docs/` are from the SDK clone. `docs/mod-commit-map.txt` gives the new ones.
+
 ## Workflow: three agents
 
 | Agent | Model | Effort | Role |

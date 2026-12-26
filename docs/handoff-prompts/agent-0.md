@@ -201,3 +201,6 @@ Prompt-engineering rules:
 - Don't over-scope. One feature at a time, smallest useful version first.
 - Don't invent SDK APIs, struct fields or offsets. If you haven't read it in the SDK source or seen it at runtime,
   say you haven't.
+
+Where the code lives, how to build and where to push: `PROJECT.md`, "Where the code lives". Put that in every new
+handoff prompt instead of an SDK clone branch or worktree.

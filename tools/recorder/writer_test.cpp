@@ -91,7 +91,7 @@ namespace {
         s_Head.m_LookX = Look(p_Index);
         s_Head.m_LookY = Look(p_Index + 1000);
         s_Head.m_LookReadsX = 1;
-        s_Head.m_LookReadsY = 2;
+        s_Head.m_LookReadsY = s_IsPlaying ? 1 : 2; // the game reads each once a frame, the 2 shows that the axes aren't swapped
         p_Yaw += c_Gain * Look(p_Index - 2);
         if (!s_IsPlaying) {
             s_Head.m_Flags = FrameFlag::Paused | FrameFlag::Foreground;

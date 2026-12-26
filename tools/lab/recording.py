@@ -52,6 +52,8 @@ MAX_FIGURE = 3.5  # m from the root to a joint of someone alive
 LOOK_LAGS = range(4)  # frames between a mouse move and the camera turn
 ENOUGH_RAYS = 1000  # on one layer, before it looks odd that none hit
 CAMERA_CUT = 10.0  # degrees in one frame, over that it was a cut and not the mouse
+ENOUGH_MOVES = 60  # frames with mouse movement, to compare them with the camera
+FAR_MARK = 3.0  # degrees off the crosshair, over that it may be the wrong NPC. An estimate
 
 
 class NotARecording(Exception):
@@ -322,11 +324,12 @@ class LookCheck:
             self.runs[zoom].append([])
         self.last = frame.sequence, yaw, zoom
 
-    def result(self) -> tuple[str, bool]:
+    def result(self) -> tuple[str, str]:
+        """What was found, and what is wrong with it if anything is."""
         runs = max(self.runs.values(), key=lambda runs: sum(map(len, runs)), default=[])
         moves = sum(look != 0 for run in runs for look, _ in run)
-        if moves < 60:
-            return f"mouse and camera: only {moves} frames with mouse movement, too few to compare", True
+        if moves < ENOUGH_MOVES:
+            return f"mouse and camera: only {moves} frames with mouse movement, too few to compare", "The mouse is not checked, record more turning"
         best = (0.0, 0.0, 0)
         for lag in LOOK_LAGS:
             pairs = [(run[i][0], run[i + lag][1]) for run in runs for i in range(len(run) - lag)]
@@ -334,7 +337,36 @@ class LookCheck:
             if abs(r) > abs(best[0]):
                 best = r, gain, lag
         r, gain, lag = best
-        return f"mouse and camera: correlation {r:+.2f}, {gain:+.4f} deg per unit, {lag} frames later", abs(r) >= 0.5
+        return f"mouse and camera: correlation {r:+.2f}, {gain:+.4f} deg per unit, {lag} frames later", "" if abs(r) >= 0.5 else "The look input is probably wrong"
+
+
+class AxisReads:
+    """How often the game read one mouse axis in each playing frame, and whether anything ever came of it."""
+
+    def __init__(self, name: str):
+        self.name = name
+        self.frames = self.read = 0
+        self.unread, self.repeated = [], []  # frame numbers
+        self.has_moved = False
+
+    def add(self, sequence: int, value: float, reads: int):
+        self.frames += 1
+        self.read += reads > 0
+        self.has_moved |= value != 0
+        if reads == 0:
+            self.unread.append(sequence)
+        elif reads > 1:
+            self.repeated.append(sequence)
+
+    def problems(self) -> list[str]:
+        found = []
+        if self.unread:
+            found.append(f"the game didn't read the mouse {self.name} in {len(self.unread)} of {self.frames} playing frames, first in frame {self.unread[0]}")
+        if self.repeated:
+            found.append(f"the game read the mouse {self.name} more than once in {len(self.repeated)} of {self.frames} playing frames, first in frame {self.repeated[0]}")
+        if self.read and not self.has_moved:
+            found.append(f"the mouse {self.name} was read in {self.read} frames and was 0 every time")
+        return found
 
 
 class Checker:
@@ -346,6 +378,7 @@ class Checker:
         self.wrong = Counter()  # what -> how often
         self.first_wrong: dict[str, int] = {}
         self.look = LookCheck()
+        self.axes = AxisReads("left-right"), AxisReads("up-down")
         self.frames = self.playing = self.paused = self.other = 0
         self.times: list[float] = []
         self.npcs: dict[int, list[bool]] = {}  # id -> [seen alive, seen dead]
@@ -386,11 +419,18 @@ class Checker:
             self.last_seen.clear()
             return
         self.playing += 1
+        self.check_mouse(frame)
         self.check_views(frame)
         self.check_npcs(frame)
         self.check_rays(frame)
         self.ray_micros.append(frame.ray_micros)
         self.capture_micros.append(frame.capture_micros)
+
+    def check_mouse(self, frame: Frame):
+        for axis, value, reads in zip(self.axes, frame.look, frame.look_reads):
+            axis.add(frame.sequence, value, reads)
+        if not finite(frame.look):
+            self.note("mouse input has a NaN", frame)
 
     def check_views(self, frame: Frame):
         if not frame.flags & CAMERA:
@@ -498,10 +538,11 @@ class Checker:
             found.append("not one ray")
         found += self.ray_problems()
         found += [f"{what}: {count} times, first in frame {self.first_wrong[what]}" for what, count in self.wrong.most_common()]
-        look, is_good = self.look.result()
-        if not is_good:
-            found.append(look + ". The look input is probably wrong")
-        return found
+        found += [problem for axis in self.axes for problem in axis.problems()]
+        look, problem = self.look.result()
+        if problem:
+            found.append(f"{look}. {problem}")
+        return found + self.mark_problems()
 
     def ray_problems(self) -> list[str]:
         layers, rays, found = range(len(self.recording.layers)), 0, []
@@ -512,6 +553,11 @@ class Checker:
         if rays >= ENOUGH_RAYS and not any(self.hits[layer, TARGET] for layer in layers):
             found.append("no ray ever hit the NPC it was meant for, so hits on NPCs are probably not recognised")
         return found
+
+    def mark_problems(self) -> list[str]:
+        return [f"the {MARK_KINDS.get(mark.kind, mark.kind)} mark at {mark.press_micros / 1e6:.1f} s on NPC {mark.npc} is {mark.angle:.1f} degrees off the crosshair. "
+                f"It may be the wrong person, don't use it (the limit of {FAR_MARK:.0f} is an estimate)"
+                for _, mark in self.marks if mark.npc != NO_NPC and not mark.angle <= FAR_MARK]
 
     def fail_text(self, fails: Counter) -> str:
         names = self.names("bone_fails")

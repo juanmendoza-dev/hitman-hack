@@ -207,6 +207,19 @@ BUGS = [
     Bug("reader-no-npc-hit", "no ray ever recognising an NPC goes unnoticed", "Recorder/recording.py",
         "if rays >= ENOUGH_RAYS and not any(self.hits[layer, TARGET] for layer in layers):", "if False:"),
     Bug("reader-nan", "NaNs aren't noticed", "Recorder/recording.py", "return all(map(math.isfinite, values))", "return True"),
+    Bug("reader-no-reads", "frames in which the game never read the mouse go unnoticed", "Recorder/recording.py", "if reads == 0:", "if False:"),
+    Bug("reader-many-reads", "more than one mouse read in a frame goes unnoticed", "Recorder/recording.py", "elif reads > 1:", "elif False:"),
+    Bug("reader-dead-mouse", "a mouse axis that is read but stays 0 goes unnoticed", "Recorder/recording.py",
+        "if self.read and not self.has_moved:", "if False:"),
+    Bug("reader-one-axis", "only left-right is checked", "Recorder/recording.py",
+        'self.axes = AxisReads("left-right"), AxisReads("up-down")', 'self.axes = AxisReads("left-right"),'),
+    Bug("reader-nan-mouse", "a NaN in the mouse input goes unnoticed", "Recorder/recording.py", "if not finite(frame.look):", "if False:"),
+    Bug("reader-short-clip", "too little mouse movement to compare counts as good", "Recorder/recording.py",
+        '"The mouse is not checked, record more turning"', '""'),
+    Bug("reader-far-mark", "a mark far off the crosshair goes unnoticed", "Recorder/recording.py",
+        "and not mark.angle <= FAR_MARK]", "and False]"),
+    Bug("reader-nan-mark", "a mark whose angle is a NaN goes unnoticed", "Recorder/recording.py",
+        "and not mark.angle <= FAR_MARK]", "and mark.angle > FAR_MARK]"),
 ]
 
 

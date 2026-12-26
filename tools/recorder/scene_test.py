@@ -100,7 +100,7 @@ expect(dict(missing.wrong) == expected, f"what was missing is noticed, and nothi
 expect(any(r.kind == recording.UNIDENTIFIED for f in second_level for rays in f.rays for x in rays.joints.values() for r in x), "a hit that names nonsense is 'not identified'")
 off = [f for f in second_level if f.npcs and not f.flags & recording.RAYS]
 expect(len(off) == 9 and all(npc.ray_state == 5 for f in off for npc in f.npcs) and not any(f.rays for f in off), "without a collision manager nobody counts as tested")
-expect("2 frames later" in missing.look.result()[0] and missing.look.result()[1], f"the mouse turns the camera: {missing.look.result()[0]}")
+expect("2 frames later" in missing.look.result()[0] and not missing.look.result()[1], f"the mouse turns the camera: {missing.look.result()[0]}")
 expect(all(abs(f.fov - 60) < 0.01 for f in level[5:]) and all(math.dist(f.camera[9:], f.render[9:]) < 0.01 for f in level[5:]), "the drawn camera and its FOV are there")
 expect(all(f.look_reads == (1, 1) for f in frames[1:]), "one mouse read a frame, as the game made it")
 

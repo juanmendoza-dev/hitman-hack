@@ -20,6 +20,10 @@ for, and show its results at a glance.
 - No mod or SDK source edits (stage 9 excepted), no install into the game folder, no game launch.
 - A new dependency needs the user's OK.
 
+Order changed, approved by the user 2026-12-26: stage 9 (record and replay) goes first, so the lab runs on real game data.
+Its recorder is being built now; replay follows. Then 6 and 7, then the rest. Chams is the first feature to be proven in
+the lab before it is tried in the game.
+
 ## Stages
 
 | # | Stage | What it gives | Needs | Done when | Status |
@@ -32,7 +36,7 @@ for, and show its results at a glance.
 | 6 | Aim scores | Time to head, overshoot, hit rate, compared between two builds | 2 | A deliberately slower aim shows a worse score | |
 | 7 | Scene pictures | Images of what ESP, skeletons and tracers draw | none | A moved line is flagged against the saved picture | |
 | 8 | Results page | One local page: pass or fail, speed history, coverage, scores, pictures | 1, 6, 7 | Opens from disk and reads well on a phone screen | |
-| 9 | Record and replay | Real NPC, camera and mouse data played back in the lab | 2; the user | A recorded session replays with the same result twice | |
+| 9 | Record and replay | Real NPC, camera and mouse data played back in the lab | the user | A recorded session replays with the same result twice | recorder prompt written |
 
 ## Notes
 

@@ -100,7 +100,7 @@ private:
     // Any thread.
     std::atomic<bool> m_IsRecording { false };
     std::atomic<bool> m_IsSignOn { false };
-    std::atomic<bool> m_IsSceneCleared { false }; // no capture until the scene plays again
+    std::atomic<int> m_SettleUpdates { 0 }; // left until the level is read again, set when the game clears its scene
     std::atomic<uint16_t> m_Scene { 0 };
     std::atomic<float> m_LookX { 0.f };
     std::atomic<float> m_LookY { 0.f };

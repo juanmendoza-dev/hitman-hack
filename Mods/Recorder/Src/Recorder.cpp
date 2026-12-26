@@ -31,6 +31,7 @@ namespace {
 
     constexpr uint64_t c_MarkMaxAge = 500'000;  // microseconds a mark waits for a frame, in a pause none comes
     constexpr uint64_t c_RenderMaxAge = 250'000;
+    constexpr int c_SettleUpdates = 15;        // in a row with the scene playing, after it was cleared
     constexpr int c_BoneWarningFrames = 120;    // in a row with NPCs near and not one skeleton
     constexpr std::chrono::seconds c_ResultTime(8); // the sign stays after the stop
 
@@ -315,7 +316,7 @@ void Recorder::BeginFrame(const SGameUpdateEvent& p_Event) {
 
 // Doesn't run in menus, in the pause and while loading.
 void Recorder::OnPlayUpdate(const SGameUpdateEvent& p_Event) {
-    if (!m_IsRecording.load() || m_IsSceneCleared.load() || !IsScenePlaying()) {
+    if (!m_IsRecording.load() || m_SettleUpdates.load() > 0 || !IsScenePlaying()) {
         return;
     }
 
@@ -375,8 +376,12 @@ void Recorder::OnUpdate(const SGameUpdateEvent& p_Event) {
     PushFrame();
     DropOldMarks();
 
-    if (IsScenePlaying()) {
-        m_IsSceneCleared = false;
+    // The loading stage can still say "playing" while a cleared scene is being taken down.
+    if (!IsScenePlaying()) {
+        m_SettleUpdates = c_SettleUpdates;
+    }
+    else if (m_SettleUpdates.load() > 0) {
+        --m_SettleUpdates;
     }
 
     if (m_Writer.GetState() != Writer::State::Recording) {
@@ -555,7 +560,7 @@ DEFINE_PLUGIN_DETOUR(Recorder, float, OnAnalog, ZInputAction* th, int32_t p_Cont
 }
 
 DEFINE_PLUGIN_DETOUR(Recorder, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
-    m_IsSceneCleared = true;
+    m_SettleUpdates = c_SettleUpdates;
     ++m_Scene;
 
     return HookAction::Continue();

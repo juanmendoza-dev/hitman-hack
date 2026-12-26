@@ -159,6 +159,8 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path) -> li
           for name, checks in SPIN_CREATE.items()],
         Suite("recoil", "recoil", ["test.exe", exe], 63, PassLines("all passed"), needs_exe=True),
         Suite("tracers", "tracers", ["test.exe"], 9, PassLines("ALL PASS")),
+        Suite("recorder", "recorder", [python, "-I", str(tools / "recorder/recording_test.py"), "test.exe", "recording.py"], 64,
+              PassLines("ALL PASSED")),
         Suite("menu", "menu", ["menu_preview.exe", "--test"], 126703, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
         Suite("patterns", "none", [python, "-I", str(tools / "verify_patterns.py"), exe, sdk], 267,
               Patterns(exe_sha, KNOWN_MISSING, KNOWN_AMBIGUOUS), 120, needs_exe=True),

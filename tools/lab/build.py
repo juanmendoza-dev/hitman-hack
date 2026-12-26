@@ -54,7 +54,7 @@ def compiler_environment() -> dict[str, str]:
 
 
 class Builder:
-    """source: the copy of Mods/AimAssist/Src. include: the SDK headers that go with it, the worktree's by default.
+    """source: the copy of Mods/AimAssist/Src, with the recorder's files in source/Recorder (see lab.copy_recorder). include: the SDK headers that go with it, the worktree's by default.
     base and changed: another build of the same source except for this one file, to reuse what the file isn't part of."""
 
     def __init__(self, sdk: Path, source: Path, out: Path, environment: dict[str, str], options: Path | None = None,
@@ -207,6 +207,18 @@ class Builder:
 
     def build_tracers(self, folder: Path):
         self.build_test(folder, "c++20", [TOOLS / "tracers/tracer_test.cpp"], [self.source])
+
+    def recorder_source(self) -> Path:
+        folder = self.source / "Recorder"
+        if not folder.exists():
+            raise Missing("no recorder source (Mods/Recorder is on the SDK clone's branch record, see --recorder)")
+        return folder
+
+    def build_recorder(self, folder: Path):
+        source = self.recorder_source()
+        shutil.copy2(source / "recording.py", folder)
+        self.build_test(folder, "c++latest", [TOOLS / "recorder/writer_test.cpp",
+                        *[source / f"Record{part}.cpp" for part in ("Format", "Header", "Writer")]], [source])
 
     def build_menu(self, folder: Path):
         self.need_sdk_build()

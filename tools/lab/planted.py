@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import TOOLS, Builder, compiler_environment
-from lab import EXE, EXE_SHA, OUT, SDK, copy_source, exe_problem, fresh, run_all, verdict
+from lab import EXE, EXE_SHA, OUT, RECORDER, SDK, copy_recorder, copy_source, exe_problem, fresh, run_all, verdict
 from suites import FAIL, PASS, all_suites
 
 # Which built programs contain a source file. Spin and Recoil are in the DLL too, but their hooks need the game's code,
@@ -26,6 +26,8 @@ PROGRAMS = {
     "BoneRead.cpp": BONES, "SkeletonEsp.cpp": BONES, "AimAssist.cpp": {"bench", "scenarios"},
     "TracerMath.h": {"tracers", "bench", "scenarios"},
     "SpinPose.h": {"spin_pose", "spin_hook", "spin_create"}, "Spin.cpp": {"spin_pose", "spin_hook", "spin_create"},
+    "Recorder/RecordFormat.cpp": {"recorder"}, "Recorder/RecordHeader.cpp": {"recorder"}, "Recorder/RecordWriter.cpp": {"recorder"},
+    "Recorder/recording.py": {"recorder"},
     "Recoil.cpp": {"recoil"}, "RecoilMath.h": {"recoil"}, "Menu.cpp": {"menu"}, "MenuWidgets.cpp": {"menu"},
 }
 BUGS_AT_ONCE = 5
@@ -133,6 +135,34 @@ BUGS = [
         "const bool s_IsLive = std::chrono::steady_clock::now() - s_Frame.m_Time <= c_EspFrameMaxAge;", "const bool s_IsLive = true;"),
     Bug("skeleton-crossed", "a skeleton line starts at the wrong arm", "AimAssist.cpp",
         "{ SkeletonJoint::LeftUpperArm, SkeletonJoint::LeftForearm },", "{ SkeletonJoint::RightUpperArm, SkeletonJoint::LeftForearm },"),
+    Bug("record-joint-axis", "a joint's Y is stored from its X", "Recorder/RecordFormat.cpp",
+        "p_Point.y - p_Root.y", "p_Point.x - p_Root.y"),
+    Bug("record-overflow", "a joint too far for 16 bits wraps around instead of being left out", "Recorder/RecordFormat.cpp",
+        "if (!(std::fabs(s_Scaled) <= 32767.f)) {", "if (false) {"),
+    Bug("record-count", "counts over the array's size are not cut", "Recorder/RecordFormat.cpp",
+        "s_Head.m_JointCount = std::min<uint8_t>(s_Head.m_JointCount, c_RayJointCount);", ""),
+    Bug("record-layer-table", "the layer table in the header is empty", "Recorder/RecordHeader.cpp",
+        "for (const uint32_t s_Mask : p_Masks) {", "for (const uint32_t s_Mask : { 0u }) {"),
+    Bug("record-wrap", "the buffer's end isn't handled", "Recorder/RecordWriter.cpp",
+        "const size_t s_UntilEnd = std::min(p_Size, m_Capacity - s_Offset);", "const size_t s_UntilEnd = p_Size > m_Capacity - s_Offset ? 0 : p_Size;"),
+    Bug("record-silent-drop", "a dropped frame isn't counted", "Recorder/RecordWriter.cpp", "            ++m_FramesDropped;\n", ""),
+    Bug("record-drop-no-gap", "a dropped frame leaves no gap in the numbers", "Recorder/RecordWriter.cpp",
+        "            ++m_FramesDropped;\n", "            ++m_FramesDropped;\n            --m_NextSequence;\n"),
+    Bug("record-no-end", "the end mark is missing", "Recorder/RecordWriter.cpp",
+        "s_IsGood = WriteChunk(s_File, ChunkType::End, m_NextSequence, &s_End, sizeof(s_End));", "(void)s_End;"),
+    Bug("record-late-write", "nothing is written before the stop, so a crash loses all", "Recorder/RecordWriter.cpp",
+        "s_IsGood = WriteQueued(s_File);", "s_IsGood = !s_IsLast || WriteQueued(s_File);"),
+    Bug("record-overwrite", "an older recording is overwritten", "Recorder/RecordWriter.cpp", "CREATE_NEW", "CREATE_ALWAYS"),
+    Bug("record-hides-error", "a failed write looks like a normal stop", "Recorder/RecordWriter.cpp",
+        "        if (!s_IsGood) {\n            Fail(State::WriteFailed);\n        }\n", ""),
+    Bug("record-allocates", "memory from the heap for every frame", "Recorder/RecordWriter.cpp",
+        "const size_t s_Size = EncodeFrame(p_Frame, m_Packed);",
+        "const auto s_Copy = std::make_unique<Frame>(p_Frame);\n        const size_t s_Size = EncodeFrame(*s_Copy, m_Packed);"),
+    Bug("reader-no-checksum", "damaged frames are accepted", "Recorder/recording.py",
+        "if zlib.crc32(self.data[start:start + size], zlib.crc32(self.data[at + 4:at + 16])) != crc:", "if False:"),
+    Bug("reader-hides-cut", "a cut file isn't reported", "Recorder/recording.py", "        if recording.cut:\n", "        if False:\n"),
+    Bug("reader-blind", "teleporting NPCs aren't noticed", "Recorder/recording.py", "if step > MIN_JUMP and", "if False and"),
+    Bug("reader-nan", "NaNs aren't noticed", "Recorder/recording.py", "return all(map(math.isfinite, values))", "return True"),
 ]
 
 
@@ -150,6 +180,7 @@ def plant(bug: Bug, clean: Path, folder: Path) -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sdk", type=Path, default=Path(SDK))
+    parser.add_argument("--recorder", type=Path, default=Path(RECORDER))
     parser.add_argument("--exe", type=Path, default=Path(EXE))
     parser.add_argument("--only", nargs="+", choices=[b.name for b in BUGS], metavar="BUG")
     arguments = parser.parse_args()
@@ -162,7 +193,7 @@ def main() -> int:
     bugs = [b for b in BUGS if not arguments.only or b.name in arguments.only]
     top = fresh(OUT / "planted")
     clean = top / "none/src"
-    commit = copy_source(sdk, clean)
+    commit = f"{copy_source(sdk, clean)}, recorder {copy_recorder(arguments.recorder, clean / 'Recorder')}"
     environment = compiler_environment()
     programs = set().union(*(PROGRAMS[b.file] for b in bugs))
     suites = [s for s in all_suites(str(exe), EXE_SHA, str(sdk), sys.executable, TOOLS) if s.target in programs]

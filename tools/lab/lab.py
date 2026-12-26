@@ -3,7 +3,7 @@
     run.bat                      everything, then the benchmark against the build in the game folder
     run.bat --base <commit>      benchmark against another commit
     run.bat --only recoil menu   some suites, no benchmark unless it is named
-    run.bat --sdk <worktree> --exe <copy of HITMAN3.exe>
+    run.bat --sdk <worktree> --exe <copy of HITMAN3.exe> --recorder <SDK clone with Mods/Recorder>
 
 Exit code: 0 all passed, 1 something failed, 2 nothing failed but something was skipped. The report and every program's
 output are in tools/lab/out. A green run doesn't replace the in-game test.
@@ -24,6 +24,7 @@ from suites import FAIL, PASS, SKIP, Result, Suite, all_suites, run_suite
 
 OUT = Path(__file__).resolve().parent / "out"
 SDK = r"C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone"
+RECORDER = r"C:\Users\superCookie\projects\hitman-aim\ZHMModSDK"  # the clone, on branch record
 EXE = r"C:\Users\superCookie\projects\hitman-aim\re-work\HITMAN3.exe"
 EXE_SHA = "2856380E426639AF0F3326140CC8081CD08B943FFAB002FED2F5AEF0FDF24F8F"
 WORKERS = 4  # each compiler run uses up to 4 cores of its own
@@ -45,6 +46,17 @@ def copy_source(sdk: Path, folder: Path) -> str:
     changed = git(sdk, "status", "--porcelain", "--", "Mods/AimAssist", "ZHMModSDK")
     name = f"{git(sdk, 'branch', '--show-current') or 'no branch'} {git(sdk, 'rev-parse', '--short=8', 'HEAD')}"
     return name + (" with uncommitted changes" if changed else "")
+
+
+def copy_recorder(clone: Path, folder: Path) -> str:
+    """Adds the recorder's source and its reader to the copy, and says which commit it is."""
+    if not (clone / "Mods/Recorder/Src").exists():
+        return f"none in {clone}"
+    shutil.copytree(clone / "Mods/Recorder/Src", folder)
+    shutil.copy2(TOOLS / "lab/recording.py", folder)
+    changed = git(clone, "status", "--porcelain", "--", "Mods/Recorder")
+    return f"{git(clone, 'branch', '--show-current') or 'no branch'} {git(clone, 'rev-parse', '--short=8', 'HEAD')}" + (
+        " with uncommitted changes" if changed else "")
 
 
 def run_all(suites: list[Suite], builder: Builder, logs: Path, no_exe: str, show=lambda result: None) -> list[Result]:
@@ -96,6 +108,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--sdk", type=Path, default=Path(SDK), help="SDK worktree with the mod's source, built at least once")
     parser.add_argument("--exe", type=Path, default=Path(EXE), help="copy of HITMAN3.exe 3.300.1.0")
+    parser.add_argument("--recorder", type=Path, default=Path(RECORDER), help="SDK clone with Mods/Recorder")
     parser.add_argument("--base", default=benchmark.BASE, help="commit the benchmark compares with")
     parser.add_argument("--only", nargs="+", metavar="SUITE", help="only these suites")
     arguments = parser.parse_args()
@@ -112,9 +125,9 @@ def main() -> int:
 
     run = fresh(OUT / "run")
     logs = fresh(run / "logs")
-    facts = {"Mod": copy_source(sdk, run / "src"), "Tests": git(TOOLS, "rev-parse", "--short=8", "HEAD") +
+    facts = {"Mod": copy_source(sdk, run / "src"), "Recorder": copy_recorder(arguments.recorder, run / "src/Recorder"), "Tests": git(TOOLS, "rev-parse", "--short=8", "HEAD") +
              (" with uncommitted changes" if git(TOOLS, "status", "--porcelain", "--", str(TOOLS)) else "")}
-    print(f"Testing {facts['Mod']}\n", flush=True)
+    print(f"Testing {facts['Mod']}, recorder {facts['Recorder']}\n", flush=True)
     show = lambda result: print(line(result), flush=True)
     table = ""
     try:

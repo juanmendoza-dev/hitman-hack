@@ -201,7 +201,7 @@ BUGS = [
         "        return; // counted by the writer, the marks stay for the next frame", "        m_MarkCount = 0;\n        return;"),
     Bug("record-mark-moves", "a late mark goes to whoever is at the crosshair by then", "Recorder/Recorder.cpp",
         "            m_Marks[i].m_HasTarget = true;\n", ""),
-    Bug("record-mark-waits", "a mark pressed in the pause is used after it", "Recorder/Recorder.cpp", "    DropOldMarks();\n\n    if (IsScenePlaying", "    if (IsScenePlaying"),
+    Bug("record-mark-waits", "a mark pressed in the pause is used after it", "Recorder/Recorder.cpp", "    DropOldMarks();\n", ""),
     Bug("reader-blind-layer", "a ray layer that never hits anything goes unnoticed", "Recorder/recording.py",
         "if rays >= ENOUGH_RAYS and self.hits[layer, NOTHING] == rays:", "if False:"),
     Bug("reader-no-npc-hit", "no ray ever recognising an NPC goes unnoticed", "Recorder/recording.py",

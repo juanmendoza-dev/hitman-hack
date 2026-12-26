@@ -271,3 +271,4 @@ installed here:
 Builds from here (BUILD OK) and passes the lab (41 of 41). The combined build is not installed or tested in-game.
 The bone probe experiments (`bonememprobe`, `2`, `3`) and two early `aimassist` commits are still only in the SDK
 clone on the PC. No license file yet.
+62. 2026-12-26: Agent 2 review of the recorder is needed (new mod, input hook, raycasts never run in the game). Prompt: `docs/handoff-prompts/agent-2-lab-record.md`. Install waits for its verdict and the user's word.

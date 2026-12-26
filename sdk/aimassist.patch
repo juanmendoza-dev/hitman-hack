@@ -1,0 +1,123 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f3fde5d7..669d40f5 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -66,10 +66,19 @@ set(MODS
+         World
+         FreelancerSeeder
+         QuickSave
++        AimAssist
++        Recorder
+ )
+ 
++set(HITMAN_HACK_DIR "" CACHE PATH "Checkout of the hitman-hack repo")
++
+ foreach (MOD IN LISTS MODS)
+-    add_subdirectory("Mods/${MOD}")
++    # AimAssist and Recorder live in the hitman-hack repo, not in this tree.
++    if (MOD STREQUAL "AimAssist" OR MOD STREQUAL "Recorder")
++        add_subdirectory("${HITMAN_HACK_DIR}/Mods/${MOD}" "Mods/${MOD}")
++    else ()
++        add_subdirectory("Mods/${MOD}")
++    endif ()
+ 
+     install(TARGETS ${MOD} RUNTIME DESTINATION bin/mods)
+     install(FILES $<TARGET_PDB_FILE:${MOD}> DESTINATION bin/mods)
+diff --git a/ZHMModSDK/Src/ModSDK.cpp b/ZHMModSDK/Src/ModSDK.cpp
+index d8572dc2..739e650f 100644
+--- a/ZHMModSDK/Src/ModSDK.cpp
++++ b/ZHMModSDK/Src/ModSDK.cpp
+@@ -439,6 +439,11 @@ void ModSDK::LoadConfiguration() {
+             const auto s_Value = s_Mod.second.get("use_game_cursor");
+             m_UseGameCursor = s_Value == "true" || s_Value == "1";
+         }
++
++        if (s_Mod.second.has("hide_sdk_menus")) {
++            const auto s_Value = s_Mod.second.get("hide_sdk_menus");
++            m_HideSdkMenus = s_Value == "true" || s_Value == "1";
++        }
+     }
+ }
+ 
+@@ -1014,9 +1019,13 @@ void ModSDK::OnDrawMenu() const {
+ }
+ 
+ void ModSDK::OnDrawUI(bool p_HasFocus) {
+-    m_UIConsole->Draw(p_HasFocus);
+-    m_UIMainMenu->Draw(p_HasFocus);
+-    m_UIModSelector->Draw(p_HasFocus);
++    // hide_sdk_menus in mods.ini: only the mods' own windows show. Focus (console_key, ui_toggle_key) is handled in
++    // ImGuiRenderer's WndProc, not here, so the keys work the same either way.
++    if (!m_HideSdkMenus) {
++        m_UIConsole->Draw(p_HasFocus);
++        m_UIMainMenu->Draw(p_HasFocus);
++        m_UIModSelector->Draw(p_HasFocus);
++    }
+ 
+     // If crash reporting is not configured, ask the user if they want to enable it.
+     if (!m_EnableSentry.has_value()) {
+diff --git a/ZHMModSDK/Src/ModSDK.h b/ZHMModSDK/Src/ModSDK.h
+index 1a1c76cd..b63ca228 100644
+--- a/ZHMModSDK/Src/ModSDK.h
++++ b/ZHMModSDK/Src/ModSDK.h
+@@ -363,6 +363,7 @@ private:
+     bool m_IsScaleformLoggingEnabled = false;
+ 
+     bool m_UseGameCursor = true;
++    bool m_HideSdkMenus = false;
+ 
+     std::unordered_map<ZRuntimeResourceID, TArray<uint32_t>> m_ResourceIdToChunkMap;
+     std::unordered_map<uint32_t, size_t> m_ChunkIndexToResourcePackageCount;
+diff --git a/ZHMModSDK/Src/Rendering/Renderers/ImGuiRenderer.cpp b/ZHMModSDK/Src/Rendering/Renderers/ImGuiRenderer.cpp
+index 306d68f0..5de3446d 100644
+--- a/ZHMModSDK/Src/Rendering/Renderers/ImGuiRenderer.cpp
++++ b/ZHMModSDK/Src/Rendering/Renderers/ImGuiRenderer.cpp
+@@ -282,6 +282,16 @@ void ImGuiRenderer::OnPresent(IDXGISwapChain3* p_SwapChain) {
+         return;
+     }
+ 
++    // With no window open there is nothing to draw, and submitting the empty list still costs the game a few
++    // microseconds on every present. The first empty frames are submitted as usual, so every frame context comes round
++    // once and lets go of the textures it holds.
++    const bool s_IsEmpty = m_RenderSnapshot->m_DrawData.TotalVtxCount == 0 && !HasPendingDeferredResources();
++    m_EmptyFrameCount = s_IsEmpty ? std::min(m_EmptyFrameCount + 1, c_MaxRenderedFrames + 1) : 0;
++
++    if (m_EmptyFrameCount > c_MaxRenderedFrames) {
++        return;
++    }
++
+     const auto s_NextFrame = (++m_FrameCounter) % m_FrameContext.size();
+     auto& s_FrameCtx = m_FrameContext[s_NextFrame];
+ 
+@@ -417,6 +427,11 @@ void ImGuiRenderer::FreeSRVDescriptor(
+     m_FreeSRVDescriptorIndices.push_back(s_Index);
+ }
+ 
++bool ImGuiRenderer::HasPendingDeferredResources() {
++    std::scoped_lock s_Lock(m_DescriptorMutex);
++    return !m_PendingDeferredResources.empty();
++}
++
+ std::vector<ImGuiRenderer::DeferredResource> ImGuiRenderer::TakeDeferredResources() {
+     std::scoped_lock s_Lock(m_DescriptorMutex);
+     return std::exchange(m_PendingDeferredResources, {});
+diff --git a/ZHMModSDK/Src/Rendering/Renderers/ImGuiRenderer.h b/ZHMModSDK/Src/Rendering/Renderers/ImGuiRenderer.h
+index ed9520f6..dea57131 100644
+--- a/ZHMModSDK/Src/Rendering/Renderers/ImGuiRenderer.h
++++ b/ZHMModSDK/Src/Rendering/Renderers/ImGuiRenderer.h
+@@ -147,6 +147,7 @@ namespace Rendering::Renderers {
+ 
+         void ReleaseDeferredResources(std::vector<DeferredResource>& p_Resources);
+ 
++        bool HasPendingDeferredResources();
+         std::vector<DeferredResource> TakeDeferredResources();
+ 
+         // Waits for the GPU, then releases deferred textures and draw data snapshots before textures are destroyed.
+@@ -203,6 +204,7 @@ namespace Rendering::Renderers {
+         SafeHandle m_FenceEvent;
+ 
+         std::atomic<std::uint32_t> m_FrameCounter { 0 };
++        std::size_t m_EmptyFrameCount = 0; // presents in a row with nothing to draw, present thread only
+         std::atomic<std::uint64_t> m_FenceValue { 0 };
+ 
+         // Guards the SRV descriptor free list and m_PendingDeferredResources.

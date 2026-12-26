@@ -133,18 +133,37 @@ class Builder:
         compile_with, link_with = self.ninja_block()
         shipped = self.sdk / "Mods/AimAssist/CMakeLists.txt"
         swap = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)] + self.mod_options(kind, self.options)
-        includes = [self.source, self.include, self.sdk / "External/IconFontCppHeaders"]
+        files = self.changed_files(folder, sorted(self.source.glob("*.cpp")))
+        self.compile_mod(folder, compile_with["DEFINES"].split(), swap(compile_with["FLAGS"], "compile"), [self.source], files)
+        self.link_mod(folder, "AimAssist.dll", swap(link_with["LINK_FLAGS"], "link"), link_with["LINK_LIBRARIES"].split())
+
+    def changed_files(self, folder: Path, files: list[Path]) -> list[Path]:
+        """What has to be compiled: with a base build only the changed file, the rest is copied from there."""
+        if not (self.base and self.changed.endswith(".cpp")):
+            return files
+        for path in self.base.need(folder.name).glob("*.obj"):
+            shutil.copy2(path, folder)
+        return [self.source / self.changed]
+
+    def compile_mod(self, folder: Path, defines: list[str], flags: list[str], includes: list[Path], files: list[Path]):
+        includes = [*includes, self.include, self.sdk / "External/IconFontCppHeaders"]
         outside = [self.vcpkg / "include", self.vcpkg / "include/directxtk12", self.build / "_deps/zhmtools-src/Libraries/ResourceLib/Include"]
-        files = sorted(self.source.glob("*.cpp"))
-        if self.base and self.changed.endswith(".cpp"):
-            for path in self.base.need("mod").glob("*.obj"):
-                shutil.copy2(path, folder)
-            files = [self.source / self.changed]
-        self.run(folder, "cl.exe", "/nologo", "/MP4", "/c", *compile_with["DEFINES"].split(), *swap(compile_with["FLAGS"], "compile"),
-                 *[f"/I{p}" for p in includes], *[f"/external:I{p}" for p in outside], "/external:W0", *files)
-        libraries = [self.build / name if "\\" in name or name.startswith("ResourceLib") else name for name in link_with["LINK_LIBRARIES"].split()]
-        self.run(folder, "link.exe", "/nologo", "/dll", "/out:AimAssist.dll", *swap(link_with["LINK_FLAGS"], "link"),
-                 *sorted(p.name for p in folder.glob("*.obj")), *libraries)
+        self.run(folder, "cl.exe", "/nologo", "/MP4", "/c", *defines, *flags, *[f"/I{p}" for p in includes],
+                 *[f"/external:I{p}" for p in outside], "/external:W0", *files)
+
+    def link_mod(self, folder: Path, name: str, flags: list[str], libraries: list[str]):
+        paths = [self.build / library if "\\" in library or library.startswith("ResourceLib") else library for library in libraries]
+        self.run(folder, "link.exe", "/nologo", "/dll", f"/out:{name}", *flags, *sorted(p.name for p in folder.glob("*.obj")), *paths)
+
+    def build_recorder_mod(self, folder: Path):
+        """Recorder.dll, with AimAssist's defines and libraries. Both CMakeLists give the same, apart from AimAssist's extra options."""
+        compile_with, link_with = self.ninja_block()
+        shipped = self.sdk / "Mods/AimAssist/CMakeLists.txt"
+        plain = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)]
+        source = self.recorder_source()
+        self.compile_mod(folder, [d.replace("AimAssist", "Recorder") for d in compile_with["DEFINES"].split()], plain(compile_with["FLAGS"], "compile"),
+                         [source, self.source], self.changed_files(folder, [*sorted(source.glob("*.cpp")), self.source / "BoneRead.cpp"]))
+        self.link_mod(folder, "Recorder.dll", plain(link_with["LINK_FLAGS"], "link"), link_with["LINK_LIBRARIES"].split())
 
     # ---- Programs that run the DLL, over the stand-in ZHMModSDK.dll ----
 
@@ -158,7 +177,11 @@ class Builder:
             return
         for name in ("AimAssist.dll", "AimAssist.pdb"):
             shutil.copy2(mod / name, folder / name)
-        imports = self.run(folder, "dumpbin.exe", "/imports:ZHMModSDK.dll", "AimAssist.dll")
+        self.compile_stand_in(folder, source, "AimAssist.dll")
+
+    def compile_stand_in(self, folder: Path, source: Path, dll: str):
+        """The stand-in ZHMModSDK.dll with what this DLL imports, and the program that loads it."""
+        imports = self.run(folder, "dumpbin.exe", "/imports:ZHMModSDK.dll", dll)
         names = [line.split()[1] for line in imports.splitlines() if IMGUI_NAMES.search(line)]
         (folder / "exports.def").write_text("EXPORTS\n" + "".join(f"{n}=ImGuiStub\n" for n in names))
         includes = [self.source, self.include, self.sdk / "External/IconFontCppHeaders", self.vcpkg / "include",
@@ -174,6 +197,15 @@ class Builder:
 
     def build_scenarios(self, folder: Path):
         self.build_stand_in(folder, TOOLS / "lab/scenarios.cpp")
+
+    def build_recorder_scene(self, folder: Path):
+        shutil.copy2(self.recorder_source() / "recording.py", folder)
+        shutil.copy2(self.need("recorder_mod") / "Recorder.dll", folder)
+        if self.base and self.changed.startswith("Recorder/"):  # none of the recorder's files is in the stand-in
+            for name in ("ZHMModSDK.dll", "bench.exe"):
+                shutil.copy2(self.base.need(folder.name) / name, folder)
+            return
+        self.compile_stand_in(folder, TOOLS / "recorder/scene.cpp", "Recorder.dll")
 
     # ---- Programs that compile parts of the mod into themselves ----
 

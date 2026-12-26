@@ -50,6 +50,7 @@ MAX_SPEED = 30.0  # m/s, over that an NPC teleported
 MIN_JUMP = 1.5  # m, a smaller step is never a teleport
 MAX_FIGURE = 3.5  # m from the root to a joint of someone alive
 LOOK_LAGS = range(4)  # frames between a mouse move and the camera turn
+CAMERA_CUT = 10.0  # degrees in one frame, over that it was a cut and not the mouse
 
 
 class NotARecording(Exception):
@@ -312,8 +313,9 @@ class LookCheck:
             self.last = None
             return
         yaw, zoom = camera_yaw(frame), round(frame.projection[1], 1)
-        if self.last and self.last[0] == frame.sequence - 1 and self.last[2] == zoom:
-            turn = (yaw - self.last[1] + 180) % 360 - 180
+        turn = (yaw - self.last[1] + 180) % 360 - 180 if self.last else 0.0
+        follows = self.last and self.last[0] == frame.sequence - 1 and self.last[2] == zoom
+        if follows and abs(turn) < CAMERA_CUT:
             self.runs[zoom][-1].append((frame.look[0], turn))
         else:
             self.runs[zoom].append([])
@@ -408,7 +410,7 @@ class Checker:
             self.fovs[round(frame.fov)] += 1
             if frame.flags & CAMERA and math.dist(frame.camera[9:], frame.render[9:]) > 5:
                 self.note("drawn camera is over 5 m from the game's", frame)
-        if not frame.flags & ACTORS:
+        if frame.flags & CAMERA and not frame.flags & ACTORS:  # without a camera it isn't asked for
             self.note("no NPC list", frame)
 
     def check_npcs(self, frame: Frame):

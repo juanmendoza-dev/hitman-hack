@@ -272,3 +272,5 @@ Builds from here (BUILD OK) and passes the lab (41 of 41). The combined build is
 The bone probe experiments (`bonememprobe`, `2`, `3`) and two early `aimassist` commits are still only in the SDK
 clone on the PC. No license file yet.
 62. 2026-12-26: Agent 2 review of the recorder is needed (new mod, input hook, raycasts never run in the game). Prompt: `docs/handoff-prompts/agent-2-lab-record.md`. Install waits for its verdict and the user's word.
+
+63. 2026-12-26: recorder reviewed (`docs/reviews/lab-record.md`): OK to install for the 20-second test clip, with conditions. Nothing found that should crash the game, but the ray call has still never run in it. Before the full session: the reader has to report missing mouse input, marks far from the crosshair need a warning, install step 2 needs the right hash (`9ea8cfd6...fc93`), and the restart belongs in its own short recording. Next: install on the user's word, then the clip.

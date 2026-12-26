@@ -36,7 +36,10 @@ Findings 1 to 4 should be settled before the full 8-minute session. None of them
 With fewer than 60 frames of mouse movement it says "too few to compare" and counts that as good. If `[recorder]` ends up under
 `[aimassist]` with the aimbot ticked, AimAssist answers first and the recorder sees no look calls at all.
 I set the mouse values and read counts of a good test recording to 0: `no problems found`, exit code 0.
-The read counts are already in every frame, so playing frames with 0 reads can be reported directly.
+The read counts are already in every frame, but the reader never looks at them. It should report playing frames with 0 reads, frames with more
+than one, and values that stay 0 although they were read.
+More than one matters because only the last read of a frame is kept, whatever controller it was for (`Recorder.cpp:551`, `555`, read from code).
+The nudge test saw exactly one read per axis and frame in the game (`aim-nudge-test-impl.md:362`), so I don't expect it.
 
 **2. A mark can go to the wrong person.** `Capture.h:20`, `Recorder.cpp:219`, `Recorder.cpp:261`.
 The nearest NPC within 10 degrees of the crosshair gets the mark. At 10 m that is up to 1.8 m to the side. It can also be someone behind a wall.
@@ -95,7 +98,7 @@ race as the other mods here (`PROJECT.md`, entry 11).
 - **Lock:** the calls around the ray get a source file and a line number, and the same pair wraps other reads. A second pair wraps changes. That
   fits PhysX's read and write lock. Strong support, not proof.
 - **Shutdown:** the manager pointer goes null, the recorder checks it every frame, and the release call is safe with null.
-- **Mouse detour:** always passes the call on unchanged, in any load order. Detours are removed before the mod is deleted.
+- **Mouse detour:** always passes the call on unchanged, in any load order. Detours are removed before the mod is deleted. No value is counted in two frames.
 - **Writer:** ring buffer order and bounds, F5 pressed fast, disk errors, dropped frames. Joints over 32 m are left out, not wrapped around.
 - **"Not tested" is never read as visible.** Each NPC has its own state for it.
 - **Install:** all 15 functions `Recorder.dll` needs are in the installed `ZHMModSDK.dll` (`2eb67b7a...34b8`). `AimAssist.dll` is `40f40be2...63af`. Both are as

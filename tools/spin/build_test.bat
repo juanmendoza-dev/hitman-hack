@@ -5,7 +5,7 @@ REM Arguments: the SDK worktree (built once, for MinHook), then a copy of HITMAN
 REM Example: build_test.bat C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone C:\Users\superCookie\projects\hitman-aim\re-work\HITMAN3.exe
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d "%~dp0"
-set FLAGS=/nologo /std:c++latest /O2 /EHsc /MT /W4 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /I %1\Mods\AimAssist\Src
+set "FLAGS=/nologo /std:c++latest /O2 /EHsc /MT /W4 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /I "%~dp0..\..\Mods\AimAssist\Src""
 set VCPKG=%1\_build\x64-Release\vcpkg_installed\x64-windows-zhm
 cl %FLAGS% spin_pose_test.cpp /Fe:spin_pose_test.exe || exit /b 1
 cl %FLAGS% /I include /I %VCPKG%\include spin_hook_test.cpp /Fe:spin_hook_test.exe /link /LIBPATH:%VCPKG%\lib minhook.x64.lib || exit /b 1

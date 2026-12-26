@@ -18,25 +18,24 @@ from pathlib import Path
 from statistics import median
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build import BuildError, Builder, Missing, compiler_environment
+from build import REPO, BuildError, Builder, Missing, compiler_environment
 from suites import FAIL, PASS, SKIP, Result, run_process
 
-BASE = "ff79c34d"  # the build in the game folder since 2026-12-21
+BASE = "311ac38b"  # the build in the game folder since 2026-12-21
 ROUNDS, NPCS, FRAMES = 5, 300, 50
 SLOWER, SMALLEST = 0.05, 2.0  # a difference under 5% or 2 microseconds isn't mentioned: two equal builds can be 1.5 apart
 
 
 def commit_builder(sdk: Path, commit: str, folder: Path, environment) -> Builder:
-    """A builder for the mod as it was in that commit: its source, its compiler options and the SDK headers of the time."""
+    """A builder for the mod as it was in that commit: its source and compiler options, with the SDK's current headers."""
     folder.mkdir(parents=True)
     archive = folder / "source.tar"
-    if subprocess.run(["git", "-C", str(sdk), "archive", "-o", str(archive), commit, "Mods/AimAssist", "ZHMModSDK/Include"],
+    if subprocess.run(["git", "-C", str(REPO), "archive", "-o", str(archive), commit, "Mods/AimAssist"],
                       capture_output=True).returncode:
-        raise BuildError(f"no commit {commit} in {sdk}")
+        raise BuildError(f"no commit {commit} in {REPO}")
     with tarfile.open(archive) as tar:
         tar.extractall(folder, filter="data")
-    # The one header the SDK's build generates. It only holds the version text.
-    shutil.copy2(sdk / "ZHMModSDK/Include/ModSDKVersion.h", folder / "ZHMModSDK/Include")
+    shutil.copytree(sdk / "ZHMModSDK/Include", folder / "ZHMModSDK/Include")
     mod = folder / "Mods/AimAssist"
     return Builder(sdk, mod / "Src", folder, environment, options=mod / "CMakeLists.txt", include=folder / "ZHMModSDK/Include")
 

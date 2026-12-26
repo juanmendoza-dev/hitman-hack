@@ -149,7 +149,7 @@ class RecorderSource(unittest.TestCase):
             source = Path(folder) / "src"
             self.assertIn("none in", lab.copy_recorder(Path(folder), source / "Recorder"))
             builder = build.Builder(Path(folder), source, Path(folder) / "out", {})
-            with self.assertRaisesRegex(build.Missing, "branch record"):
+            with self.assertRaisesRegex(build.Missing, "no recorder source"):
                 builder.need("recorder")
 
 

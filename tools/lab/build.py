@@ -15,6 +15,7 @@ KEPT_VARIABLES = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "
                   "NUMBER_OF_PROCESSORS", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles",
                   "CommonProgramFiles(x86)", "CommonProgramW6432", "ProgramData", "USERPROFILE", "APPDATA", "LOCALAPPDATA"]
 TOOLS = Path(__file__).resolve().parent.parent
+REPO = TOOLS.parent  # the mod's source is in REPO/Mods, the SDK it builds against is a separate clone
 FONTS = ["RobotoRegular", "RobotoMedium", "RobotoBold", "RobotoBlack", "MaterialIconsRegular"]
 IMGUI_NAMES = re.compile(r"@ImGui@@|@ImFont@@|@ImDrawList@@|@ImGuiStyle@@|@ImGuiIO@@")
 TEST_FLAGS = ["/nologo", "/O2", "/EHsc", "/MT", "/W4", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN"]
@@ -61,7 +62,7 @@ class Builder:
                  include: Path | None = None, base: "Builder | None" = None, changed: str = ""):
         self.base, self.changed = base, changed
         self.sdk, self.source, self.out, self.environment = sdk, source, out, environment
-        self.options = options or sdk / "Mods/AimAssist/CMakeLists.txt"
+        self.options = options or REPO / "Mods/AimAssist/CMakeLists.txt"
         self.include = include or sdk / "ZHMModSDK/Include"
         self.build = sdk / "_build/x64-Release"
         self.vcpkg = self.build / "vcpkg_installed/x64-windows-zhm"
@@ -131,7 +132,7 @@ class Builder:
     def build_mod(self, folder: Path):
         """AimAssist.dll with the shipped build's own flags. The options in Mods/AimAssist/CMakeLists.txt are this source's."""
         compile_with, link_with = self.ninja_block()
-        shipped = self.sdk / "Mods/AimAssist/CMakeLists.txt"
+        shipped = REPO / "Mods/AimAssist/CMakeLists.txt"
         swap = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)] + self.mod_options(kind, self.options)
         files = self.changed_files(folder, sorted(self.source.glob("*.cpp")))
         self.compile_mod(folder, compile_with["DEFINES"].split(), swap(compile_with["FLAGS"], "compile"), [self.source], files)
@@ -158,7 +159,7 @@ class Builder:
     def build_recorder_mod(self, folder: Path):
         """Recorder.dll, with AimAssist's defines and libraries. Both CMakeLists give the same, apart from AimAssist's extra options."""
         compile_with, link_with = self.ninja_block()
-        shipped = self.sdk / "Mods/AimAssist/CMakeLists.txt"
+        shipped = REPO / "Mods/AimAssist/CMakeLists.txt"
         plain = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)]
         source = self.recorder_source()
         self.compile_mod(folder, [d.replace("AimAssist", "Recorder") for d in compile_with["DEFINES"].split()], plain(compile_with["FLAGS"], "compile"),
@@ -243,7 +244,7 @@ class Builder:
     def recorder_source(self) -> Path:
         folder = self.source / "Recorder"
         if not folder.exists():
-            raise Missing("no recorder source (Mods/Recorder is on the SDK clone's branch record, see --recorder)")
+            raise Missing("no recorder source (Mods/Recorder, see --recorder)")
         return folder
 
     def build_recorder(self, folder: Path):

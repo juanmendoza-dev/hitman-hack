@@ -3,7 +3,7 @@
     run.bat                      everything, then the benchmark against the build in the game folder
     run.bat --base <commit>      benchmark against another commit
     run.bat --only recoil menu   some suites, no benchmark unless it is named
-    run.bat --sdk <worktree> --exe <copy of HITMAN3.exe> --recorder <SDK clone with Mods/Recorder>
+    run.bat --sdk <SDK clone> --exe <copy of HITMAN3.exe> --recorder <checkout with Mods/Recorder>
 
 Exit code: 0 all passed, 1 something failed, 2 nothing failed but something was skipped. The report and every program's
 output are in tools/lab/out. A green run doesn't replace the in-game test.
@@ -18,13 +18,13 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build import TOOLS, BuildError, Builder, Missing, compiler_environment, git
+from build import REPO, TOOLS, BuildError, Builder, Missing, compiler_environment, git
 import benchmark
 from suites import FAIL, PASS, SKIP, Result, Suite, all_suites, run_suite
 
 OUT = Path(__file__).resolve().parent / "out"
-SDK = r"C:\Users\superCookie\projects\hitman-aim\ZHMModSDK-headbone"
-RECORDER = r"C:\Users\superCookie\projects\hitman-aim\ZHMModSDK"  # the clone, on branch record
+SDK = r"C:\Users\superCookie\projects\hitman-aim\ZHMModSDK"  # on branch hitman-hack, see sdk/README.md
+RECORDER = str(REPO)
 EXE = r"C:\Users\superCookie\projects\hitman-aim\re-work\HITMAN3.exe"
 EXE_SHA = "2856380E426639AF0F3326140CC8081CD08B943FFAB002FED2F5AEF0FDF24F8F"
 WORKERS = 4  # each compiler run uses up to 4 cores of its own
@@ -40,11 +40,9 @@ def exe_problem(exe: Path) -> str:
 
 def copy_source(sdk: Path, folder: Path) -> str:
     """Copies the mod's source and says which commit it is."""
-    if not (sdk / "Mods/AimAssist/Src/AimAssist.h").exists():
-        raise SystemExit(f"no mod source in {sdk}")
-    shutil.copytree(sdk / "Mods/AimAssist/Src", folder)
-    changed = git(sdk, "status", "--porcelain", "--", "Mods/AimAssist", "ZHMModSDK")
-    name = f"{git(sdk, 'branch', '--show-current') or 'no branch'} {git(sdk, 'rev-parse', '--short=8', 'HEAD')}"
+    shutil.copytree(REPO / "Mods/AimAssist/Src", folder)
+    changed = git(REPO, "status", "--porcelain", "--", "Mods/AimAssist") or git(sdk, "status", "--porcelain", "--", "ZHMModSDK")
+    name = f"{git(REPO, 'branch', '--show-current') or 'no branch'} {git(REPO, 'rev-parse', '--short=8', 'HEAD')}"
     return name + (" with uncommitted changes" if changed else "")
 
 
@@ -106,9 +104,9 @@ def fresh(folder: Path) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--sdk", type=Path, default=Path(SDK), help="SDK worktree with the mod's source, built at least once")
+    parser.add_argument("--sdk", type=Path, default=Path(SDK), help="SDK clone, built at least once")
     parser.add_argument("--exe", type=Path, default=Path(EXE), help="copy of HITMAN3.exe 3.300.1.0")
-    parser.add_argument("--recorder", type=Path, default=Path(RECORDER), help="SDK clone with Mods/Recorder")
+    parser.add_argument("--recorder", type=Path, default=Path(RECORDER), help="checkout with Mods/Recorder")
     parser.add_argument("--base", default=benchmark.BASE, help="commit the benchmark compares with")
     parser.add_argument("--only", nargs="+", metavar="SUITE", help="only these suites")
     arguments = parser.parse_args()

@@ -4,5 +4,5 @@ REM of the game's own code. Arguments as tools\spin\build_test.bat: the SDK work
 call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 1
 cd /d "%~dp0"
 set VCPKG=%1\_build\x64-Release\vcpkg_installed\x64-windows-zhm
-cl /nologo /std:c++latest /O2 /EHsc /MT /W4 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /I %1\Mods\AimAssist\Src /I include /I %VCPKG%\include recoil_test.cpp /Fo"%TEMP%\recoil_test.obj" /Fe"%TEMP%\recoil_test.exe" /link /LIBPATH:%VCPKG%\lib minhook.x64.lib || exit /b 1
+cl /nologo /std:c++latest /O2 /EHsc /MT /W4 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /I "%~dp0..\..\Mods\AimAssist\Src" /I include /I %VCPKG%\include recoil_test.cpp /Fo"%TEMP%\recoil_test.obj" /Fe"%TEMP%\recoil_test.exe" /link /LIBPATH:%VCPKG%\lib minhook.x64.lib || exit /b 1
 "%TEMP%\recoil_test.exe" %2

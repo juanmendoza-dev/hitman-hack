@@ -143,6 +143,16 @@ class Compiler(unittest.TestCase):
         self.assertEqual(said.getvalue().count("the reason"), 1)
 
 
+class RecorderSource(unittest.TestCase):
+    def test_no_recorder_is_a_skip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "src"
+            self.assertIn("none in", lab.copy_recorder(Path(folder), source / "Recorder"))
+            builder = build.Builder(Path(folder), source, Path(folder) / "out", {})
+            with self.assertRaisesRegex(build.Missing, "branch record"):
+                builder.need("recorder")
+
+
 class Benchmark(unittest.TestCase):
     def compare(self, old, new, code=0, lines="4 lines, hash 1f"):
         """old and new: microseconds a frame of each build, or a function of the round."""

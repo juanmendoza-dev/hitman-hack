@@ -36,7 +36,7 @@ the lab before it is tried in the game.
 | 6 | Aim scores | Time to head, overshoot, hit rate, compared between two builds | 2 | A deliberately slower aim shows a worse score | |
 | 7 | Scene pictures | Images of what ESP, skeletons and tracers draw | none | A moved line is flagged against the saved picture | |
 | 8 | Results page | One local page: pass or fail, speed history, coverage, scores, pictures | 1, 6, 7 | Opens from disk and reads well on a phone screen | |
-| 9 | Record and replay | Real NPC, camera and mouse data played back in the lab | the user | A recorded session replays with the same result twice | recorder prompt written |
+| 9 | Record and replay | Real NPC, camera and mouse data played back in the lab | the user | A recorded session replays with the same result twice | recorder built, not installed (`docs/reviews/lab-record-impl.md`). Replay not started |
 
 ## Notes
 

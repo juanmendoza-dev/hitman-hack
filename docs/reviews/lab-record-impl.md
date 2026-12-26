@@ -23,17 +23,18 @@ Task: `docs/handoff-prompts/agent-1-lab-record.md`. SDK branch `record`, off `ff
 For the findings in `lab-record.md`. **The DLL changed, but only the message after a mark.** When the game is read, the rays, the mouse detour and the
 file format are the same as before, so Agent 2 doesn't need to look again. Files made with the reviewed DLL (`9ea8cfd6...`) still read.
 
-**1. Missing mouse: fixed in the reader.** Each of these is a `PROBLEM` now, for left-right and up-down separately:
+**1. Missing mouse: fixed in the reader.** Each of these is a `PROBLEM` now. The first three are checked for left-right and up-down separately:
 - playing frames in which the game never read the mouse, with how many of how many;
 - playing frames with more than one read;
-- an axis that was read but stayed 0, and a NaN in the mouse input;
-- fewer than 60 frames with mouse movement. That can't be compared with the camera, so it no longer counts as good.
+- an axis that was read but stayed 0;
+- a NaN in the mouse input;
+- fewer than 60 frames with left-right movement. That can't be compared with the camera, so it no longer counts as good.
 
 The reviewer's file (mouse values and read counts set to 0) is a test now and ends with exit code 1.
 
 **2. Wrong person marked: fixed in the reader and in the game.** The reader has a `PROBLEM` for every mark over 3 degrees off the crosshair.
-The message in the game shows the angle, and over 3 degrees it adds `FAR OFF, mark again`. **The 3 is an estimate.** The mark is still
-saved, so it can be judged later. The nearest NPC within 10 degrees still gets it.
+The message in the game shows the angle, and over 3 degrees it adds `FAR OFF, mark again`. **The 3 is an estimate.** It is measured
+to the head, chest or pelvis, whichever is closest. The mark is still saved, so it can be judged later. The nearest NPC within 10 degrees still gets it.
 
 **3. Old hash: fixed** in install step 2 and in the note at the top.
 
@@ -44,8 +45,8 @@ saved, so it can be judged later. The nearest NPC within 10 degrees still gets i
 | Which thread runs `ClearScene`? | The one that runs the play-mode update. The game's frame function (`0x44130`) first does the scene step (`0x49480`, called at `0x4414F`), and that is what calls `ClearScene`. Later in the same function, at `0x45088`, it runs the updates. So a clear is over before the next update starts, never in the middle of one |
 | Are there other ways in? | I found one more: the shutdown (`0x42CC0`). It runs after the main loop has returned, in the same function (`0x3BC00`) |
 | Are 15 updates enough? | They aren't needed. The first thing `ClearScene` does is take the game loop out of "playing" (`0x3197448`: 3 to 2 to 1) and set the loading stage to 1. Only then does it take the level down. Play-mode updates only run in state 3 |
-| When do they run again? | Only the game's start function (`0x94220`) leads out of state 1. The scene step calls it after the new level is loaded. The stage says "playing" even later (`0x95B7E`) |
-| Who else clears the physics scene? | One function, `0x1112810`. `ClearScene` calls it too, further down |
+| When do they run again? | The game's start function (`0x94220`) leads out of state 1. The scene step calls it after the new level is loaded. The code has one other way out, a "stop at this frame" feature (`0xF166C0`), but I found nothing that switches it on. Either way the stage says "playing" only later (`0x95B7E`), and the recorder waits for that as well |
+| Who else clears the physics scene? | One function, `0x1112810`. The only call to it I found is in `ClearScene` itself |
 
 The 15 updates stay as a spare. Still assumed:
 - My search follows the scene object from the two places the game keeps it. A call that gets the object handed over as an argument would be missed.
@@ -233,7 +234,7 @@ the number. A mark pressed in a pause or while loading isn't saved, and it says 
 
 **While `REC` is on:** no restart, no loading a save, no quitting. Press F5 and wait for `Saved` first. If the mouse feels different after F5, stop.
 
-**For every mark:** crosshair on the person, hold still for a second, press, hold still for another second.
+**For every mark:** crosshair on the head or chest, hold still for a second, press, hold still for another second.
 
 ### First, a test clip
 
@@ -252,7 +253,7 @@ the number. A mark pressed in a pause or while loading isn't saved, and it says 
 | `mouse and camera` | correlation over 0.9 either way (under 0.5 or `too few to compare` is a `PROBLEM`) | the mouse values, or another mod ate them. Too few: a new clip with more turning |
 | `rays on 3 HERO_FIRE` | `the NPC itself` above 0 | hits on NPCs aren't recognised, the entity GUESS is wrong |
 | `rays on 13 ACTOR_VISIBILITY` | both `nothing` and `something else` above 0, `STATIC` among the hit layers | the ray results |
-| both marks | under 3 deg off | the wrong person, a new clip |
+| both marks | under 3 deg off | the wrong person, or the crosshair was on an arm or a leg. A new clip |
 | the `visible` mark | 6 or 7 of 7 on `ACTOR_VISIBILITY` and on `HERO_FIRE` | the ray results, or the wrong NPC was marked |
 | the `hidden` mark | 0 or 1 of 7 on `ACTOR_VISIBILITY` | the same |
 | `time per frame` | rays under 1000 us on average | the rays cost too much |
@@ -274,7 +275,8 @@ With any other `PROBLEM`, or a line that isn't good: no full session. Give Agent
 8. **A crowd.** Go where it is packed. Walk through for 20 seconds. Mark two people you see and one who is covered by others (F8).
 9. **Scope.** Aim with a scope at someone far away, zoom in and out. F6. Then someone half behind something. F8.
 10. **Fast.** Run past people for 15 seconds and turn the camera quickly. No marks needed.
-11. **Dead.** Kill someone. Look at the body, F6. Walk behind a wall, F7. (The reader may say `no rays` for these: a body on the ground can fail the bone check.)
+11. **Dead.** Kill someone. Look at the body, F6. Walk behind a wall, F7. Press once each and go on, whatever the message says: a body on the ground can fail
+    the bone check, and then it says `FAR OFF` or `nobody`, and the reader says `no rays`.
 12. **Pause.** Open the pause menu for 5 seconds, then go on.
 13. **Stop.** Press F5. Wait until the sign says `Saved`. This is the recording that counts.
 

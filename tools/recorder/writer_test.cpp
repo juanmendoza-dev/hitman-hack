@@ -307,6 +307,20 @@ int main(int argc, char** argv) {
     else if (s_Mode == "wrong") {
         Wrong(s_Writer, argv[2]);
     }
+    else if (s_Mode == "blind") { // two layers hit nothing, the third never says it was the NPC
+        s_Writer.Start(argv[2], Header());
+        for (int i = 0; i < 190; ++i) {
+            FillFrame(g_Frame, i, s_Yaw);
+            for (size_t n = 0; n < g_Frame.m_Head.m_RayNpcCount; ++n)
+                for (auto& s_Joint : g_Frame.m_RayNpcs[n].m_Joints) {
+                    const float s_Distance = s_Joint.m_Layers[2].m_Distance;
+                    s_Joint.m_Layers[0] = s_Joint.m_Layers[1] = RayResult { s_Distance };
+                    s_Joint.m_Layers[2] = { s_Distance, HitKind::Something, 16, c_NoNpc, 0 };
+                }
+            s_Writer.Push(g_Frame);
+        }
+        s_Writer.StopAndWait(EndReason::Key);
+    }
     else if (s_Mode == "drops") {
         s_Writer.Start(argv[2], Header());
         for (int i = 0; i < c_Frames; ++i) {

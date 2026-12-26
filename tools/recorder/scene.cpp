@@ -395,7 +395,7 @@ namespace {
         for (int i = 0; i < 3; ++i) Globals::ActorManager->m_activatedActors.data()[i].m_pInterfaceRef = reinterpret_cast<ZActor*>(g_People[i]->m_Npc.m_Mem);
         Globals::ActorManager->m_activatedActors.m_nSize = g_People.size();
         SetStage(ESceneLoadingStage::eLoading_ScenePlaying);
-        Run(20);
+        Run(35);
 
         g_HasCamera = false; Run(5); g_HasCamera = true;
         g_HasPlayer = false; Run(6); g_HasPlayer = true;
@@ -406,6 +406,14 @@ namespace {
         uintptr_t& s_WallEntity = g_Solids[0].m_Entity;
         s_WallEntity = 0x123456789; Run(12); s_WallEntity = g_Wall.Ref(); // a hit that names nonsense
         Expect(true, "no camera, no player, a broken list, no collision and a broken hit are survived");
+
+        // A clear while the loading stage goes on saying "playing".
+        const int s_CallsAtClear = g_CameraCalls, s_RaysAtClear = g_Rays + g_ZeroRays;
+        Hooks::ZEntitySceneContext_ClearScene->Call(g_SceneContext, false);
+        Run(14);
+        Expect(g_CameraCalls == s_CallsAtClear && g_Rays + g_ZeroRays == s_RaysAtClear, "after a clear nothing is read for a while, even if the stage never changed");
+        Run(20);
+        Expect(g_CameraCalls > s_CallsAtClear && g_Rays > s_RaysAtClear, "and then it goes on");
 
         Press(VK_F5);
         Sleep(200);

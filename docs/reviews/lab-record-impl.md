@@ -9,7 +9,7 @@ Task: `docs/handoff-prompts/agent-1-lab-record.md`. SDK branch `record`, off `ff
 - **It only reads.** It changes no input and writes no game memory. It asks the game one new kind of question: "does a line from
   the camera to this joint hit something?"
 - **It is off until F5.**
-- **Tested:** in a made-up level in the lab, with the real DLL. 126 new checks, 37 planted bugs, all noticed.
+- **Tested:** in a made-up level in the lab, with the real DLL. 130 new checks, 40 planted bugs, all noticed.
 - **Not tested:** the real game. Nothing is installed. The line question is worked out from the game's code and has never been run there.
 - **Next:** Agent 2 reviews, Agent 0 installs, then the user records for about 8 minutes with the script below. A 20-second test clip comes first.
 
@@ -42,11 +42,13 @@ Task: `docs/handoff-prompts/agent-1-lab-record.md`. SDK branch `record`, off `ff
 - Joints are millimetres from the NPC's root, 16 bits each. Directions are 1/16384.
 - Size: the largest possible frame is 6064 bytes, so 5 minutes at 144 fps are at most 263 MB. The limit of 300 MB holds up to about
   164 fps with everything full. Usual frames are smaller.
+- Run, not only calculated: 5 minutes at 144 fps with every NPC, ray and thing slot in use came to 224 MB. 8 minutes came to 352 MB, nothing dropped, and
+  `recording.py` read it in 38 s with 421 MB of memory. These were made-up frames.
 - Writing happens on its own thread, from a 16 MB buffer made at the first F5. If the disk is too slow, frames are dropped, counted and
   shown. The game never waits for the disk.
 
 `python -I tools\lab\recording.py <file>` prints a summary and `PROBLEM` lines. It notices cuts, drops, NaNs, teleporting NPCs, joints far
-from their body, rays that contradict the layer table, NPCs marked tested without rays, and mouse input that doesn't match the camera's turns.
+from their body, a layer on which no ray ever hit, rays that never recognise an NPC, rays that contradict the layer table, NPCs marked tested without rays, and mouse input that doesn't match the camera's turns.
 For each mark it says how many joints each layer reached. That table will answer which layer means "seen".
 
 ## Raycast findings
@@ -113,7 +115,7 @@ header and every NPC say so. The ray call has no crash guard on purpose: catchin
   device, collision manager (every frame, it goes null at shutdown). Camera, player and collision manager each have a planted bug that removes the check. The rest is by reading.
 - **Loop bounds:** the NPC count is compared with the list's fixed size (500) first. All arrays are fixed. The packer can't write past its buffer.
 - **Pointers over frames:** none is followed. Kept as plain numbers: NPC and thing addresses in the number tables, only ever compared. After the level is
-  cleared nothing is read until it plays again.
+  cleared nothing is read until the scene has played for 15 updates in a row.
 - **Memory per frame:** none from the heap on the game thread, checked for the writer (200 frames, counter in `operator new`). The capture code uses fixed arrays, by reading. The sign's text goes
   through the SDK's `DrawText2D`, which keeps a list, on the render thread.
 - **Hit entity:** read inside a guard. A hit that names nonsense becomes "not identified".
@@ -122,16 +124,17 @@ header and every NPC say so. The ray call has no crash guard on purpose: catchin
 
 ## Lab
 
-Two new suites. Full run: ALL 41 PASSED on `menu` `2578b493` and `record` `cf917c54`.
+Two new suites. Full run: ALL 41 PASSED on `menu` `2578b493` and `record` `1ba515c5`.
 
 | Suite | What | Checks |
 |---|---|---|
-| `recorder` | the real writer, made-up frames, read back: every number, 120 cuts, a flipped bit, a crash, dropped frames, a failed write, eleven kinds of nonsense | 64 |
-| `recorder-scene` | the real `Recorder.dll` in a made-up level: wall, glass, dead, unreadable, far, marks, pause, level change, missing camera, player and NPC list, unknown ray function, hanging disk, unload | 62 |
+| `recorder` | the real writer, made-up frames, read back: every number, 120 cuts, a flipped bit, a crash, dropped frames, a failed write, eleven kinds of nonsense, rays that never hit | 66 |
+| `recorder-scene` | the real `Recorder.dll` in a made-up level: wall, glass, dead, unreadable, far, marks, pause, level change, a clear without a stage change, missing camera, player and NPC list, unknown ray function, hanging disk, unload | 64 |
 
 The lab takes the recorder from the SDK clone (`--recorder`), since `record` isn't the branch the lab builds the menu from. Without it the two suites are skipped.
 
-Planted bugs: all 37 in the recorder's files caught. The full run of `planted.py` caught 87 of 88. The missed one is old: `recoil-torn`, a race between two
+Planted bugs: all 40 in the recorder's files caught. The full run of `planted.py`, on `cf917c54`, caught 87 of 88. After that three were added, for the
+wait after a clear and two new warnings of the reader. Those and four others in the changed files were run on the new code: 7 of 7. The missed one is old: `recoil-torn`, a race between two
 threads that the recoil test only sees when they collide. Run alone afterwards it was caught 3 of 3 times. That test wasn't changed here. The lab's own unit tests: 25 passed.
 
 ### What the stand-in can't test
@@ -148,9 +151,9 @@ threads that the recoil test only sees when they collide. Run alone afterwards i
 1. `RayCaster.h/.cpp`: the output struct, and that a ray of length 0 releases what the last hit left.
 2. `Capture::CastRays`: casting from the play-mode update next to the game's physics.
 3. `ReadLineage` in `Capture.cpp`: that 0x30 is an entity ref, and the parent walk.
-4. `Recorder::OnPlayUpdate` and `OnClearScene`: nothing may be read between the clear and the next level. The flag is lifted by the "always" update when the
-   loading stage says "playing". If the stage still says that right after a clear, at most one play update is skipped. AimAssist doesn't skip any. Waiting until
-   the stage has left "playing" would be stricter, but if a restart never changes it, the rest of the recording would be empty.
+4. `Recorder::OnPlayUpdate` and `OnClearScene`: nothing may be read between the clear and the next level. Reading starts again after 15 updates in a row with
+   the stage at "playing", so also when a restart never changes the stage. 15 is a guess. Taking a level down for longer than that, with the stage still
+   at "playing", isn't covered.
 5. `Recorder::AddMarksToFrame` and `ForgetKeptMarks`: a mark must reach the file once.
 6. The rate of the writer thread: 20 ms between writes. A crash can lose that much.
 
@@ -160,7 +163,7 @@ Game closed. `R` = `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retai
 
 1. Copy `R\mods.ini` to `R\mods.ini.bak-recorder`.
 2. Copy `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\_build\x64-Release\Mods\Recorder\Recorder.dll` to `R\mods\Recorder.dll`.
-   SHA-256 `6024546fefdcf9cd90233b690d3eda6be029367af111a9e61d0bbd2637c19b43`. A new build has another one.
+   SHA-256 `f0e7d84f92549dbc08580ddbd534bcda13714d0bfa1c064f66259854c9a7daa6`. A new build has another one.
 3. In `R\mods.ini` add a line `[recorder]` **above** `[aimassist]`. Nothing goes under it.
 4. Leave `ZHMModSDK.dll` and `AimAssist.dll` alone.
 5. After the first start, `HITMAN 3\ZHMModLoader.log` should have `[Recorder] ready, off. Game build 6B128685, rays: ok`. If it gives another reason
@@ -181,9 +184,27 @@ which NPC it was. If it says "Too close together" or "nobody", just mark again.
 
 ### First, a test clip
 
-1. Press F5. Look around for 20 seconds, walk a little, press F6 on someone you see and F7 on someone behind a wall. Press F5.
+1. Press F5. Look around for 20 seconds and walk a little. Press F6 on someone close, in the open, with nothing between you, no glass either. Press F7 on
+   someone fully behind a solid wall. Press F5.
 2. Stop there if a yellow line shows up (`NO RAYS`, `NO SKELETONS`, `frames dropped`, `STOPPED`), or if the game does something odd when you press F5 to F8. Tell Agent 0.
-3. Tell Agent 0 the clip is there. They run `python -I tools\lab\recording.py <file>`. Go on when they say it is fine.
+3. Tell Agent 0 the clip is there. They check it with the list below. Go on when they say it is fine.
+
+**For Agent 0: the clip is good when** `python -I tools\lab\recording.py <file>` shows all of this:
+
+| Line | Good | If not |
+|---|---|---|
+| `frames` | nearly all `playing`, 0 dropped | the loading stage or the disk |
+| `NPCs` | above 0, about as many as were around | the NPC list |
+| `head bones`, `skeletons` | most of them read | the bone reader |
+| `mouse and camera` | correlation over 0.9 either way (under 0.5 is a `PROBLEM`) | the mouse values, or another mod ate them |
+| `rays on 3 HERO_FIRE` | `the NPC itself` above 0 | hits on NPCs aren't recognised, the entity GUESS is wrong |
+| `rays on 13 ACTOR_VISIBILITY` | both `nothing` and `something else` above 0, `STATIC` among the hit layers | the ray results |
+| the `visible` mark | 6 or 7 of 7 on `ACTOR_VISIBILITY` and on `HERO_FIRE` | the ray results, or the wrong NPC was marked |
+| the `hidden` mark | 0 or 1 of 7 on `ACTOR_VISIBILITY` | the same |
+| `time per frame` | rays under 1000 us on average | the rays cost too much |
+
+`PROBLEM` lines that are fine: `no camera`, `no player`, `no NPC list` and `no projection`, if there are only a few and they are at a load or at the very start.
+With any other `PROBLEM`, or a line that isn't good: no full session. Give Agent 1 the file and the output. The 0.9 and the 1000 us are estimates.
 
 ### Then the real one
 

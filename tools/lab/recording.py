@@ -50,6 +50,7 @@ MAX_SPEED = 30.0  # m/s, over that an NPC teleported
 MIN_JUMP = 1.5  # m, a smaller step is never a teleport
 MAX_FIGURE = 3.5  # m from the root to a joint of someone alive
 LOOK_LAGS = range(4)  # frames between a mouse move and the camera turn
+ENOUGH_RAYS = 1000  # on one layer, before it looks odd that none hit
 CAMERA_CUT = 10.0  # degrees in one frame, over that it was a cut and not the mouse
 
 
@@ -495,10 +496,21 @@ class Checker:
             found.append("over half of the head reads failed")
         if self.npcs and recording.header.get("rays") == "on" and not self.hits:
             found.append("not one ray")
+        found += self.ray_problems()
         found += [f"{what}: {count} times, first in frame {self.first_wrong[what]}" for what, count in self.wrong.most_common()]
         look, is_good = self.look.result()
         if not is_good:
             found.append(look + ". The look input is probably wrong")
+        return found
+
+    def ray_problems(self) -> list[str]:
+        layers, rays, found = range(len(self.recording.layers)), 0, []
+        for layer in layers:
+            rays = sum(self.hits[layer, kind] for kind in range(6))
+            if rays >= ENOUGH_RAYS and self.hits[layer, NOTHING] == rays:
+                found.append(f"none of the {rays} rays on {self.recording.layers[layer][1]} hit anything")
+        if rays >= ENOUGH_RAYS and not any(self.hits[layer, TARGET] for layer in layers):
+            found.append("no ray ever hit the NPC it was meant for, so hits on NPCs are probably not recognised")
         return found
 
     def fail_text(self, fails: Counter) -> str:

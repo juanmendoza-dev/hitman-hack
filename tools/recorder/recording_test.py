@@ -170,6 +170,14 @@ def test_nonsense():
         expect(what in found, f"it finds: {what}")
 
 
+def test_blind_rays():
+    path, _ = make("blind", "blind.hmrec")
+    found = "\n".join(problems_of(path))
+    expect("rays on ACTOR_VISIBILITY hit anything" in found and "rays on ACTOR_LINE_OF_FIRE hit anything" in found and "HERO_FIRE hit" not in found,
+           "a layer on which no ray ever hit is reported")
+    expect("no ray ever hit the NPC it was meant for" in found, "and that no ray was ever recognised as hitting an NPC")
+
+
 def test_command_line():
     done = subprocess.run([sys.executable, "-I", READER, FOLDER / "good.hmrec"], capture_output=True, text=True, timeout=40)
     expect(done.returncode == 0 and done.stdout.rstrip().endswith("no problems found"), "the reader exits with 0 for a good file")
@@ -187,7 +195,7 @@ for name in ("checks.hmrec", "second.hmrec", "locked.hmrec"):
 checks = subprocess.run([PROGRAM, "checks", FOLDER], capture_output=True, text=True, timeout=40)
 print(checks.stdout, end="")
 failed += checks.returncode != 0
-for test in (test_round_trip, test_summary, test_cut_files, test_damaged_files, test_crash, test_failed_write, test_drops, test_nonsense, test_command_line):
+for test in (test_round_trip, test_summary, test_cut_files, test_damaged_files, test_crash, test_failed_write, test_drops, test_nonsense, test_blind_rays, test_command_line):
     test()
 print(f"{'FAILED' if failed else 'ALL PASSED'} ({failed} failed)")
 raise SystemExit(failed != 0)

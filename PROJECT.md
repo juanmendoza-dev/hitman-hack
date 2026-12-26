@@ -27,8 +27,8 @@ internal DLL mod on top of the open-source **ZHMModSDK** (a C++ mod loader and S
 Read this first. It replaces anything older about the SDK clone, its branches and `hitman-internal`.
 
 - All mod code is in this repo: `Mods/AimAssist`, `Mods/Recorder`. Edit, commit and push here (`origin`, the public
-  `hitman-hack` repo). Never commit mod source in the SDK clone or its worktrees, and don't push to `mine`
-  (`hitman-internal`, being retired).
+  `hitman-hack` repo). Never commit mod source in the SDK clone or its worktrees, and there is no `mine` remote:
+  `hitman-internal` was deleted on 2026-12-26.
 - The SDK clone `projects\hitman-aim\ZHMModSDK` stays on its branch `hitman-hack`: pinned upstream plus our few SDK
   changes, which are saved here as `sdk/aimassist.patch` (how to regenerate: `sdk/README.md`).
 - Build: `build-aim.bat` in this repo. Output is still in the clone's `_build\x64-Release`. Never installs.
@@ -270,4 +270,4 @@ installed here:
 61. 2026-12-26: all mod code moved into this repo with its history (135 commits, `record` and `menu` merged).
 Builds from here (BUILD OK) and passes the lab (41 of 41). The combined build is not installed or tested in-game.
 The bone probe experiments (`bonememprobe`, `2`, `3`) and two early `aimassist` commits are still only in the SDK
-clone and `hitman-internal`. No license file yet.
+clone on the PC. No license file yet.

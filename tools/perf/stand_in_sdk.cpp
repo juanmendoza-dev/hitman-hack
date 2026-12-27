@@ -256,20 +256,15 @@ namespace {
     uint8_t* g_RenderManager = nullptr;
     const SVector3 c_CameraPosition(0.f, -2.5f, 1.75f);
 
-    // Camera at c_CameraPosition, 60 deg vertical FOV. The mod's forward is the camera entity's -Z axis.
-    void PlaceCamera() {
-        const float s_Yaw = g_Yaw * 3.14159265f / 180.f, s_Pitch = g_Pitch * 3.14159265f / 180.f;
-        const SVector3 f(std::cos(s_Pitch) * std::cos(s_Yaw), std::cos(s_Pitch) * std::sin(s_Yaw), std::sin(s_Pitch));
-        const SVector3 r(std::sin(s_Yaw), -std::cos(s_Yaw), 0.f);
-        const SVector3 u(r.y * f.z - r.z * f.y, r.z * f.x - r.x * f.z, r.x * f.y - r.y * f.x);
-        const SVector3 p = c_CameraPosition;
+    // Camera at p looking along f, with r to its right and u up. The scales are the projection's m11 and m22. The mod's
+    // forward is the camera entity's -Z axis.
+    void PlaceView(const SVector3& r, const SVector3& u, const SVector3& f, const SVector3& p, float s_ScaleX, float s_ScaleY) {
         auto* s_Camera = CurrentCamera();
         s_Camera->m_mTransform.XAxis = r;
         s_Camera->m_mTransform.YAxis = u;
         s_Camera->m_mTransform.ZAxis = SVector3(-f.x, -f.y, -f.z);
         s_Camera->m_mTransform.Trans = p;
 
-        const float s_ScaleY = 1.f / std::tan(30.f * 3.14159265f / 180.f), s_ScaleX = s_ScaleY * c_Height / c_Width;
         const auto Dot = [](const SVector3& a, const SVector3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; };
         // clip = (right, up, near / depth, depth), row vectors. Reverse Z as in the game.
         const float m[4][4] = {
@@ -296,6 +291,21 @@ namespace {
         auto& s_Constants = Globals::RenderManager->m_pDevice->m_Constants;
         s_Constants.cameraRight = r; s_Constants.cameraUp = u; s_Constants.cameraFwd = f; s_Constants.cameraPos = p;
         s_Constants.cameraViewToClip.m11 = s_ScaleX; s_Constants.cameraViewToClip.m22 = s_ScaleY;
+    }
+
+    // Looking along p_Yaw and p_Pitch, degrees, without roll.
+    void PlaceViewAt(float p_Yaw, float p_Pitch, const SVector3& p_Position, float p_ScaleX, float p_ScaleY) {
+        const float s_Yaw = p_Yaw * 3.14159265f / 180.f, s_Pitch = p_Pitch * 3.14159265f / 180.f;
+        const SVector3 f(std::cos(s_Pitch) * std::cos(s_Yaw), std::cos(s_Pitch) * std::sin(s_Yaw), std::sin(s_Pitch));
+        const SVector3 r(std::sin(s_Yaw), -std::cos(s_Yaw), 0.f);
+        const SVector3 u(r.y * f.z - r.z * f.y, r.z * f.x - r.x * f.z, r.x * f.y - r.y * f.x);
+        PlaceView(r, u, f, p_Position, p_ScaleX, p_ScaleY);
+    }
+
+    // Camera at c_CameraPosition, 60 deg vertical FOV.
+    void PlaceCamera() {
+        const float s_ScaleY = 1.f / std::tan(30.f * 3.14159265f / 180.f), s_ScaleX = s_ScaleY * c_Height / c_Width;
+        PlaceViewAt(g_Yaw, g_Pitch, c_CameraPosition, s_ScaleX, s_ScaleY);
     }
 
     // ---- The world ----

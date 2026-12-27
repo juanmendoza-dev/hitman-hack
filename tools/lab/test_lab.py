@@ -17,6 +17,7 @@ import benchmark
 import build
 import lab
 from suites import FAIL, PASS, SKIP, PassLines, Patterns, Result, Suite, Summary, run_suite
+from test_coverage import Classify, FindFunctions, KnownProgram, ReadLines, Section  # run with these
 
 GOOD = "print('PASS  a'); print('PASS  b'); print('ALL PASSED (0 failed)')"
 

@@ -28,7 +28,7 @@ the lab before it is tried in the game.
 
 | # | Stage | What it gives | Needs | Done when | Status |
 |---|---|---|---|---|---|
-| 1 | Coverage report | Which lines of the mod no test runs | none | One command lists unexecuted lines per file, shown to be right on known cases | prompt written |
+| 1 | Coverage report | Which lines of the mod no test runs | none | One command lists unexecuted lines per file, shown to be right on known cases | done 2026-12-26 (`docs/reviews/test-lab-coverage-impl.md`) |
 | 2 | Fill the gaps | Tests for what stage 1 and the notes show as untested: recoil with the aimbot, spin and look down in the DLL, menu buttons, other sensitivities, controller | 1 | Each new test is turned red by a planted bug | |
 | 3 | Memory checker (AddressSanitizer) | Bad memory use fails a test even when nothing crashes | 2 | A planted out-of-bounds read turns the lab red | |
 | 4 | Stress test | Thousands of random scenes: dying NPCs, broken data, odd frame rates | 3 | A failing run is replayed exactly from its saved seed | |

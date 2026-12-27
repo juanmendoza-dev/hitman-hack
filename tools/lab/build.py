@@ -200,8 +200,15 @@ class Builder:
         self.build_stand_in(folder, TOOLS / "lab/scenarios.cpp")
 
     def build_replay(self, folder: Path):
-        self.recorder_source()  # it has the recording's format
+        source = self.recorder_source()
         self.build_stand_in(folder, TOOLS / "lab/replay.cpp")
+        if self.base:
+            shutil.copy2(self.base.need(folder.name) / "made_up.hmrec", folder)
+            return
+        self.run(folder, "cl.exe", *TEST_FLAGS, "/std:c++latest", f"/I{source}", f"/I{self.source}", f"/I{TOOLS / 'headbone/include'}",
+                 TOOLS / "lab/made_up_clip.cpp", self.source / "BoneRead.cpp",
+                 *[source / f"Record{part}.cpp" for part in ("Format", "Header", "Writer")], "/Fe:made_up_clip.exe")
+        self.run(folder, str(folder / "made_up_clip.exe"), "made_up.hmrec")
 
     def build_recorder_scene(self, folder: Path):
         shutil.copy2(self.recorder_source() / "recording.py", folder)

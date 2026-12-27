@@ -5,7 +5,8 @@
 
 Exit code: 0 fine, 1 something looks wrong (see the PROBLEM lines), 2 not a recording this reader knows.
 
-From another script: recording = Recording(path), then recording.header, recording.end and recording.frames(). The format
+From another script: recording = Recording(path), then recording.header, recording.end and recording.frames(). replay.py
+plays a recording into the mod. The format
 is in Mods/Recorder/Src/RecordFormat.h in the SDK repo. Change both together.
 """
 import argparse
@@ -273,10 +274,12 @@ class Recording:
         last = self.end_sequence - 1 if self.end else self.frame_chunks[-1][0] if self.frame_chunks else 0
         return last - len(self.frame_chunks)
 
-    def frames(self):
+    def frames(self, first: int = 0, last: float = math.inf):
+        """The frames numbered first to last, both included. The others aren't decoded."""
         layers = len(self.layers)
         for sequence, start, size in self.frame_chunks:
-            yield read_frame(sequence, self.data[start:start + size], layers)
+            if first <= sequence <= last:
+                yield read_frame(sequence, self.data[start:start + size], layers)
 
 
 def finite(values) -> bool:

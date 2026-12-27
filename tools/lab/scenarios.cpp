@@ -4,6 +4,9 @@
 //
 // Built on the benchmark's stand-in SDK. Private fields are only used to tick the mod's boxes. The DLL runs on a fake
 // clock (its QueryPerformanceCounter import), so a second takes no time and every run is the same.
+#ifndef SCENARIOS_ENTRY // replay.cpp builds on this file and has its own
+#define SCENARIOS_ENTRY RunBench
+#endif
 #define RunBench RunBenchmark
 #include "../perf/stand_in_sdk.cpp"
 #undef RunBench
@@ -728,7 +731,7 @@ namespace {
     };
 }
 
-extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
+extern "C" __declspec(dllexport) int SCENARIOS_ENTRY(int argc, char** argv) {
     const std::string_view s_Name = argc > 2 ? argv[2] : "";
     const auto* s_Scenario = std::find_if(std::begin(c_Scenarios), std::end(c_Scenarios), [&](const Scenario& s) { return s_Name == s.m_Name; });
     if (s_Scenario == std::end(c_Scenarios)) {

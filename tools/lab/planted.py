@@ -16,14 +16,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import TOOLS, Builder, compiler_environment
-from lab import EXE, EXE_SHA, OUT, RECORDER, SDK, copy_recorder, copy_source, exe_problem, fresh, run_all, verdict
+from lab import CLIPS, EXE, EXE_SHA, OUT, RECORDER, SDK, copy_recorder, copy_source, exe_problem, fresh, run_all, verdict
 from suites import FAIL, PASS, all_suites
 
 # Which built programs contain a source file. Spin and Recoil are in the DLL too, but their hooks need the game's code,
 # which the stand-in doesn't have.
-BONES = {"headbone", "bench", "scenarios"}
+BONES = {"headbone", "bench", "scenarios", "replay"}
 PROGRAMS = {
-    "BoneRead.cpp": BONES, "SkeletonEsp.cpp": BONES, "AimAssist.cpp": {"bench", "scenarios"},
+    "BoneRead.cpp": BONES, "SkeletonEsp.cpp": BONES, "AimAssist.cpp": {"bench", "scenarios", "replay"},
     "TracerMath.h": {"tracers", "bench", "scenarios"},
     "SpinPose.h": {"spin_pose", "spin_hook", "spin_create"}, "Spin.cpp": {"spin_pose", "spin_hook", "spin_create"},
     "Recorder/RecordFormat.cpp": {"recorder"}, "Recorder/RecordHeader.cpp": {"recorder"}, "Recorder/RecordWriter.cpp": {"recorder"},
@@ -257,7 +257,8 @@ def main() -> int:
     commit = f"{copy_source(sdk, clean)}, recorder {copy_recorder(arguments.recorder, clean / 'Recorder')}"
     environment = compiler_environment()
     programs = set().union(*(PROGRAMS[b.file] for b in bugs))
-    suites = [s for s in all_suites(str(exe), EXE_SHA, str(sdk), sys.executable, TOOLS) if s.target in programs]
+    suites = [s for s in all_suites(str(exe), EXE_SHA, str(sdk), sys.executable, TOOLS, Path(CLIPS))
+              if s.target in programs and (not s.clip or s.clip.exists())]
     base = Builder(sdk, clean, top / "none", environment)
     control = run_all(suites, base, fresh(top / "none/logs"), "")
     print(f"{commit}, no bug: {verdict(control)[0]}")

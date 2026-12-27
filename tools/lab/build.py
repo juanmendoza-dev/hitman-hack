@@ -185,7 +185,7 @@ class Builder:
         imports = self.run(folder, "dumpbin.exe", "/imports:ZHMModSDK.dll", dll)
         names = [line.split()[1] for line in imports.splitlines() if IMGUI_NAMES.search(line)]
         (folder / "exports.def").write_text("EXPORTS\n" + "".join(f"{n}=ImGuiStub\n" for n in names))
-        includes = [self.source, self.include, self.sdk / "External/IconFontCppHeaders", self.vcpkg / "include",
+        includes = [self.source, self.source / "Recorder", self.include, self.sdk / "External/IconFontCppHeaders", self.vcpkg / "include",
                     self.vcpkg / "include/directxtk12", self.build / "_deps/zhmtools-src/Libraries/ResourceLib/Include"]
         self.run(folder, "cl.exe", "/nologo", "/LD", "/std:c++latest", "/O2", "/Zi", "/EHsc", "/MT", "/Zc:__cplusplus", "/utf-8", "/w",
                  "/DLOADER_EXPORTS", "/DNDEBUG", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/DSPDLOG_FMT_EXTERNAL", "/DUSING_WINDOWS_GAMING_INPUT",
@@ -198,6 +198,17 @@ class Builder:
 
     def build_scenarios(self, folder: Path):
         self.build_stand_in(folder, TOOLS / "lab/scenarios.cpp")
+
+    def build_replay(self, folder: Path):
+        source = self.recorder_source()
+        self.build_stand_in(folder, TOOLS / "lab/replay.cpp")
+        if self.base:
+            shutil.copy2(self.base.need(folder.name) / "made_up.hmrec", folder)
+            return
+        self.run(folder, "cl.exe", *TEST_FLAGS, "/std:c++latest", f"/I{source}", f"/I{self.source}", f"/I{TOOLS / 'headbone/include'}",
+                 TOOLS / "lab/made_up_clip.cpp", self.source / "BoneRead.cpp",
+                 *[source / f"Record{part}.cpp" for part in ("Format", "Header", "Writer")], "/Fe:made_up_clip.exe")
+        self.run(folder, str(folder / "made_up_clip.exe"), "made_up.hmrec")
 
     def build_recorder_scene(self, folder: Path):
         shutil.copy2(self.recorder_source() / "recording.py", folder)

@@ -26,7 +26,7 @@ class AimReport:
         self.presses = 0
         self.locks: list[Lock] = []
         self.ends = Counter()
-        self.off: list[float] = []  # degrees off the recorded head, once settled
+        self.off: list[float] = []  # degrees off the aim point over the recorded head, once settled
         self.settled = set()  # which locks got that far
         self.gain = (math.nan,) * 3
         self.lock: Lock | None = None

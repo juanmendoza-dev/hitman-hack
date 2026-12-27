@@ -24,8 +24,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import REPO, TOOLS, BuildError, Builder, Missing, compiler_environment, git
 from lab import OUT, SDK, copy_recorder, copy_source, fresh
 from recording import FAR_MARK, PAUSED, PLAYING, TESTED, Frame, NotARecording, Recording
-from replay_aim import AimReport
-from replay_compare import HEAD_ONLY, OTHER_FAILURE, SAME_FAILURE, SKELETON, CameraModelCheck, Comparison, read_steps
+from replay_aim import OVER_THE_JOINT, AimReport
+from replay_compare import HEAD_ONLY, OTHER_FAILURE, SAME_FAILURE, CameraModelCheck, Comparison, read_steps
 
 PLAY_TIMEOUT = 300
 FAULTS = {
@@ -197,7 +197,7 @@ def aim_options(arguments) -> list[str]:
 
 def expect_aim(suite: Suite, aim: AimReport, locks: int):
     suite.expect(len(aim.settled) >= locks, f"the aimbot settled on {len(aim.settled)} NPCs in {aim.presses} presses, at least {locks} expected")
-    suite.expect(aim.share(0.5) <= MAX_AIM_OFF, f"half the time at most {aim.share(0.5):.2f} deg off the recorded head, never over {aim.share(1):.2f}")
+    suite.expect(aim.share(0.5) <= MAX_AIM_OFF, f"half the time at most {aim.share(0.5):.2f} deg off the aim point over the recorded head, never over {aim.share(1):.2f}")
     suite.expect(aim.gain_off <= MAX_GAIN_OFF, f"the gain it uses is {aim.gain_off * 100:.1f}% off the one in the clips")
 
 
@@ -245,7 +245,8 @@ def summary(player: Player, notes: ClipNotes, plain: Comparison, model: Comparis
         "Did the mod read what the clip has? " + ("NO, see the WRONG lines." if not good else "Yes." if notes.playing else "The game never ran in these frames."),
         *[f"  {check.text()}" for check in plain.checks if not check.is_good],
         *[f"  steered, {check.text()}" for check in aim.comparison.checks if not check.is_good],
-        f"  {plain.heads.count:,} heads, {fed[SKELETON]:,} skeletons, at most {max(plain.heads.worst, plain.joints.worst) * 1000:.2f} mm off.",
+        f"  {plain.heads.count:,} heads and {plain.figures_shown:,} drawn skeletons, at most "
+        f"{max(plain.heads.worst, plain.joints.worst, plain.held.worst) * 1000:.2f} mm off.",
         "", "What the mod did",
         f"  ESP: {plain.lists_seen / max(plain.updates, 1):.1f} boxes and {plain.figures_shown / max(plain.updates, 1):.1f} skeletons a frame on average.",
         *[f"  {line}" for line in aim_lines(aim.aim)],
@@ -264,7 +265,8 @@ def summary(player: Player, notes: ClipNotes, plain: Comparison, model: Comparis
 def aim_lines(aim: AimReport) -> list[str]:
     lines = [f"Aimbot: {aim.presses} presses, {len(aim.locks)} locks."]
     if aim.off:
-        lines.append(f"  Once settled, half the time at most {aim.share(0.5):.2f} deg off the recorded head, 95% of the time {aim.share(0.95):.2f}.")
+        lines.append(f"  Once settled, half the time at most {aim.share(0.5):.2f} deg off the mod's aim point, {OVER_THE_JOINT * 100:.0f} cm over "
+                     f"the recorded head joint, 95% of the time {aim.share(0.95):.2f}.")
     if aim.ends:
         lines.append("  Locks ended: " + ", ".join(f"{reason} {count}x" for reason, count in aim.ends.most_common()) + ".")
     if aim.stops:

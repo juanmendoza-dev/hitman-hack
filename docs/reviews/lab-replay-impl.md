@@ -5,9 +5,10 @@ Task: `docs/handoff-prompts/agent-1-lab-replay.md`. Stage 9, second half, of `do
 ## Summary
 
 - **The lab can play your recordings into the real mod.** One command: `tools\lab\replay.bat <clip>`. It ends with a short summary of what the mod did.
-- **The mod reads what is in the clips.** All three, every frame: 1,757,543 heads and 877,623 skeletons, at most 0.01 mm off. A read that failed in
-  the game fails in the replay too.
-- **The aimbot can steer the camera in a replay.** Once locked on, it is within 0.07 degrees of the recorded head half the time.
+- **The mod reads what is in the clips.** All three, every frame: 1,757,543 heads and the 431,711 skeletons the mod drew, at most
+  0.02 mm off. Reads that failed in the game fail in the replay too, with 24 small exceptions (see "Gaps stay gaps").
+- **The aimbot can steer the camera in a replay.** Once locked on, it is within 0.07 degrees of its aim point half the time. That point is 6 cm over
+  the recorded head joint.
 - **Your mouse explains the camera.** The recorded mouse alone gives the recorded view to within 0.02 degrees over all of clip 1. Where something else moved the
   camera (recoil, cutscenes), the replay says so.
 - **`run.bat`: all 47 suites pass,** the 41 old ones and 6 new ones. 2 min 6 s, it was 1 min 42 s.
@@ -42,7 +43,7 @@ No clip or part of one is in the repo.
 
 | What | Tolerance | Worst found |
 |---|---|---|
-| Heads, joints, feet, 47, recorded camera position | 0.1 mm | 0.01 mm |
+| Heads, joints read in that frame, feet, 47, recorded camera position | 0.1 mm | 0.01 mm |
 | Poses the mod held for up to 3 frames, against the recorded pose of that many frames before, moved along with the NPC | 0.1 mm | 0.02 mm |
 | Recorded camera direction | 0.001 deg | under 0.001 |
 | NPC count, who is in range, failed reads, ray results | exact | exact |
@@ -74,7 +75,8 @@ Five bugs planted in the mod itself (wrong bone offset, frozen skeletons, dead N
 | 3 | 342 deg | 0.004 deg | 0.047 | 0.050 | 90 of 5,104 frames |
 
 "Put back": something other than the mouse moved the camera, by over 0.02 degrees in one frame or 0.05 added up. The model then starts again from the recorded
-camera, so "most" can't go over 0.05 there. The frames:
+camera, so "most" can't go over 0.05 there. **Without the 0.05 limit** the most was 0.28 degrees in clip 2 and 4.95 in clip 3, where a slow camera pan at the start of the mission
+added up unnoticed. Jumps over 0.02 in one frame were put back in those runs too. Clip 1 is the same either way. The frames:
 
 - **Clip 2:** 7388-7390, 8599-8600, 8792-8798 (cause not looked into), 20111 and 20159-20257 (aiming and shooting), 21131-21453 (scripted, looks almost straight down).
 - **Clip 3:** 652-1210 and 1551. The start of the restarted mission, most likely its intro camera.
@@ -88,6 +90,8 @@ under 2 cm in clip 1, 54 cm in clip 2 and 80 cm in clip 3. The large ones are wh
 ## Gaps stay gaps
 
 - Every NPC in every frame has a label: skeleton recorded, head only, failed for the same reason, failed for another reason. The checks compare it with the clip.
+- **24 of 1.7 million NPC frames are replayed a little differently.** In 7 the game's head read failed but its skeleton read worked: both fail in the replay. In 17 the head
+  was read but the skeleton read failed: the mod gets a body with only a head, so its skeleton read fails for another reason ("chest ID missing").
 - Of 3,854 failed reads, 9 can't be staged with their real reason ("pose torn": the game was writing). They fail as "busy" and are labelled.
 - Frames without a camera (pause, loading) are labelled as held. The mod gets no update in them, as in the game.
 - **Rays:** 1 in 12 NPC frames was tested. `Clip::RaysAt()` in `tools/lab/clip.h` gives chams the results. It returns nothing for "not tested", so that can't be taken
@@ -99,7 +103,7 @@ Report only, the mod wasn't touched. The first two were found with the camera st
 
 1. **A right gain is thrown away when you press while swinging the mouse fast.** Clip 1, frame 4731: the mouse was turning the view by about 3 degrees a frame. That
    last bit of turn arrives one frame after the lock. The mod takes it for its own turn going the wrong way, stops, and deletes the stored gain. The next
-   press has to measure again. The mod already waits 3 frames for this after a re-lock (`c_RelockHoldFrames`), but not at the first lock. 1 of 32 presses in clip 1. The made-up clip shows it too.
+   press has to measure again. It depends on the game reading the mouse before the mod's update in each frame. The clips fit that, and so does a comment in the mod ("seen 2 frames after it was sent"). The mod already waits 3 frames for this after a re-lock (`c_RelockHoldFrames`), but not at the first lock. 1 of 32 presses in clip 1. The made-up clip shows it too.
 2. **The same after "turned away 6 frames in a row".** Clip 2, frame 7362: locked on an NPC 6.5 m away, a steady 0.4 degrees behind, and the gap grew a tiny bit for
    6 frames. The gain was right to 0.1%. 1 of 67 presses.
 3. **Your own two presses (clip 2).** At the first, the game zoomed to 30 degrees, at the second to 25. The stored gain is for 25, so at the first press the mod locks on for 0.3 s,
@@ -125,7 +129,8 @@ Counted as true: marks that are `ok` and under 3 degrees off. That is 20 of 47. 
 | 2, 11.3 s | 0 | 9.3 m | visible | 3 of 7 joints reached, on all three layers |
 | 3, 25.5 s | 55 | 10.1 m | visible | 7 of 7, but 1 of 7 on HERO_FIRE |
 
-Nothing was adjusted to make them fit. Past some distance only the head was tested, so one blocked ray decides there. Chams needs an answer for "partly" and for far NPCs.
+Nothing was adjusted to make them fit. Only the 24 NPCs nearest to the camera had 7 joints tested, the others just the head, so one blocked
+ray decides for them. That goes by rank in the crowd, not distance: 7 joints at 37.8 m, one at 19.0 m. Chams needs an answer for "partly" and for NPCs outside the nearest 24.
 
 ## Decisions taken
 
@@ -151,6 +156,6 @@ The plain `run.bat`, `coverage.bat` and `planted.py` ran before one last small c
 ## For PROJECT.md
 
 > 2026-12-27: lab replay built (stage 9 done, notes `docs/reviews/lab-replay-impl.md`). `tools\lab\replay.bat <clip>` plays a recording into the real DLL and says what the mod did.
-> All three clips: heads and joints within 0.01 mm, the aimbot can steer the camera. `run.bat` has 6 replay suites (47 in all, about 2 min), SKIP without the clips. No mod change.
+> All three clips: heads and joints within 0.02 mm, the aimbot can steer the camera. `run.bat` has 6 replay suites (47 in all, about 2 min), SKIP without the clips. No mod change.
 > Found, not fixed: the aimbot can delete a right gain when the button is pressed during a fast mouse swing, or after 6 frames of tiny growing distance. The user's presses zoomed to 30 and to 25 degrees,
 > and the stored gain only fits 25. Open for chams: 2 `visible` marks at 45 m are blocked on every layer, and 2 at 9 to 10 m are only partly reached. Next: chams on replay.

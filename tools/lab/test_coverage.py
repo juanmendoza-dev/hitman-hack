@@ -79,6 +79,15 @@ class FindFunctions(unittest.TestCase):
         self.assertEqual(self.names('// void F() {\nconst char* c = "int G() {";\nint t[] = { Max(1, 2) };\nenum class E { A };\n#define X(a) f(a) {\n'
                                     "int Declared(int a);\n/* int H() {\n} */\n"), [])
 
+    def test_aligned_struct_is_not_a_function(self):
+        self.assertEqual(self.names("struct alignas(16) Hit {\n  int m_A;\n};\ntemplate <class T>\nT Read(T a) {\n  return a;\n}\n"), [("Read", 4, 7)])
+
+    def test_declspec_is_not_the_name(self):
+        self.assertEqual(self.names("__declspec(noinline) int Run(void* p) {\n  return 1;\n}\n"), [("Run", 1, 3)])
+
+    def test_a_detour_has_its_own_name(self):
+        self.assertEqual(self.names("DEFINE_PLUGIN_DETOUR(AimAssist, float, OnAnalog, int a) {\n  return 1.f;\n}\n"), [("OnAnalog", 1, 3)])
+
     def test_known_header(self):
         names = [name for name, _, _ in self.names((KNOWN / "known.h").read_text())]
         self.assertEqual(names, ["NeverCalled", "Thing", "Used", "Unused", "NeverMade"])

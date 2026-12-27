@@ -85,11 +85,16 @@ def matching(text: str, at: int) -> int:
 
 def function_name(header: str) -> str:
     """The name if this text before a brace starts a function's body, else ''."""
-    plain = header
+    if detour := re.match(r"\s*DEFINE_PLUGIN_DETOUR\s*\([^,]+,[^,]+,\s*(\w+)", header):
+        return detour[1]
+    header = re.sub(r"__declspec\s*\(\w+\)", "", header)
+    plain = re.sub(r"^\s*template\s*<[^{]*?>(?=\s*[\w:]+[\s&*<])", "", header)
+    if re.match(r"\s*(class|struct|enum|union|namespace)\b", plain):
+        return ""
     while (shorter := re.sub(r"\([^()]*\)", "\0", plain)) != plain:
         plain = shorter
     found = re.match(r"[^\0=]*?((?:[\w~]+(?:<[^\0]*?>)?::)*(?:operator[^\w\0]+|operator [\w ]+|[\w~]+))\s*\0(?:[^=\0]|\0)*$", plain)
-    return "" if not found or re.search(r"\b(class|struct|enum|union|namespace)\b[^\0]*$", plain) else found[1].strip()
+    return found[1].strip() if found else ""
 
 
 def find_functions(text: str) -> list[Function]:
@@ -216,5 +221,5 @@ def mod_section(name: str, dll: dict[Line, State], tests: dict[Line, State], sou
              *by_function(own, {DLL_PARTLY, TEST_PARTLY}, source, True)]
     text += ["", f"## {name}: run only in a test program", "", f"Never run inside the real {name}.dll.", *by_function(own, {TEST, TEST_PARTLY}, source, False)]
     text += ["", f"## {name}: no code in any program" + ("" if complete else " that was measured"), "",
-             "Functions nothing calls, so the compiler left them out. They are in no number above.", "", *(unmeasured or ["None."])]
+             "Functions nothing calls while the game runs, so the compiler left them out. Some are used only while compiling. They are in no number above.", "", *(unmeasured or ["None."])]
     return text

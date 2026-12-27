@@ -3,7 +3,8 @@
     run.bat                      everything, then the benchmark against the build in the game folder
     run.bat --base <commit>      benchmark against another commit
     run.bat --only recoil menu   some suites, no benchmark unless it is named
-    run.bat --sdk <SDK clone> --exe <copy of HITMAN3.exe> --recorder <checkout with Mods/Recorder>
+    run.bat --whole-clips        also replay every recording from start to end, a few minutes
+    run.bat --sdk <SDK clone> --exe <copy of HITMAN3.exe> --recorder <checkout with Mods/Recorder> --clips <folder with recordings>
 
 Exit code: 0 all passed, 1 something failed, 2 nothing failed but something was skipped. The report and every program's
 output are in tools/lab/out. A green run doesn't replace the in-game test.
@@ -27,6 +28,7 @@ SDK = r"C:\Users\superCookie\projects\hitman-aim\ZHMModSDK"  # on branch hitman-
 RECORDER = str(REPO)
 EXE = r"C:\Users\superCookie\projects\hitman-aim\re-work\HITMAN3.exe"
 EXE_SHA = "2856380E426639AF0F3326140CC8081CD08B943FFAB002FED2F5AEF0FDF24F8F"
+CLIPS = r"C:\Users\superCookie\projects\hitman-aim\recordings"
 WORKERS = 4  # each compiler run uses up to 4 cores of its own
 
 
@@ -61,6 +63,8 @@ def run_all(suites: list[Suite], builder: Builder, logs: Path, no_exe: str, show
     def run(suite: Suite) -> Result:
         if suite.needs_exe and no_exe:
             result = Result(suite.name, SKIP, 0, no_exe, 0)
+        elif suite.clip and not suite.clip.exists():
+            result = Result(suite.name, SKIP, 0, f"no recording {suite.clip.name}", 0)
         else:
             try:
                 result = run_suite(suite, builder.need(suite.target), logs)
@@ -107,6 +111,8 @@ def main() -> int:
     parser.add_argument("--sdk", type=Path, default=Path(SDK), help="SDK clone, built at least once")
     parser.add_argument("--exe", type=Path, default=Path(EXE), help="copy of HITMAN3.exe 3.300.1.0")
     parser.add_argument("--recorder", type=Path, default=Path(RECORDER), help="checkout with Mods/Recorder")
+    parser.add_argument("--clips", type=Path, default=Path(CLIPS), help="folder with the recordings from the game")
+    parser.add_argument("--whole-clips", action="store_true", help="replay them from start to end too")
     parser.add_argument("--base", default=benchmark.BASE, help="commit the benchmark compares with")
     parser.add_argument("--only", nargs="+", metavar="SUITE", help="only these suites")
     arguments = parser.parse_args()
@@ -114,7 +120,7 @@ def main() -> int:
     ctypes.windll.kernel32.SetErrorMode(3)  # inherited: a crashing test ends instead of opening a window
 
     start = time.monotonic()
-    suites = all_suites(str(exe), EXE_SHA, str(sdk), sys.executable, TOOLS)
+    suites = all_suites(str(exe), EXE_SHA, str(sdk), sys.executable, TOOLS, arguments.clips.resolve(), arguments.whole_clips)
     if arguments.only:
         unknown = set(arguments.only) - {s.name for s in suites} - {"benchmark"}
         if unknown:

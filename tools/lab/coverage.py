@@ -21,7 +21,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import TOOLS, BuildError, Builder, Missing, compiler_environment, git
 from coverage_report import Line, Source, State, best, mod_section, read_lines
-from lab import EXE, EXE_SHA, OUT, RECORDER, SDK, WORKERS, copy_recorder, copy_source, exe_problem, fresh, line, run_all
+from lab import CLIPS, EXE, EXE_SHA, OUT, RECORDER, SDK, WORKERS, copy_recorder, copy_source, exe_problem, fresh, line, run_all
 from suites import FAIL, PASS, SKIP, Result, Suite, all_suites
 
 CONSOLE = Path(r"C:\Program Files\Microsoft Visual Studio\18\Community\Common7\IDE\Extensions\Microsoft\CodeCoverage.Console"
@@ -38,7 +38,7 @@ SETTINGS = """<?xml version="1.0" encoding="utf-8"?>
   <EnableDynamicManagedInstrumentation>False</EnableDynamicManagedInstrumentation>
 </CodeCoverage></Configuration>
 """
-STAND_INS = {"bench": "mod", "scenarios": "mod", "recorder_scene": "recorder_mod"}  # these run a DLL, which another target builds
+STAND_INS = {"bench": "mod", "scenarios": "mod", "replay": "mod", "recorder_scene": "recorder_mod"}  # these run a DLL, which another target builds
 BINARIES = {"mod": "AimAssist.dll", "recorder_mod": "Recorder.dll", "menu": "menu_preview.exe"}  # the rest: test.exe
 NO_MOD_CODE = {"none"}  # targets of suites that run none of the mod's code
 OPTIMISING = {"/O2", "/Ob1", "/Ob2", "/GL", "/LTCG", "/OPT:REF", "/OPT:ICF", "/INCREMENTAL"}
@@ -204,7 +204,7 @@ def main() -> int:
     ctypes.windll.kernel32.SetErrorMode(3)  # inherited: a crashing test ends instead of opening a window
 
     start = time.monotonic()
-    every = [s for s in all_suites(str(exe), EXE_SHA, str(sdk), sys.executable, TOOLS) if s.target not in NO_MOD_CODE]
+    every = [s for s in all_suites(str(exe), EXE_SHA, str(sdk), sys.executable, TOOLS, Path(CLIPS)) if s.target not in NO_MOD_CODE]
     suites = [s for s in every if not arguments.only or s.name in arguments.only]
     if arguments.only and len(suites) != len(set(arguments.only)):
         parser.error(f"no such suite. There is: {', '.join(s.name for s in every)}")

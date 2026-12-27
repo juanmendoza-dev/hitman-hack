@@ -27,6 +27,7 @@ class Suite:
     judge: Callable[[str], tuple[int, int, bool]]  # output -> checks passed, checks failed, reached its end
     timeout: int = 60
     needs_exe: bool = False
+    clip: Path | None = None  # a recording from the game, only on the PC that made it
 
 
 class PassLines:
@@ -144,12 +145,36 @@ SCENARIOS = {
     "scope-zoom": 3, "boxes": 7, "esp-pause": 4, "skeletons": 9, "tracers": 10,
 }
 
+# replay.py on parts of the recordings: name -> recording, first and last frame, arguments, checks
+CLIP_1, CLIP_2, CLIP_3 = (f"2026-12-27_{time}.hmrec" for time in ("00-08-21-338", "00-11-16-020", "00-19-13-509"))
+EXCERPTS = {
+    "fast-turn": (CLIP_1, 2600, 3400, ["--mouse", "--aim", "often", "--locks", "2"], 35),
+    "aim-in": (CLIP_2, 19300, 20260, ["--aim", "recorded"], 37),  # the user's own two presses with zoom, and two pauses
+    "looks-down": (CLIP_2, 21100, 21460, [], 19),  # past 80 degrees, where the mod has no usable camera
+    "restart": (CLIP_3, 100, 700, [], 24),  # pause, loading, a new scene with bones that can't be read
+    "bones-come-back": (CLIP_3, 1500, 1800, [], 21),
+}
+WHOLE_CLIPS = {"whole-1": (CLIP_1, 37), "whole-2": (CLIP_2, 37), "whole-3": (CLIP_3, 40)}
+
 # Patterns that are known not to match 3.300.1.0 as they should, see docs/version-check.md. The mod uses none of them.
 KNOWN_MISSING = {"ZWorldInventory_DestroyItem"}
 KNOWN_AMBIGUOUS = {"ActiveGrid": 2, "BoolConditionListenerManager": 2, "AgentsStore": 2}
 
 
-def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path) -> list[Suite]:
+def replay_suites(python: str, tools: Path, clips: Path, whole_clips: bool) -> list[Suite]:
+    def suite(name: str, clip: Path | str, arguments: list[str], checks: int, timeout: int, needed: Path | None) -> Suite:
+        command = [python, "-I", str(tools / "lab/replay.py"), str(clip), "--program", "bench.exe", *arguments]
+        return Suite(f"replay-{name}", "replay", command, checks, PassLines("ALL PASSED"), timeout, clip=needed)
+
+    suites = [suite("made-up", "made_up.hmrec", ["--mouse", "--aim", "often", "--faults"], 45, 60, None)]
+    for name, (clip, first, last, arguments, checks) in EXCERPTS.items():
+        suites.append(suite(name, clips / clip, ["--from", str(first), "--to", str(last), *arguments], checks, 60, clips / clip))
+    if whole_clips:
+        suites += [suite(name, clips / clip, ["--aim", "often"], checks, 600, clips / clip) for name, (clip, checks) in WHOLE_CLIPS.items()]
+    return suites
+
+
+def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips: Path, whole_clips: bool = False) -> list[Suite]:
     spin = PassLines("PASSED (0 failed)")
     return [
         Suite("headbone", "headbone", ["test.exe"], 318, Summary(r"(\d+) checks passed, (\d+) failed")),
@@ -170,4 +195,5 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path) -> li
               Counts(r"faults caught inside bone reads: (\d+)")),
         *[Suite(f"scene-{name}", "scenarios", ["bench.exe", "AimAssist.dll", name], checks, PassLines("ALL PASSED"))
           for name, checks in SCENARIOS.items()],
+        *replay_suites(python, tools, clips, whole_clips),
     ]

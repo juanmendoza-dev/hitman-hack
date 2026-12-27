@@ -174,7 +174,8 @@ def write_report(path: Path, facts: dict[str, str], runs: list[Run], builder: Co
     lines = {program: merge_program(builder, program, [run for run in good if run.program == program]) for program in programs}
     bad = [run for run in runs if run.problem]
     text = [f"# Coverage: {'INCOMPLETE' if bad or left_out else 'every suite measured'}", "", *[f"- {key}: {value}" for key, value in facts.items()], "",
-            "A line that ran wasn't necessarily checked. \"Partly\" is not counted as run.", ""]
+            "A line that ran wasn't necessarily checked. \"Partly\" is not counted as run.", "",
+            "Blind spot: after a bad memory read that is caught, the lines right behind it can show as run although they weren't.", ""]
     if bad:
         text += ["**These suites failed or gave no data. What only they run is listed as never run:**", "",
                  *[f"- {run.result.name}: {run.problem}. {plain.get(run.result.name, '')}".rstrip() for run in bad], ""]

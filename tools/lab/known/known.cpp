@@ -11,7 +11,8 @@ namespace {
 
     int Fault() {
         g_Sum = g_Sum + 1; // run
-        return *g_Null; // run
+        g_Sum = *g_Null; // run
+        return g_Sum; // blind spot: it crashed on the line above, but this one is shown as run
     }
 
     int CallsFault() {

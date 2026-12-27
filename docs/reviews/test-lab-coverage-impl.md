@@ -19,7 +19,8 @@ Task: `docs/handoff-prompts/agent-1-lab-coverage.md`. Stage 1 of `docs/specs/tes
 - **Biggest gaps:** no test ever fires a shot while the aimbot is on. Of the 27 places where the aimbot stops or lets go of a
   target, 19 have never run. Spin, look down and the recoil hooks never run inside the DLL. The window you see in the game is never drawn.
 - **About 480 of the 1226 never-run lines can't run in the game either:** old test tools with no switch left to turn them on.
-- **Can it be trusted?** It never called a line run that wasn't, in any check (see "Shown to be right").
+- **Can it be trusted?** In the mod's own tests a debugger found no line called run that wasn't. There is one known blind spot: after a crash
+  that is caught, the lines right behind it can show as run. That happened in a small trial program (see "What it can't tell").
 - No mod bug was found. Nothing was looked for beyond what runs.
 
 ## Gaps worth testing, ranked
@@ -47,9 +48,9 @@ This is the input for stage 2. Line numbers are at `0a38f6a`.
 
 | Check | Result |
 |---|---|
-| A small program with known answers (`tools/lab/known`), measured like the mod: 30 marked lines, with crashes, lambdas, templates and half-run conditions | every line as marked. Runs with `test_lab.py` |
-| A second, independent method: a debugger with a breakpoint on every line of the mod, all programs but the recorder's file test | no line called run that wasn't reached. One line the other way, see "changes between runs" |
-| Crashes planted on 1760 lines the DLL "never" runs, all in one normal build | 23 of 24 DLL suites stay green. `dll-faults` hit one, `BoneRead.cpp:407`, which depends on timing (see below). Without that one: all 24 green |
+| A small program with known answers (`tools/lab/known`), measured like the mod: 30 marked lines, with crashes, lambdas, templates and half-run conditions | every marked line right. Runs with `test_lab.py`. **Not right:** the lines behind a caught crash, two of them in the first version, were shown as run. The program still has one, with a comment |
+| A second, independent method: a debugger with a breakpoint on every line of the mod, all programs but the recorder's file test | no line called run that wasn't reached. The other way: one line, which depends on timing (see below). Three lines called partly run weren't reached, all closing braces of functions that return early (`AimAssist.cpp` 2155 and 2542, `Spin.cpp` 697) |
+| Crashes planted on 1760 of the 2499 lines the DLL "never" runs (the others can't take one), all in one normal build | 23 of 24 DLL suites stay green. `dll-faults` hit one, `BoneRead.cpp:407`, which depends on timing (see below). Without that one: all 24 green |
 | A crash planted on one of five lines the DLL "runs" | red every time |
 | `scene-level-change` left out | its 8 lines, `OnClearScene` among them, go from run to never run. Four lines of the bone reader changed too, see below |
 | The report's own code broken in 8 ways | its tests turned red every time |
@@ -60,8 +61,8 @@ The debugger and the crash scripts were for this check only and aren't in the re
 ## What it can't tell
 
 - **A line that ran wasn't necessarily checked.** A test can run a line and not notice that its result is wrong. That is stage 5.
-- **After a crash that is caught, the rest of a line block counts as run.** Only for a bad memory read in the mod's own line. In today's tests that
-  happens in two places (`Spin.cpp:134`, `SpinPose.h:175`), and what follows them does run in other checks. A new test that crashes on purpose needs a look.
+- **Blind spot: after a crash that is caught, the lines right behind it can show as run,** up to the next call or condition. Only for a bad memory
+  read in the mod's own line. In today's tests that happens in two places (`Spin.cpp:134`, `SpinPose.h:175`), and what follows them does run in other checks. A new test that crashes on purpose needs a look.
 - **It isn't the shipped build.** The compiler's optimising is off, or lines would get mixed up. The plain lab tests the optimised one.
 - **A template line counts as run if any version of it ran.** 18 lines have a version that didn't.
 - **Functions nothing calls** have no code, so they are in no number. The report lists them by name: one in each mod, both used only while compiling.

@@ -16,8 +16,8 @@ Task: `docs/handoff-prompts/agent-1-lab-coverage.md`. Stage 1 of `docs/specs/tes
 | Never run by any test | 1226 | 25% |
 
 - **Recorder, 997 lines of its own:** 916 run in `Recorder.dll`, 32 partly, 15 only in its test program, 34 never.
-- **Biggest gaps:** no test ever fires a shot while the aimbot is on. Most of the aimbot's emergency stops never trigger. Spin, look down and the
-  recoil hooks never run inside the DLL. The window you see in the game is never drawn.
+- **Biggest gaps:** no test ever fires a shot while the aimbot is on. Of the 27 places where the aimbot stops or lets go of a
+  target, 19 have never run. Spin, look down and the recoil hooks never run inside the DLL. The window you see in the game is never drawn.
 - **About 480 of the 1226 never-run lines can't run in the game either:** old test tools with no switch left to turn them on.
 - **Can it be trusted?** It never called a line run that wasn't, in any check (see "Shown to be right").
 - No mod bug was found. Nothing was looked for beyond what runs.

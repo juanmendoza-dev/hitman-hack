@@ -67,8 +67,6 @@ class Step:
     camera_position: tuple
     camera_forward: tuple
     player: tuple
-    look: tuple
-    aim_point: tuple
     gain: tuple
     npcs: list = field(default_factory=list)
     feet: dict = field(default_factory=dict)
@@ -86,7 +84,7 @@ def read_steps(data: bytes):
 
     while at < len(data):
         v = take(STEP)
-        step = Step(*v[:6], v[9], v[10], v[11], v[13:16], v[16:19], v[19:22], v[22:24], v[24:27], v[27:30])
+        step = Step(*v[:6], v[9], v[10], v[11], v[13:16], v[16:19], v[19:22], v[27:30])
         for _ in range(v[6]):
             number, fed, fail, x, y, z, joints = take(NPC)
             rays = {ray[0]: ray[1:] for ray in (take(RAY_JOINT) for _ in range(joints))}
@@ -182,7 +180,7 @@ class Comparison:
         self.turned = 0.0
         self.caught_up: list[int] = []
         self.fed = Counter()
-        self.updates = self.lists_seen = self.figures_shown = 0
+        self.updates = self.held_views = self.lists_seen = self.figures_shown = 0
 
     @property
     def checks(self) -> list[Check]:
@@ -200,6 +198,8 @@ class Comparison:
         if step is None or step.sequence != number:
             return
         self.steps.expect(bool(step.flags & UPDATE_RAN) == is_playing, "the update ran in a pause, or didn't in play", number)
+        self.steps.expect(bool(step.flags & VIEW_HELD) != is_playing, "a held camera without its label", number)
+        self.held_views += bool(step.flags & VIEW_HELD)
         is_new_scene = self.scene not in (None, frame.scene)
         self.scene = frame.scene
         if is_new_scene:
@@ -231,6 +231,7 @@ class Comparison:
         self.turned += angle_between(self.last_forward, forward) if self.last_forward else 0
         self.last_forward = forward
         self.places.near(math.dist(step.player, frame.player[9:]), "47 somewhere else", frame.sequence)
+        self.steps.expect(bool(step.flags & CAMERA_MODELLED) == (self.camera_mode != "recorded"), "a made-up camera without its label", frame.sequence)
         if self.camera_mode == "steered":
             return
         if step.flags & CAUGHT_UP:

@@ -61,7 +61,8 @@ class Player:
         command = [str(self.program), "AimAssist.dll", str(self.clip), str(dump), f"first={self.first}", f"last={self.last}", *options]
         done = subprocess.run(command, cwd=self.program.parent, capture_output=True, text=True, errors="replace", timeout=PLAY_TIMEOUT)
         if done.returncode or "REPLAYED" not in done.stdout:
-            raise PlayError(f"{' '.join(options) or 'replay'}: exit code {done.returncode & 0xFFFFFFFF:X}. " + " / ".join(done.stdout.splitlines()[-4:]))
+            last_words = (done.stdout.splitlines() or ["it said nothing"])[-1].strip()
+            raise PlayError(f"{last_words} (exit code {done.returncode & 0xFFFFFFFF:X})")
         data = dump.read_bytes()
         dump.unlink()
         stops = re.findall(r"^STOPPED (\d+) (.*?)[ |]*$", done.stdout, re.M)
@@ -241,7 +242,7 @@ def summary(player: Player, notes: ClipNotes, plain: Comparison, model: Comparis
     lines = [
         f"{player.clip.name}: {notes.frames:,} frames, {seconds(notes.end - notes.start)}. "
         f"{notes.playing:,} in play, {notes.paused:,} paused, {notes.loading:,} loading, {notes.scene_clears} scene change(s)", "",
-        "Did the mod read what the clip has? " + ("Yes." if good else "NO, see the WRONG lines."),
+        "Did the mod read what the clip has? " + ("NO, see the WRONG lines." if not good else "Yes." if notes.playing else "The game never ran in these frames."),
         *[f"  {check.text()}" for check in plain.checks if not check.is_good],
         *[f"  steered, {check.text()}" for check in aim.comparison.checks if not check.is_good],
         f"  {plain.heads.count:,} heads, {fed[SKELETON]:,} skeletons, at most {max(plain.heads.worst, plain.joints.worst) * 1000:.2f} mm off.",
@@ -251,6 +252,7 @@ def summary(player: Player, notes: ClipNotes, plain: Comparison, model: Comparis
         "", "Gaps, kept as gaps",
         f"  {fed[HEAD_ONLY]:,} times an NPC had a recorded head but no skeleton. The mod gets no skeleton there either.",
         f"  {failed:,} bone reads failed in the game and fail here too" + (f", {fed[OTHER_FAILURE]} of them for another reason." if fed[OTHER_FAILURE] else "."),
+        *([f"  {plain.held_views:,} frames have no camera of their own (pause, loading). The last one is held and the mod gets no update."] if plain.held_views else []),
         f"  Up to {notes.most_missing} NPCs in range weren't recorded at all.",
         f"  Rays: {share(notes.ray_frames, notes.npc_frames)} NPC frames was tested. All others are \"not tested\", not \"visible\".",
         f"  Marks: {len(notes.marks)}, {notes.usable_marks} of them good enough to count (ok, under {FAR_MARK:.0f} deg off).",

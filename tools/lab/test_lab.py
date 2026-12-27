@@ -154,6 +154,14 @@ class RecorderSource(unittest.TestCase):
                 builder.need("recorder")
 
 
+class Clips(unittest.TestCase):
+    def test_no_clip_is_a_skip(self):
+        suite = Suite("fake", "none", [sys.executable, "-c", GOOD], 2, PassLines("ALL PASSED"), clip=Path("C:/no/such/clip.hmrec"))
+        with tempfile.TemporaryDirectory() as folder:
+            result = lab.run_all([suite], mock.Mock(), Path(folder), "")[0]
+        self.assertEqual((result.state, result.note), (SKIP, "no recording clip.hmrec"))
+
+
 class Benchmark(unittest.TestCase):
     def compare(self, old, new, code=0, lines="4 lines, hash 1f"):
         """old and new: microseconds a frame of each build, or a function of the round."""

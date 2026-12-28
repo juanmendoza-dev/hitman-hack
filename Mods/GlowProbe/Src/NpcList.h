@@ -1,0 +1,43 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "Glacier/ZMath.h"
+
+// Who an NPC is, as plain numbers. They are only compared: to use a model it has to be in the game's list right now.
+struct NpcKey {
+    int32_t m_Id = 0;
+    uintptr_t m_Actor = 0;
+    uintptr_t m_Entity = 0;
+
+    bool operator==(const NpcKey&) const = default;
+};
+
+struct NpcSight {
+    NpcKey m_Key;
+    uintptr_t m_Model = 0; // body and clothes. Weapons and held items are objects of their own
+    SVector3 m_Foot;
+    float m_Distance = 0.f; // from the camera
+    float m_Angle = 0.f;    // off the crosshair, in degrees
+    bool m_IsAlive = false;
+};
+
+// The NPCs the game has active, read fresh. Meant to live for one update only.
+class NpcList {
+public:
+    static constexpr size_t c_MostNpcs = 500; // the game's own array has this size
+
+    void Read();
+
+    const NpcSight* Find(const NpcKey& p_Key) const;
+    const NpcSight* FindAimed() const;
+
+private:
+    std::span<const NpcSight> All() const { return std::span(m_Npcs).first(m_Count); }
+
+    std::array<NpcSight, c_MostNpcs> m_Npcs;
+    size_t m_Count = 0;
+};

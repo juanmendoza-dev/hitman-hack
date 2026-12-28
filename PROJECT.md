@@ -300,3 +300,5 @@ clone on the PC. No license file yet.
 76. 2026-12-28: chams glow probe built, a separate mod (`Mods/GlowProbe`, notes `docs/reviews/glow-probe-impl.md`). Num + gives the NPC at the crosshair glow type 24, 23 or 19 with the game's own calls, Num - puts NPCs back, Num * makes the type bright, Num / puts the colours back. BUILD OK, 73 checks on the exe's own code, never run in the game.
 
 77. 2026-12-28: user skipped the Agent 2 review of the glow probe and had it installed. `GlowProbe.dll` `b55a3ed2...e240` in `Retail\mods`, `[glowprobe]` under `[aimassist]` in `mods.ini`, backup `mods.ini.bak-glowprobe`. Nothing else changed. Next: the in-game test in the notes. It decides whether chams use the glow. Rollback: put the backup back and delete the DLL.
+
+78. 2026-12-28: first glow probe run (log `docs/logs/2026-12-28-glowprobe-ZHMModLoader.log`). The glow works in the game and shows through walls, filled magenta with a green edge after Num *, no flicker. Only the 7 NPCs pressed were changed, as built. One type has one colour, seen or hidden. Not answered yet: whether Instinct was off.

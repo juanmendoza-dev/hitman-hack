@@ -1,0 +1,55 @@
+Could not locate address for function 'ZWorldInventory_DestroyItem'. This probably means that the game was updated and the SDK requires changes.
+Could not load requested module 'EOSSDK-Win64-Shipping.dll' for hook 'EOS_Platform_Create' (error: 126).
+Could not find address for hook 'EOS_Platform_Create'. This probably means that the game was updated and the SDK requires changes.
+No SMF deployment found for Retail folder '\\?\C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail' (expected at 'C:\Users\superCookie\AppData\Local\Simple Mod Framework\deployments\7e553e88066b1f75f8b13a21ada6317a').
+Attempting to load mod 'recorder'.
+Mod recorder successfully loaded.
+Attempting to load mod 'aimassist'.
+[Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+[Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+[Spin] hooks created (disabled) in 42.8 ms, AimAssist.dll pinned
+Mod aimassist successfully loaded.
+Attempting to load mod 'glowprobe'.
+Mod glowprobe successfully loaded.
+Could not find pattern in call to PatchCode. Game might have been updated.
+Could not patch SetUnhandledExceptionFilter. Crash reporting will not work.
+Raised the resource package limit to 255.
+[DirectXTKRenderer] Renderer ready (hwnd=0x14081c).
+[ImGuiRenderer] Renderer ready (hwnd=0x14081c).
+[Recorder] ready, off. Game build 6B128685, rays: ok. F5 start/stop, F6 visible, F7 hidden, F8 partly visible
+[AimAssist] head bone: HITMAN3.exe PE timestamp 0x6B128685, the build the bone offsets are for
+[AimAssist] stored gain: loaded, yaw -0.0429637 pitch -0.0429736 deg per unit at render FOV 25 deg, names eIAKBMLookHorizontal / eIAKBMLookVertical
+[AimAssist] stored u_ref: loaded, 17 for eIAKBMLookHorizontal
+[Recoil] hooks on: bullet direction, trigger, burst
+[AimAssist] key bindings (hold right mouse, tap End for panic): added
+[GlowProbe] ready, nothing changed. Glow calls: ok, colours: ok. Num + next type, Num - put NPCs back, Num * bright, Num / old colours
+[Spin] hooks enabled
+[Spin] hooks disabled
+[Spin] hooks enabled
+[Spin] hooks disabled
+[AimAssist] stored u_ref: saved, u1|6B128685|11|eIAKBMLookHorizontal
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 19: colour 0 0 0 0, outline 1 1 1 0.49803922, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 8: colour 0.32156864 0 0 0.39215687, outline 0.8117647 0 0 0.6862745, width 2, fade speed 32, vignette 0 0, near 9999, far 9999
+[GlowProbe] NPC 132: type 1 -> 24, done. 83 m, 1.0 deg off
+[GlowProbe] NPC 203: type 3 -> 24, done. 8 m, 0.6 deg off
+[GlowProbe] NPC 106: type 1 -> 24, done. 54 m, 0.8 deg off
+[GlowProbe] NPC 106: type 24 -> 23, done. 54 m, 0.8 deg off
+[AimAssist] stored u_ref: saved, u1|6B128685|12|eIAKBMLookHorizontal
+[GlowProbe] NPC 20: type 1 -> 24, done. 23 m, 0.7 deg off
+[GlowProbe] NPC 255: type 3 -> 24, done. 73 m, 0.5 deg off
+[GlowProbe] NPC 188: type 1 -> 24, done. 23 m, 0.7 deg off
+[GlowProbe] NPC 188: type 24 -> 23, done. 23 m, 0.5 deg off
+[GlowProbe] NPC 188: type 23 -> 19, done. 23 m, 0.5 deg off
+[GlowProbe] NPC 188: type 19 -> 24, done. 23 m, 0.6 deg off
+[GlowProbe] NPC 188: type 24 -> 23, done. 23 m, 0.7 deg off
+[GlowProbe] NPC 188: type 23 -> 19, done. 23 m, 1.0 deg off
+[GlowProbe] NPC 188: type 19 -> 24, done. 23 m, 1.0 deg off
+[GlowProbe] NPC 188: type 24 -> 23, done. 23 m, 1.0 deg off
+[GlowProbe] NPC 188: type 23 -> 19, done. 23 m, 1.0 deg off
+[GlowProbe] NPC 188: type 19 -> 24, done. 23 m, 1.0 deg off
+[GlowProbe] type 24: colour 1 0 1 1, outline 0 1 0 1, width 2, fade speed 32, vignette 0 0, near 150, far 200
+[GlowProbe] Type 24 is bright now: magenta, green edge, 200 m
+[GlowProbe] Type 24 not made bright: it is bright already
+[GlowProbe] Type 24 not made bright: it is bright already

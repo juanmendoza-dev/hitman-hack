@@ -491,6 +491,7 @@ namespace {
         const Bytes s_NewSettings = CopySettings();
         g_Models[0].m_Mem[0x159] = 5;
         g_Models[0].m_Mem[0x161] = 0x24;
+        g_Models[0].GameSets(24); // the game's own this time, on the same NPC
         const auto s_Fresh = CopyModels();
         SetStage(ESceneLoadingStage::eLoading_ScenePlaying);
         Run(35);
@@ -498,6 +499,7 @@ namespace {
         Press(c_Old);
         Expect(CopyModels() == s_Fresh && CopySettings() == s_NewSettings, "in the new level neither key changes anything: what we did went with the old one");
         Expect(Shows("No colours to put back"), "and the probe knows");
+        reinterpret_cast<void (*)(void*)>(Address(0x11C7AA0))(g_Models[0].m_Mem);
         std::free(s_OldSettings);
 
         // The same settings object over a restart: still ours to put back.

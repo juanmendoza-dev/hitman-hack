@@ -263,7 +263,8 @@ void GlowProbe::StepType(const NpcSight& p_Npc) {
     GlowOverride::State s_Before, s_After;
 
     if (const char* s_Problem = m_Override.Read(p_Npc.m_Model, s_Before)) {
-        Say("NPC {} left alone: {}", s_Id, s_Problem);
+        Say("NPC {} left alone: {}. Kind {:X}", s_Id, s_Problem, m_Override.ReadKind(p_Npc.m_ModelPointer));
+        Logger::Info("[GlowProbe] NPC {}: model pointer {:X}, model entity {:X}", s_Id, p_Npc.m_ModelPointer, p_Npc.m_ModelEntity);
         return;
     }
 

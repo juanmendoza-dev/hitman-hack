@@ -92,3 +92,8 @@ const char* GlowOverride::Clear(uintptr_t p_Model) const {
 
     return s_Problem;
 }
+
+uintptr_t GlowOverride::ReadKind(uintptr_t p_Model) const {
+    uintptr_t s_Vtable = 0;
+    return TryRead(p_Model, s_Vtable) ? s_Vtable - m_ModuleBase : 0;
+}

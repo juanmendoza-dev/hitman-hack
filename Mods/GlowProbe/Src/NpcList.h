@@ -18,7 +18,9 @@ struct NpcKey {
 
 struct NpcSight {
     NpcKey m_Key;
-    uintptr_t m_Model = 0; // body and clothes. Weapons and held items are objects of their own
+    uintptr_t m_Model = 0; // body and clothes. Weapons and held items are objects of their own. 0 unless the next two agree
+    uintptr_t m_ModelPointer = 0;
+    uintptr_t m_ModelEntity = 0;
     SVector3 m_Foot;
     float m_Distance = 0.f; // from the camera
     float m_Angle = 0.f;    // off the crosshair, in degrees

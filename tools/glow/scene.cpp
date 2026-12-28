@@ -301,6 +301,7 @@ namespace {
         const auto s_Other = m.Copy();
         Press(c_Next);
         Expect(m.Copy() == s_Other && Shows("its model is of an unknown kind"), "a model of another kind is left alone");
+        Expect(Shows("Kind 1F5FD48"), "and the sign says which kind it is");
         At<uintptr_t>(m.m_Mem, 0) = s_Vtable;
 
         for (uint8_t* s_Bad : { static_cast<uint8_t*>(nullptr), reinterpret_cast<uint8_t*>(0x10), reinterpret_cast<uint8_t*>(0x7FFF00000000) }) {
@@ -312,7 +313,7 @@ namespace {
         At<void*>(g_People[0]->m_Npc.m_Mem, 0xC8) = g_Models[1].m_Mem + 8;
         const auto s_Mixed = CopyModels();
         Press(c_Next);
-        Expect(CopyModels() == s_Mixed && Shows("it has no model"), "a reference and a pointer that disagree: left alone");
+        Expect(CopyModels() == s_Mixed && Shows("it has no model. Kind 1F5DB58"), "a reference and a pointer that disagree: left alone");
         Wear(*g_People[0], m.m_Mem);
 
         uintptr_t& s_Slot = At<uintptr_t>(g_Game, 0x1F5DB58 + 75 * 8);

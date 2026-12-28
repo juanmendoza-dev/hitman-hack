@@ -20,6 +20,9 @@ public:
     const char* Set(uintptr_t p_Model, uint8_t p_Type) const;
     const char* Clear(uintptr_t p_Model) const;
 
+    // Which class a refused model is, for the log: where its vtable is in the exe. 0 when it can't be read.
+    uintptr_t ReadKind(uintptr_t p_Model) const;
+
 private:
     const char* FindProblem(uintptr_t p_Model) const;
 

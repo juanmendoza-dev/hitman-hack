@@ -18,7 +18,7 @@ import lab
 from build import REPO, BuildError, Builder, Missing, compiler_environment
 from suites import FAIL, PassLines, Suite, run_suite
 
-CHECKS = 72  # fewer is a failure: a test that stopped checking must not stay green
+CHECKS = 73  # fewer is a failure: a test that stopped checking must not stay green
 
 
 class GlowBuilder(Builder):

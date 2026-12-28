@@ -371,6 +371,7 @@ namespace {
         *reinterpret_cast<int32_t*>(g_People[1]->m_Npc.X() + 0x10C) = 0;
         *reinterpret_cast<int32_t*>(g_People[0]->m_Npc.X() + 0x10C) = 0;
 
+        g_People[5]->m_IsAlive = false; // 23 of them, 4 a frame: everybody is the last of a frame at some time
         int s_Most = 0;
         bool s_IsReleased = true;
         for (int i = 0; i < 60; ++i) {
@@ -381,6 +382,7 @@ namespace {
         }
         Expect(s_Most > 0 && s_Most <= 28, "at most 28 rays a frame");
         Expect(s_IsReleased && g_BadInputs == 0, "every ray had clean input, and no hit's reference was kept over a frame");
+        g_People[5]->m_IsAlive = true;
         Off();
         Expect(AreModelsBack(s_Models), "after all these switches every NPC has its own type back");
     }
@@ -559,6 +561,19 @@ namespace {
         Expect(IsSeen(0) && g_Models[0].Below() == 3, "it changes its clothes: the new model is marked, the old one never touched again");
         Off();
         Expect(!g_Models[0].IsOn() && g_Models[0].Type() == 3, "and put back");
+
+        On();
+        const Model s_Marked = g_Models[0];
+        g_Models[0] = MakeModel(3);
+        g_Models[0].GameSets(23);
+        const auto s_New = g_Models[0].Copy();
+        Wear(*g_People[0], g_Models[0].m_Mem);
+        Run(5);
+        Off();
+        Expect(g_Models[0].Copy() == s_New && s_Marked.IsOn(), "a new model that comes with the game's own 23 isn't taken for ours");
+        g_Models[0] = s_Marked;
+        reinterpret_cast<void (*)(void*)>(Address(0x11C7AA0))(s_Marked.m_Mem);
+        Wear(*g_People[0], s_Marked.m_Mem);
     }
 
     void TestAway() {
@@ -704,16 +719,16 @@ namespace {
         At<float>(g_Settings, c_Look24 + 0x20) = 1.25f; // like ours by chance
         const Bytes s_NewSettings = CopySettings();
         for (const Model& m : g_Models) { m.m_Mem[0x159] = 5; m.m_Mem[0x161] = 0x24; }
-        g_Models[0].GameSets(24); // the game's own this time, on the same NPC
+        g_Models[1].GameSets(24); // the game's own this time, on an NPC that had ours
         const auto s_Fresh = CopyModels();
         SetStage(ESceneLoadingStage::eLoading_ScenePlaying);
         Wait(3.);
         Expect(CopyModels() == s_Fresh && CopySettings() == s_NewSettings, "in the new level nothing is changed: what we did went with the old one");
         On();
-        Expect(g_Models[0].Copy() == s_Fresh[0] && Shows("1000: 23 seen, refused: the game has type 24 on it") && IsBlocked(1), "on again: the game's own 24 is not taken for ours");
+        Expect(g_Models[1].Copy() == s_Fresh[1] && Shows("1001: 24 blocked, refused: the game has type 24 on it") && IsSeen(0), "on again: the game's own 24 is not taken for ours");
         Off();
         Expect(CopySettings() != s_NewSettings ? AreSettingsBack(s_NewSettings) : true, "off again: the new level's own colours");
-        reinterpret_cast<void (*)(void*)>(Address(0x11C7AA0))(g_Models[0].m_Mem);
+        reinterpret_cast<void (*)(void*)>(Address(0x11C7AA0))(g_Models[1].m_Mem);
         std::free(s_OldSettings);
 
         // The same settings object over a restart: still ours to put back.

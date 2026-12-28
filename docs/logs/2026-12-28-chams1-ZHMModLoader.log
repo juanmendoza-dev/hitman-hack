@@ -1,0 +1,82 @@
+Could not locate address for function 'ZWorldInventory_DestroyItem'. This probably means that the game was updated and the SDK requires changes.
+Could not load requested module 'EOSSDK-Win64-Shipping.dll' for hook 'EOS_Platform_Create' (error: 126).
+Could not find address for hook 'EOS_Platform_Create'. This probably means that the game was updated and the SDK requires changes.
+No SMF deployment found for Retail folder '\\?\C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail' (expected at 'C:\Users\superCookie\AppData\Local\Simple Mod Framework\deployments\7e553e88066b1f75f8b13a21ada6317a').
+Attempting to load mod 'recorder'.
+Mod recorder successfully loaded.
+Attempting to load mod 'aimassist'.
+[Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+[Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+[Spin] hooks created (disabled) in 40.9 ms, AimAssist.dll pinned
+Mod aimassist successfully loaded.
+Attempting to load mod 'glowprobe'.
+Mod glowprobe successfully loaded.
+Could not find pattern in call to PatchCode. Game might have been updated.
+Could not patch SetUnhandledExceptionFilter. Crash reporting will not work.
+Raised the resource package limit to 255.
+[DirectXTKRenderer] Renderer ready (hwnd=0x80670).
+[ImGuiRenderer] Renderer ready (hwnd=0x80670).
+[Recorder] ready, off. Game build 6B128685, rays: ok. F5 start/stop, F6 visible, F7 hidden, F8 partly visible
+[AimAssist] head bone: HITMAN3.exe PE timestamp 0x6B128685, the build the bone offsets are for
+[AimAssist] stored gain: loaded, yaw -0.0429637 pitch -0.0429736 deg per unit at render FOV 25 deg, names eIAKBMLookHorizontal / eIAKBMLookVertical
+[AimAssist] stored u_ref: loaded, 12 for eIAKBMLookHorizontal
+[Recoil] hooks on: bullet direction, trigger, burst
+[AimAssist] key bindings (hold right mouse, tap End for panic): added
+[GlowProbe] ready, chams are off. Glow calls and colours: ok. Num + or F2 switches them on and off
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] Chams are on. Green: seen, red: blocked
+[GlowProbe] wanted 88, applied 4 (seen 4, blocked 0), refused 0, not tested 36, no mark left 48, drawn 0, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 75 m: 119: no mark left
+[GlowProbe] Chams are off
+[GlowProbe] Chams are off, nothing of ours is left on an NPC
+[GlowProbe] our colours of type 24 are gone
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] our colours of type 23 are gone
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] Chams are on. Green: seen, red: blocked
+[GlowProbe] wanted 88, applied 4 (seen 4, blocked 0), refused 0, not tested 36, no mark left 48, drawn 0, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 75 m: 119: no mark left
+[GlowProbe] wanted 86, applied 40 (seen 22, blocked 18), refused 0, not tested 0, no mark left 46, drawn 29, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 95 m: 231: no mark left
+[GlowProbe] Chams are off
+[GlowProbe] Chams are off, nothing of ours is left on an NPC
+[GlowProbe] our colours of type 24 are gone
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] our colours of type 23 are gone
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] Chams are on. Green: seen, red: blocked
+[GlowProbe] wanted 86, applied 4 (seen 4, blocked 0), refused 0, not tested 36, no mark left 46, drawn 0, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 31 m: 221: not tested yet
+[GlowProbe] wanted 92, applied 40 (seen 24, blocked 16), refused 0, not tested 0, no mark left 52, drawn 26, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 30 m: 44: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] wanted 96, applied 40 (seen 15, blocked 25), refused 0, not tested 0, no mark left 56, drawn 29, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 28 m: 4: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] wanted 97, applied 40 (seen 16, blocked 24), refused 0, not tested 0, no mark left 57, drawn 26, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 95 m: 69: no mark left
+[GlowProbe] wanted 97, applied 40 (seen 15, blocked 25), refused 0, not tested 0, no mark left 57, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 95 m: 69: no mark left
+[GlowProbe] wanted 98, applied 40 (seen 18, blocked 22), refused 0, not tested 0, no mark left 58, drawn 26, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 27 m: 163: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] wanted 98, applied 40 (seen 14, blocked 26), refused 0, not tested 0, no mark left 58, drawn 25, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 43 m: 37: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] wanted 102, applied 40 (seen 14, blocked 26), refused 0, not tested 0, no mark left 62, drawn 20, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 41 m: 37: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] wanted 101, applied 40 (seen 14, blocked 26), refused 0, not tested 0, no mark left 61, drawn 22, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 27 m: 4: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] wanted 101, applied 40 (seen 18, blocked 22), refused 0, not tested 0, no mark left 61, drawn 23, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 89 m: 273: no mark left
+[GlowProbe] wanted 107, applied 40 (seen 24, blocked 16), refused 0, not tested 0, no mark left 67, drawn 10, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 82 m: 132: no mark left
+[GlowProbe] wanted 100, applied 40 (seen 18, blocked 22), refused 0, not tested 0, no mark left 60, drawn 30, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 23 m: 160: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] wanted 98, applied 40 (seen 15, blocked 25), refused 0, not tested 0, no mark left 58, drawn 29, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 22 m: 224: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] wanted 99, applied 40 (seen 16, blocked 24), refused 0, not tested 0, no mark left 59, drawn 29, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 23 m: 153: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] wanted 99, applied 40 (seen 15, blocked 25), refused 0, not tested 0, no mark left 59, drawn 29, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 23 m: 21: 23 seen, marked. Renderer: type 23, fade 255, hidden no

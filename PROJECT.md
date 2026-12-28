@@ -310,3 +310,5 @@ clone on the PC. No license file yet.
 81. 2026-12-28: chams step 1 built (`Mods/GlowProbe`, notes `docs/reviews/chams-impl.md`). Num + or F2 marks every living NPC within 100 m, nearest 40: type 23 green for seen, 24 red for blocked, with a text over each one. Nothing in the exe stops the glow at a wall, but the shader is not in the exe. BUILD OK, lab 55 of 55. Never run in the game.
 
 82. 2026-12-28: `GlowProbe.dll` `bb45e4c6...8f23` installed over the first probe. Rollback: copy `glow-builds\b55a3ed2\GlowProbe.dll` back. Next: the 4-step test in the notes, then Agent 2 reviews.
+
+83. 2026-12-28: chams step 1 tested (log `docs/logs/2026-12-28-chams1-ZHMModLoader.log`). Works, but the user wants the colour split by body part and changing at once. Behind a fountain it stayed red with part of the body showing, and switching took 1 to 2 s as felt. The log shows about 100 NPCs wanted and 40 marked. Open: whether the red body itself shows through walls without Instinct.

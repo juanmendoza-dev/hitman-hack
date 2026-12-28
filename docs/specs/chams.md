@@ -24,3 +24,10 @@ In the game, without holding Instinct: NPCs in the open are green, NPCs behind a
 |---|---|
 | Label says marked, red, and there is a glow only while Instinct is held | The glow pass needs Instinct: a new research task |
 | No glow with or without Instinct | Stop the glow route. Route D (own body shapes) in the research note, on the user's word |
+
+## Wanted after the first chams test (2026-12-28)
+
+- Split on the body: the covered parts red, the visible parts green. Not one colour per NPC.
+- No visible delay. The colour moves with the body.
+
+Step 1 does neither. Whether the game's glow can split is not proven.

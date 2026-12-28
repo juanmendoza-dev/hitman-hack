@@ -20,7 +20,7 @@ Task: `docs/handoff-prompts/agent-1-chams-split.md`. For Agent 2: `git diff 8631
 | | Do | Look at | Write down |
 |---|---|---|---|
 | 1 | Find an NPC within about 20 m who is **half behind a wall or a low wall**. Press **Num -** (or **Delete**). The top says `TEST 1 of 5` | the part you can see should be green with a blue edge | does the **covered** part glow: yes or no |
-| 2 | **The main one.** Same place, press **Num -** again: `TEST 2 of 5, SPLIT`. Then step left and right, so more and less of them is covered | red on the covered part and green on the rest, on one body | **both colours at once: yes or no.** Does the edge follow the wall? Any delay? Any flicker? A screenshot helps |
+| 2 | **The main one.** Same place, press **Num -** again: `TEST 2 of 5, SPLIT`. Then step left and right, so more and less of them is covered | red on the covered part and green on the rest, on one body | **both colours at once: yes or no.** Does the edge follow the wall? Any delay? Any flicker? **Does the game stutter: yes or no.** A screenshot helps |
 | 3 | Press **Num -** three more times, about 3 seconds each | `TEST 3`, `4` and `5` should look like test 1 | only what looks different |
 | 4 | Press **Num -** once more | `CHAMS OFF`, everybody looks normal | anything odd |
 
@@ -36,7 +36,8 @@ What it means:
 | visible part green, covered part nothing | red and green on one body | it works. Stage C |
 | the same | all red | read the line `Second drawing: N shapes`. 0: we didn't find the NPCs. More than 0: they were drawn and didn't show. Agent 1 needs the log |
 | the same | red, or a mix, on the visible part too | the second colour doesn't cover the first. Agent 1 needs a screenshot |
-| no green anywhere | - | these types don't show without Instinct after all. The glow can't split: see the choice at the end |
+| no green, but green in test 3, 4 or 5 | - | the glow can still split, with another type. 19 to 21 have a flag that 29 lacks (see stage A). Agent 1 needs the log |
+| no green in any of 1, 3, 4, 5 | - | these types don't show without Instinct after all. The glow can't split: see the choice at the end |
 | covered part glows too | - | my reading of the shader is wrong. Agent 1 needs a screenshot |
 
 ## Install (Agent 0, on the user's word, after Agent 2)
@@ -66,9 +67,14 @@ SEEN: read in the 3.300.1.0 exe or in the shader's disassembly. INFERRED: follow
 - **Answers to the three questions:** the second mark only decides where the type's one colour is drawn. It has no colour of its own. No single write gives it one.
 - **Calling it twice.** It takes its picture of marks from a pool and gives it back, clears its stencil bits, puts the camera matrix back, and only reads the nodes. It sets two
   fields of the view (`+0x120`, `+0x644`) to 0 before it draws, the same in each call. SEEN. So a second call after the first should be safe. INFERRED
-- **Threads.** The type byte (node `+0x61`) is written by `0x123D350`. For NPC models that happens in the renderer's message loop `0x1199A30`, which also starts the drawing. So the
-  two don't overlap. SEEN for that route. Other node kinds are also destroyed from other places, not followed further
+- **The depth buffer on the graphics card.** Each texture keeps note of its own state, and a switch to the state it has does nothing (`0x12478C0`). The drawing switches the depth
+  buffer to what it needs at its start (`0x1340CF2`) and leaves it there, so the second call finds it right. The same goes for the picture it draws on (`0x1341A4E`). SEEN
+- **Threads.** The type byte (node `+0x61`) is written by `0x123D350`. For NPC models that comes from `0x123D830`, called by the renderer's message loop `0x1199A30`. SEEN. The same
+  loop calls `0x1194F80`, which calls slot 1 of a node with the arguments that the camera node's slot 1 (`0x11DF110`) takes, and that one starts the drawing directly. SEEN. That the
+  node there is the camera is INFERRED from the arguments. If so, the two never overlap. Nodes are also destroyed from other places, not followed further
 - **24 against 29.** Every table I found treats them the same, except the priority (1 and 5) and the number of marks. SEEN
+- **19, 20 and 21 are not like 29.** For them the game also sets bit 31 in the node's flags (`0x123D350`, table `0x123D5CC`), for 24 and 29 it doesn't. SEEN. So changing only the
+  type byte, as the split does, fits 24 and 29. It wouldn't fit 19 to 21. What reads that bit wasn't found
 - **Tolerance.** For the second mark the body is pulled towards the camera by 1% of the distance, at most 20 cm. Somebody pressed against the far side of a thin wall can show
   some green. SEEN
 
@@ -106,7 +112,7 @@ now says how many shapes our NPCs have, which was not known: one NPC can have mo
 ## Untested
 
 - Everything on the screen: that types 19, 20, 21, 29 show without Instinct, that the second call draws, that green covers red.
-- The cost. Each mark is one full-screen pass on the graphics card. The split adds two for each shape. If the game stutters in test 2, that is a result.
+- The cost. The split adds three full-screen passes on the graphics card for each shape: two for its marks and one for its colour. If the game stutters in test 2, that is a result.
 - Glass, bushes, NPCs at 45 m or more, and the frame rate: they are in stage C's test.
 - Death, restart and loading while the split is on: in the made-up level only.
 - Mirrors, scopes and camera screens. Each view that draws glows gets its own second drawing.
@@ -129,8 +135,8 @@ The slow change of colour and the red NPC at the fountain in step 1 weren't look
 | Hook taken out | next test, off, level cleared (at the next update in play), mod unloaded. The DLL stays loaded, so a thread inside it is safe |
 | Files | `Mods/GlowProbe/Src/{SplitDraw,GlowProbe,Chams,GlowLooks}.*`, `tools/glow/scene.cpp`, `tools/lab/suites.py`, this file |
 
-**For Agent 2, look here first:** the second call's arguments in `OnDraw`, whether anything reads node `+0x61` while the hook has it at 29, and switching the hook on and off while the
-game runs (MinHook stops all threads for a moment).
+**For Agent 2, look here first:** the thread route above, whether anything reads node `+0x61` while the hook has it at 29, the second call's arguments in `OnDraw`, and switching the
+hook on and off while the game runs (MinHook stops all threads for a moment).
 
 ## If the glow can't split
 

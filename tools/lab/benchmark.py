@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import REPO, BuildError, Builder, Missing, compiler_environment
 from suites import FAIL, PASS, SKIP, Result, run_process
 
-BASE = "311ac38b"  # the build in the game folder since 2026-12-21
+BASE = "311ac38b"  # the build in the game folder since 2026-12-22, see PROJECT.md entry 49
 ROUNDS, NPCS, FRAMES = 5, 300, 50
 SLOWER, SMALLEST = 0.05, 2.0  # a difference under 5% or 2 microseconds isn't mentioned: two equal builds can be 1.5 apart
 

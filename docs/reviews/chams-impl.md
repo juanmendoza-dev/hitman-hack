@@ -22,13 +22,14 @@ unchanged, so `sdk/aimassist.patch` is too.
 
 | | Do | Look at | Write down |
 |---|---|---|---|
-| 1 | Stand where you see several NPCs. Press **Num +** (or **F2**) | the text over them says `23 seen, marked`. Do they glow green? | green: all, some or none. If some: the text over one that doesn't glow |
-| 2 | **The main one.** Go behind a wall, so an NPC within 30 m is fully covered. Aim at them. The text over them says `24 blocked, marked` | a red glow through the wall? Wait three seconds. Then hold Instinct for three seconds | without Instinct: yes or no. With: yes or no. And the line at the top that starts with `At the crosshair` |
-| 3 | Walk out from the wall and back, twice | red turns green when you see them, and back. Does it flicker? | yes, no or late |
-| 4 | Press **Num +** again. Then once more, and restart the mission | first: everybody looks normal. After the restart: no crash, chams are off, everybody looks normal | anything odd |
+| 1 | Stand where you see several NPCs. Press **Num +** (or **F2**) | the text over them says `23 seen, marked`. Do they glow green? | green: all, some or none. If some: the text over one that doesn't glow. **No green is a result too, go on to step 2** |
+| 2 | **The main one.** Go behind a wall, so an NPC within 30 m is fully covered. Aim at them. The text over them says `24 blocked, marked` | a red glow through the wall? Wait three seconds. Then hold Instinct for three seconds | without Instinct: yes or no. With: yes or no. And the line at the top that starts with `At the crosshair`. **Only if there was no red at all:** stay there, press **Num +** (off), hold Instinct. Does this NPC show through this wall now? Then **Num +** again |
+| 3 | Walk out from the wall and back, twice. Watch the NPC as you step out | they stay red for up to half a second in plain view, then turn green. Does it flicker? | **red in the open: yes or no.** Flicker: yes or no |
+| 4 | Press **Num +** (off). Then on again, and restart the mission. After it, press **Num +** once more, look at the texts, and switch off | first: everybody looks normal. After the restart: no crash, chams are off. Then the texts are like in step 1 | anything odd. Many texts with `refused: the game has type 23` or `24`: yes or no |
 
 - **Only judge step 2 on an NPC whose text says `blocked, marked`.** Any other text means the fault is on our side, not the wall. Take another NPC.
 - **If anything is odd, stop:** close the game (Alt+F4) and tell Agent 0 at which step. That goes for a freeze, a flicker of the whole picture, or text in yellow at the top.
+- **Red in the open** (step 3) is the comparison for step 2. An NPC you can see at about 45 m whose text says `blocked` does as well.
 - While chams are on, NPCs lose their own Instinct colour. A target is green or red like everybody else.
 - For Agent 0 afterwards: `HITMAN 3\ZHMModLoader.log`, all lines with `[GlowProbe]`.
 
@@ -38,7 +39,8 @@ What step 2 means:
 |---|---|---|
 | `blocked, marked` | without Instinct | it works. The next step is the menu |
 | `blocked, marked` | only with Instinct held | the game leaves out a step without Instinct. A new research task |
-| `blocked, marked`, and the top line says `fade 255` | never | the game had it ready and the drawing cuts it off at the wall. The glow route ends, route D needs the user's word |
+| `blocked, marked`, and the top line says `fade 255` | never behind a wall, **but red in the open** (step 3) | the drawing cuts it off at the wall. The glow route ends, route D needs the user's word. If the game's own glow did show through that wall with chams off, Agent 1 looks at the log first: then something does differ |
+| the same | never, not in the open either | no answer about walls: this red never draws. Agent 1 needs the log |
 | `blocked, marked, not drawn` | never | the game left this NPC out before drawing. Not the wall's fault as far as I know. Agent 1 needs the log |
 | `... hidden by the game` | never | the game has switched this body off altogether. Take another NPC |
 | `refused`, `no mark left`, `not tested yet`, `out of range` | - | we didn't mark them. Take another NPC |
@@ -102,7 +104,7 @@ So there was no reason to stop, and no proof that it works.
 | The game has its own override on an NPC | leaves them alone, the text says which type | the game's |
 | The game takes ours off | tries again after a second | nothing |
 | The game changes a colour of 23 or 24 meanwhile | says so. When switched off, the game's change stays and the rest is put back | the game's change |
-| Restart, other level, load | forgets the NPCs. Colours: if the settings object stayed and still has ours, puts them back once the level is ready. Otherwise leaves the new level's alone | nothing |
+| Restart, other level, load | forgets the NPCs. Colours: if the settings object stayed and still has ours, puts them back once the level is ready. Otherwise leaves the new level's alone | nothing on NPCs, if the game makes them anew (GUESS). If it keeps their models, our type stays on them and reads as the game's own. Step 4 shows it. Another level load then clears it (GUESS) |
 | The mod is unloaded | **calls nothing**, warns in the log. It runs on another thread, where the game's calls aren't safe | glow and colours, until the level is loaded again |
 
 ## Every write to the game
@@ -133,6 +135,8 @@ Both colours must be set or chams stay off: a type without ours could be invisib
 
 ## Untested
 
+- That a restart makes the NPCs' models anew. If not, our types stay on them, see the table above.
+- Fade speed 255 in the game. The first run used type 8's speed.
 - Whether the glow shows through walls, and what a type 23 fill looks like.
 - Glass and bushes: the ray goes through glass, so somebody behind it counts as seen. Bushes probably block it.
 - Some NPCs at about 45 m may be red although you see them. Known from the recordings, cause unknown.
@@ -154,6 +158,9 @@ Both colours must be set or chams stay off: a type without ours could be invisib
 | Threads | the game is only called in the play-mode update. The drawing thread gets a copy, under a lock held for the copy. `ClearScene` only leaves a note |
 | Off | reads two keys and the loading stage, nothing else |
 | Files | `Mods/GlowProbe/*`, `tools/glow/*`, `tools/lab/{build,coverage,lab,suites}.py`, this file. `AimAssist`, `Recorder` and the SDK unchanged |
+
+**For Agent 2, known and left:** if the game's "take it off" ran and the override is still on afterwards, `Chams::TakeOff` logs `ours didn't come off`, but drops the NPC and doesn't try again.
+The sign then says nothing of ours is left. The real function clears the flag in every test, so I don't expect it.
 
 ## Entry for PROJECT.md
 

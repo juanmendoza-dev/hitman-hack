@@ -179,12 +179,16 @@ def read_ray_npc(cursor: Cursor, layers: int) -> RayNpc:
     return RayNpc(number, pick, joints)
 
 
+def read_head(sequence: int, cursor: Cursor) -> tuple[Frame, tuple]:
+    """The frame without its lists, and how long those are: NPCs, rays, things, marks."""
+    v = cursor.take(FRAME_HEAD)
+    return Frame(sequence, v[0] / 1e6, *v[1:8], v[8:20], v[20:32], v[32:44], v[44:46], v[46], v[47] / 1e6, v[48:50], v[50:52],
+                 v[52], v[53], v[55], *v[59:]), (v[54], *v[56:59])
+
+
 def read_frame(sequence: int, data: bytes, layers: int) -> Frame:
     cursor = Cursor(data)
-    v = cursor.take(FRAME_HEAD)
-    npc_count, ray_count, thing_count, mark_count = v[54], v[56], v[57], v[58]
-    frame = Frame(sequence, v[0] / 1e6, *v[1:8], v[8:20], v[20:32], v[32:44], v[44:46], v[46], v[47] / 1e6, v[48:50], v[50:52],
-                  v[52], v[53], v[55], *v[59:])
+    frame, (npc_count, ray_count, thing_count, mark_count) = read_head(sequence, cursor)
     frame.npcs = [read_npc(cursor) for _ in range(npc_count)]
     frame.rays = [read_ray_npc(cursor, layers) for _ in range(ray_count)]
     frame.things = [cursor.take(THING) for _ in range(thing_count)]
@@ -280,6 +284,11 @@ class Recording:
         for sequence, start, size in self.frame_chunks:
             if first <= sequence <= last:
                 yield read_frame(sequence, self.data[start:start + size], layers)
+
+    def heads(self):
+        """Every frame without its NPCs, rays, things and marks. Quick."""
+        for sequence, start, size in self.frame_chunks:
+            yield read_head(sequence, Cursor(self.data[start:start + FRAME_HEAD.size]))[0]
 
 
 def finite(values) -> bool:

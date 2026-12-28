@@ -24,24 +24,29 @@ static_assert(sizeof(GlowLook) == 0x38);
 // The object is looked up for every use and never kept. Functions return null when it worked, otherwise why not.
 class GlowLooks {
 public:
-    static constexpr std::array<uint8_t, 3> c_Types { 24, 23, 19 }; // the ones that can be written
-    static constexpr uint8_t c_ReferenceType = 8;                   // contract target, which the game shows in Instinct
+    static constexpr std::array<uint8_t, 2> c_Types { 24, 23 }; // the ones that can be written
+    static constexpr uint8_t c_ReferenceType = 8;               // contract target, which the game shows in Instinct
+    static constexpr float c_FadeNear = 150.f;                  // up to here a painted type has its full colour
+
+    using Color = std::array<float, 4>;
 
     const char* Init(uintptr_t p_ModuleBase);
 
     const char* Read(uint8_t p_Type, GlowLook& p_Look) const;
-    const char* MakeBright(uint8_t p_Type);
+    const char* Paint(uint8_t p_Type, const Color& p_Color); // body and edge
     const char* PutBack(uint8_t p_Type);
 
-    bool IsBright(uint8_t p_Type) const;
-    bool IsAnyBright() const;
+    bool IsPainted(uint8_t p_Type) const;
+    bool IsAnyPainted() const;
+    bool HasGameChanged(uint8_t p_Type) const; // since it was painted
 
-    // After a level change: forgets the types the game has given its own look again.
-    void ForgetReplaced();
+    // The settings object may go with the level or stay. PutBack finds out which.
+    void OnLevelCleared();
 
 private:
     struct Change {
         bool m_IsOn = false;
+        bool m_IsFromOldLevel = false;
         GlowLook m_Old;
         GlowLook m_Ours;
     };

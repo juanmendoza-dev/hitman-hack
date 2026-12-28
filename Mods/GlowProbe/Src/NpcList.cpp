@@ -69,6 +69,7 @@ void NpcList::Read() {
 
     const TEntityRef<ZHitman5> s_Player = SDK()->GetLocalPlayer();
     const SMatrix43& s_CameraMatrix = s_Camera->m_mTransform;
+    m_Camera = s_CameraMatrix.Trans;
 
     for (size_t i = 0; i < s_ActorCount; ++i) {
         const TEntityRef<ZActor>& s_Entry = s_Actors[i];
@@ -84,20 +85,14 @@ void NpcList::Read() {
         s_Npc.m_ModelPointer = reinterpret_cast<uintptr_t>(s_Actor->m_pGeomLinkedEntityInterface.m_pInterfaceRef);
         s_Npc.m_ModelEntity = reinterpret_cast<uintptr_t>(s_Actor->m_pGeomLinkedEntityInterface.m_entityRef.GetEntity());
         s_Npc.m_Model = s_Npc.m_ModelPointer == s_Npc.m_ModelEntity ? s_Npc.m_ModelPointer : 0;
-        s_Npc.m_Foot = s_Spatial->m_mTransform.Trans;
+        s_Npc.m_World = s_Spatial->m_mTransform;
         s_Npc.m_IsAlive = s_Actor->IsAlive();
 
-        const Offset s_Chest = FromCamera(s_CameraMatrix, s_Npc.m_Foot, c_ChestHeight);
-        const Offset s_Head = FromCamera(s_CameraMatrix, s_Npc.m_Foot, c_HeadHeight);
+        const Offset s_Chest = FromCamera(s_CameraMatrix, s_Npc.m_World.Trans, c_ChestHeight);
+        const Offset s_Head = FromCamera(s_CameraMatrix, s_Npc.m_World.Trans, c_HeadHeight);
         s_Npc.m_Distance = s_Chest.Length();
         s_Npc.m_Angle = std::min(AngleOff(s_CameraMatrix, s_Chest), AngleOff(s_CameraMatrix, s_Head));
     }
-}
-
-const NpcSight* NpcList::Find(const NpcKey& p_Key) const {
-    const auto s_All = All();
-    const auto s_Found = std::ranges::find(s_All, p_Key, &NpcSight::m_Key);
-    return s_Found == s_All.end() ? nullptr : &*s_Found;
 }
 
 const NpcSight* NpcList::FindAimed() const {

@@ -212,4 +212,5 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               PassLines("ALL PASSED"), 120),
         *replay_suites(python, tools, clips, whole_clips),
         *score_suites(python, tools, clips),
+        Suite("glow", "glow", ["glow.exe", exe], 107, PassLines("ALL PASSED"), 120, needs_exe=True),
     ]

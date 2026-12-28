@@ -10,7 +10,8 @@
 #include <cstdint>
 #include <span>
 
-// Gives every living NPC in range the glow type for seen or for blocked, and takes it off again. Game thread only.
+// Gives every living NPC in range the glow type for seen or for blocked, or one type for all of them, and takes it off
+// again. Game thread only.
 //
 // What it did to an NPC is kept as numbers that are compared with the game's list, never read through.
 class Chams {
@@ -33,6 +34,8 @@ public:
         float m_Distance = 0.f;
         Status m_Status = Status::OutOfRange;
         Sight m_Sight = Sight::Unknown;
+        uint8_t m_Type = 0;    // what we want on it, 0 when that isn't known
+        bool m_IsTest = false; // the type is the same for all
         const char* m_Why = nullptr; // refused
         uint8_t m_GameType = 0;      // refused for this one, or 0
         bool m_HasDrawn = false;
@@ -43,19 +46,23 @@ public:
         size_t m_InRange = 0; // living NPCs: what we want to mark
         size_t m_Seen = 0;    // marked as seen
         size_t m_Blocked = 0; // marked as blocked
+        size_t m_Same = 0;    // marked with the type for all
         size_t m_Refused = 0;
         size_t m_NotTested = 0;
         size_t m_NoMarkLeft = 0;
         size_t m_Drawn = 0;   // marked, and in the last picture
         size_t m_Away = 0;    // ours is on them, but the game has them put away
 
-        size_t Marked() const { return m_Seen + m_Blocked; }
+        size_t Marked() const { return m_Seen + m_Blocked + m_Same; }
     };
 
     const char* Init(uintptr_t p_ModuleBase);
 
-    // Null when NPCs can be marked at all.
+    // Null when seen and blocked can be told apart.
     const char* FindProblem();
+
+    // From the next update on. Type 0: seen or blocked, by the rays. Any other: that one for every NPC.
+    void SetPlan(uint8_t p_TypeForAll, size_t p_MostMarks);
 
     // Once per update while it is on, and after that until nothing of ours is left on an NPC.
     void Update(const NpcList& p_Npcs, bool p_IsOn, Clock::time_point p_Now);
@@ -67,8 +74,6 @@ public:
     const Counts& GetCounts() const { return m_Counts; }
     std::span<const Label> GetLabels() const { return std::span(m_Labels).first(m_LabelCount); }
     const Label* GetAimed() const { return m_IsAimed ? &m_Aimed : nullptr; }
-
-    static uint8_t TypeFor(Sight p_Sight); // 0 when it isn't known
 
 private:
     // An NPC that is in the game's list, or was when it got our type.
@@ -93,6 +98,7 @@ private:
     std::span<Record> Records() { return std::span(m_Records).first(m_RecordCount); }
     std::span<const Record> Records() const { return std::span(m_Records).first(m_RecordCount); }
 
+    uint8_t TypeFor(Sight p_Sight) const; // 0 when it isn't known
     Record* FindOrAdd(const NpcKey& p_Key, size_t p_Start);
     void Match(const NpcList& p_Npcs);
     void TestSome(const NpcList& p_Npcs);
@@ -107,6 +113,8 @@ private:
 
     GlowOverride m_Override;
     SightRays m_Rays;
+    uint8_t m_TypeForAll = 0;
+    size_t m_MostMarks = c_MostMarks;
 
     std::array<Record, 2 * NpcList::c_MostNpcs> m_Records {}; // the NPCs there are, and the marked ones put away
     size_t m_RecordCount = 0;

@@ -13,7 +13,11 @@ namespace {
     constexpr std::chrono::seconds c_RetryTime(1); // when the game takes ours off, it isn't fought over in every update
 }
 
-uint8_t Chams::TypeFor(Sight p_Sight) {
+uint8_t Chams::TypeFor(Sight p_Sight) const {
+    if (m_TypeForAll != 0) {
+        return m_TypeForAll;
+    }
+
     switch (p_Sight) {
         case Sight::Seen: return c_SeenType;
         case Sight::Blocked: return c_BlockedType;
@@ -30,6 +34,11 @@ const char* Chams::FindProblem() {
     return m_Rays.FindProblem();
 }
 
+void Chams::SetPlan(uint8_t p_TypeForAll, size_t p_MostMarks) {
+    m_TypeForAll = p_TypeForAll;
+    m_MostMarks = p_MostMarks;
+}
+
 bool Chams::HasMarks() const {
     return std::ranges::any_of(Records(), [](const Record& r) { return r.m_Type != 0; });
 }
@@ -39,7 +48,7 @@ void Chams::Update(const NpcList& p_Npcs, bool p_IsOn, Clock::time_point p_Now) 
     ++m_UpdateNumber;
     Match(p_Npcs);
 
-    if (p_IsOn) {
+    if (p_IsOn && m_TypeForAll == 0) {
         TestSome(p_Npcs);
     }
 
@@ -103,7 +112,7 @@ void Chams::Match(const NpcList& p_Npcs) {
 
 // Only those that can get a mark, longest wait first.
 void Chams::TestSome(const NpcList& p_Npcs) {
-    const auto s_Marked = std::span(m_Places).first(std::min(m_InRange, c_MostMarks));
+    const auto s_Marked = std::span(m_Places).first(std::min(m_InRange, m_MostMarks));
 
     if (s_Marked.empty() || m_Rays.FindProblem()) {
         return;
@@ -157,7 +166,7 @@ void Chams::MarkInOrder(const NpcList& p_Npcs, bool p_IsOn) {
 }
 
 Chams::Status Chams::MarkOne(size_t p_Place, const NpcSight& p_Npc, Record& p_Record, bool p_IsOn) {
-    const bool s_HasPlace = p_Place < std::min(m_InRange, c_MostMarks);
+    const bool s_HasPlace = p_Place < std::min(m_InRange, m_MostMarks);
     const uint8_t s_Type = p_IsOn && s_HasPlace ? TypeFor(p_Record.m_Sight.Get()) : 0;
     const char* const s_Refusal = Apply(p_Npc, p_Record, s_Type);
 
@@ -255,14 +264,18 @@ const char* Chams::TakeOff(Record& p_Record) {
 // ---- What there is to say ----
 
 Chams::Label Chams::MakeLabel(const NpcSight& p_Npc, const Record& p_Record, Status p_Status) const {
-    Label s_Label { p_Npc.m_World.Trans, p_Npc.m_Key.m_Id, p_Npc.m_Distance, p_Status, p_Record.m_Sight.Get(), p_Record.m_Refusal, p_Record.m_GameType };
+    const Sight s_Sight = p_Record.m_Sight.Get();
+    Label s_Label {
+        p_Npc.m_World.Trans, p_Npc.m_Key.m_Id, p_Npc.m_Distance, p_Status, s_Sight, TypeFor(s_Sight), m_TypeForAll != 0, p_Record.m_Refusal,
+        p_Record.m_GameType
+    };
     s_Label.m_HasDrawn = p_Status == Status::Marked && m_Override.ReadDrawn(p_Record.m_Model, s_Label.m_Drawn);
     return s_Label;
 }
 
 void Chams::Count(const Label& p_Label) {
     switch (p_Label.m_Status) {
-        case Status::Marked: ++(p_Label.m_Sight == Sight::Seen ? m_Counts.m_Seen : m_Counts.m_Blocked); break;
+        case Status::Marked: ++(p_Label.m_IsTest ? m_Counts.m_Same : p_Label.m_Sight == Sight::Seen ? m_Counts.m_Seen : m_Counts.m_Blocked); break;
         case Status::Refused: ++m_Counts.m_Refused; break;
         case Status::NotTested: ++m_Counts.m_NotTested; break;
         case Status::NoMarkLeft: ++m_Counts.m_NoMarkLeft; break;

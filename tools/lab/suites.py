@@ -214,7 +214,7 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               PassLines("ALL PASSED"), 120),
         *replay_suites(python, tools, clips, whole_clips),
         *score_suites(python, tools, clips),
-        Suite("glow", "glow", ["glow.exe", exe], 162, PassLines("ALL PASSED"), 120, needs_exe=True),
+        Suite("glow", "glow", ["glow.exe", exe], 163, PassLines("ALL PASSED"), 120, needs_exe=True),
         *[Suite(f"sight-{name}", "sight", [python, "-I", str(tools / "glow/sight_test.py"), "test.exe", str(clips / clip)], checks,
                 PassLines("ALL PASSED"), clip=clips / clip) for name, (clip, checks) in SIGHTS.items()],
     ]

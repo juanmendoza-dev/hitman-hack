@@ -498,7 +498,7 @@ namespace {
         // The far list, and a list that is kept in place.
         g_Far = { { 3, static_cast<int32_t>(g_Models[2].Index()), 4 } };
         DrawPicture();
-        Expect(g_Drawings.size() == 2 && g_Drawings[1].m_Near.size() == 25 && g_Drawings[1].m_Near.back() == g_Far[0] && AreNodesBack(), "NPCs in the far list are in it too, one listed twice does no harm");
+        Expect(g_Drawings.size() == 2 && g_Drawings[1].m_Near.size() == 25 && g_Drawings[1].m_Near.back() == g_Far[0] && g_Drawings[1].m_Far.empty() && AreNodesBack(), "NPCs in the far list are in it too, one listed twice does no harm");
         At<Shape>(g_Lists.data(), 0xD8) = g_Far[0];
         At<uint64_t>(g_Lists.data(), 0xE8) = 1ull << 62 | 1;
         CallDraw();
@@ -530,6 +530,9 @@ namespace {
         IsLeftOut("a list without an end");
         At<uint64_t>(g_Lists.data(), 0xC8) = 0;
         IsLeftOut("a list that ends before it begins");
+        g_Near.assign(5000, { 0, static_cast<int32_t>(g_Models[1].Index()), 0 });
+        PutList(0xC0, g_Near);
+        IsLeftOut("a list that is too long to be one");
         g_Near = { { 0, -1, 0 }, { 0, 4000, 0 } };
         PutList(0xC0, g_Near);
         IsLeftOut("things without a node");

@@ -2,7 +2,7 @@
 
 I looked for a way this could crash the game and found none. It hadn't run in the game yet when I checked (2026-12-28, 16:52), so "OK" rests on reading the code and the exe, and on tests with a stand-in for the drawing. Whether it looks right, and whether it stutters, only the game can show.
 
-- **Try it in a quiet spot first, not in a crowd.** The most likely trouble is stutter. Num - until it says `CHAMS OFF` ends it.
+- **Try it in a quiet spot first, not in a crowd.** The most likely trouble is stutter. **Num +** (or F2) switches everything off, in any test. Press it once: a second press turns the old chams on.
 - **If the game freezes or crashes:** close it and copy `projects\hitman-aim\glow-builds\bb45e4c6\GlowProbe.dll` over `Retail\mods\GlowProbe.dll`. That is the rollback.
 
 # Review: split colour chams
@@ -16,11 +16,11 @@ SEEN: read by me in the code or the exe, or run by me. INFERRED: follows from th
 
 | ID | Severity | Where | What can happen | How sure | Fix |
 |---|---|---|---|---|---|
-| M1 | Medium | `SplitDraw.cpp:164-169` | **Stutter with many NPCs.** Each shape costs three more full-screen passes. The cap is 124 shapes, so up to 372 passes for each view that draws glows. Nobody has measured it | Passes and cap SEEN, stutter INFERRED | Measure in the test. If it stutters, lower the 40 NPCs or the cap |
+| M1 | Medium | `SplitDraw.cpp:164-169` | **Stutter with many NPCs.** Each shape costs three more draws: two marks and one colour. The cap is 124 shapes, so up to 372 draws for each view that draws glows. By the notes each one covers the full screen. Nobody has measured it | Draws and cap SEEN, full screen from the notes, stutter INFERRED | Measure in the test. If it stutters, lower the 40 NPCs or the cap |
 | L1 | Low | `SplitDraw.cpp:162-175` | If the second drawing throws and something further up swallows it, the types stay at 29 and `g_IsBusy` stays true. The split is then dead until the game restarts, and those NPCs stay green. Without something swallowing it, the game would crash, as it would for the same fault in its own drawing | Missing cleanup SEEN, the case INFERRED | Put types and flag back in a `__finally` |
 | L2 | Low | `SplitDraw.cpp:134-140` | The type is checked with a guarded read, then written without a guard. A node freed between the two would crash the game. I found no thread that can do that (see Threads) | Code SEEN, no way to reach it found | Guard the write too |
 | L3 | Low | `Chams.cpp:251-262` | If taking our type off fails, `m_Type` is already 0, so it is never tried again. That NPC keeps the glow until the level is loaded again, and the text over them blames the game | SEEN. The notes admit it | Clear `m_Type` only once it is off |
-| L4 | Low | `GlowProbe.cpp:494-500`, `187-197` | When a level is cleared, the hook stays in until the next update in play, so it also runs in loading screens. It keeps nothing from one picture to the next, so I found no harm | SEEN | Set `g_IsOn` to false in `OnClearScene`. That needs no call into the game |
+| L4 | Low | `GlowProbe.cpp:494-500`, `187-197` | When a level is cleared, the hook stays in until the next update in play, so it also runs in loading screens. It keeps nothing from one picture to the next, so I found no harm | SEEN | A separate "paused" flag, set in `OnClearScene`. Not `g_IsOn`: `Stop()` takes the hook out only if that is still true |
 | L5 | Low, looks | `SplitDraw.cpp:164-165` | The drawing adds a linked part to its parent only if both are in the same call. With more than 31 shapes, a part can land in another call and stay red | Rule SEEN, result INFERRED | Keep linked parts together |
 | L6 | Low | `GlowProbe.cpp:142-151` | Unloading the mod with chams on leaves glow and colours in the level until it is loaded again. It says so in the log | SEEN | None needed. Switch chams off first |
 
@@ -34,6 +34,7 @@ None of these has to be fixed before the short test. L1 to L4 are small and belo
 - Both ways to the glow drawing that I found start in `0x1194F80`: the camera node `0x11DF110`, and `0x12D9E82`, which the notes don't mention. They run one after the other, so two views can't draw at once.
 - `0x1194F80` takes two locks at its start (`0x1194FC1`, `0x1194FF6`) and gives them back at its very end (`0x1197CA8`, `0x1197CD2`). The whole drawing lies in between.
 - Nodes are taken out in message 5, on the same thread, and in the level teardown (`0x123B1C0`, `0x123B760`). They are renumbered in `0x11B5640`. Teardown and renumbering first go through `0x11986D0`, which waits for the renderer and takes the same two locks. **So neither can happen while a byte is at 29.**
+- The renderer's own destructor (`0x1190330`) cleans up too. It belongs to closing the game, not to play. INFERRED
 - The only direct write to a node's type I found in the renderer's code is `0x123D536`, reached from messages and node destructors. The culling code reads the type, but treats 24 and 29 alike.
 
 **The second call**
@@ -42,6 +43,9 @@ None of these has to be fixed before the short test. L1 to L4 are small and belo
 - The copied list has the right layout in both forms. The function only reads it, and never grows or frees it.
 - 31 shapes with 2 marks each are 62 of the 63 there are.
 - Every call clears its marks picture and the stencil, but not the depth (flags `0x20001`), so no marks carry over. It gives its picture back to the pool and restores the camera matrix and the drawing state.
+- **Resource states:** each texture keeps its own state. The switch function (`0x12478C0`) compares it with the new one, does nothing if they are the same, and stores the new one. So the second
+  call starts from what the first one left. That the drawing's textures use this function is INFERRED: it sits in the slot the drawing calls, with the same arguments.
+- **View fields:** it sets two (`+0x120`, `+0x644`) to 0. The game's own call does the same just before, so ours leave nothing new.
 - Constants come from an allocator that grows.
 
 **Restore**

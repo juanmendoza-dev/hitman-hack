@@ -215,7 +215,8 @@ namespace {
 
     // ---- The camera and the drawing side ----
 
-    constexpr float c_Width = 1920.f, c_Height = 1080.f;
+    constexpr float c_Height = 1080.f;
+    float g_Width = 1920.f; // a recording can have another shape of screen
     __m128 g_ViewProjection[4];
     __m128 g_PlaneX[2], g_PlaneY[2], g_PlaneZ[2], g_PlaneW[2];
     float g_Yaw = 0.f, g_Pitch = 0.f; // degrees
@@ -231,7 +232,7 @@ namespace {
         _mm_store_ps(s, v);
         if (s[3] <= 0.000001f) return false;
         const float s_Inverse = 1.f / s[3];
-        p_Out.x = (1.f + s[0] * s_Inverse) * 0.5f * c_Width;
+        p_Out.x = (1.f + s[0] * s_Inverse) * 0.5f * g_Width;
         p_Out.y = (1.f - s[1] * s_Inverse) * 0.5f * c_Height;
         return true;
     }
@@ -304,7 +305,7 @@ namespace {
 
     // Camera at c_CameraPosition, 60 deg vertical FOV.
     void PlaceCamera() {
-        const float s_ScaleY = 1.f / std::tan(30.f * 3.14159265f / 180.f), s_ScaleX = s_ScaleY * c_Height / c_Width;
+        const float s_ScaleY = 1.f / std::tan(30.f * 3.14159265f / 180.f), s_ScaleX = s_ScaleY * c_Height / g_Width;
         PlaceViewAt(g_Yaw, g_Pitch, c_CameraPosition, s_ScaleX, s_ScaleY);
     }
 

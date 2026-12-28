@@ -3,7 +3,8 @@
 //
 //   bench.exe <AimAssist.dll> <clip> <dump> [first=1] [last=500] [camera=recorded|mouse|steered] [aim=off|recorded|often]
 //             [stored=1] [wide=1] [fault=shift|swap|gain|clear|slow|far|low]
-//             [press=<first>-<last>] [gain=<degrees per unit>@<fov>] [uref=<units>] [kill=<npc>@<frame>] [lag=1|2] [dump=aim]
+//             [press=<first>-<last>] [gain=<degrees per unit>@<fov>] [uref=<units>] [kill=<npc>@<frame>] [lag=1|2] [dump=aim|shot]
+//   bench.exe <AimAssist.dll> picture ...   the made-up scenes of picture_scenes.h
 //
 // camera=recorded  the camera is the clip's
 // camera=mouse     the recorded mouse turns the camera through the model below, to show that the model is right
@@ -19,6 +20,9 @@
 // kill=...         this NPC is dead from that frame on
 // lag=2            what the game gets from the mod shows in the camera 2 frames later, not 1
 // dump=aim         one AimOut per frame and nothing else
+//
+// For pictures.py:
+// dump=shot        what is on the screen in the last frame, see shot.h, with the tracers on and the screen in the recording's shape
 //
 // Same stand-in game and fake clock as scenarios.cpp. NPCs only exist while the clip has them.
 #include <algorithm>
@@ -43,7 +47,7 @@ namespace {
     struct Options {
         uint32_t m_First = 1, m_Last = UINT32_MAX;
         std::string m_Camera = "recorded", m_Aim = "off", m_Fault = "none";
-        bool m_IsWide = false, m_HasStoredGain = false, m_IsAimDump = false;
+        bool m_IsWide = false, m_HasStoredGain = false, m_IsAimDump = false, m_IsShotDump = false;
         uint32_t m_PressFrom = 0, m_PressTo = 0; // 0: no press of its own
         float m_Gain = 0.f, m_GainFov = 0.f, m_URef = 0.f; // 0: not in the ini
         uint32_t m_KillId = UINT32_MAX, m_KillFrom = 0;
@@ -402,7 +406,8 @@ namespace {
             ReadLook();
             if (s_IsPlaying) RunUpdate();
             Draw();
-            if (m_Options.m_IsAimDump) WriteAim(p_Sequence);
+            if (m_Options.m_IsShotDump) WriteShot();
+            else if (m_Options.m_IsAimDump) WriteAim(p_Sequence);
             else WriteStep(p_Sequence);
             SayWhyItStopped(p_Sequence);
             return true;
@@ -441,6 +446,7 @@ namespace {
 
             // The renderer's numbers are from the last picture, so this frame's projection is in the next one.
             const Record::FrameHead& s_Lens = m_HasNext && m_Next->m_Head.m_Flags & Record::FrameFlag::Render ? m_Next->m_Head : s_Head;
+            if (m_Options.m_IsShotDump && s_Lens.m_ProjectionX > 0.f) g_Width = std::round(c_Height * s_Lens.m_ProjectionY / s_Lens.m_ProjectionX);
             if (m_Options.m_Camera == "recorded") {
                 const auto& c = s_Head.m_Camera;
                 const SVector3 s_Forward(-c.m_Z.x, -c.m_Z.y, -c.m_Z.z);
@@ -493,6 +499,16 @@ namespace {
             const SMatrix43& s_Camera = CurrentCamera()->m_mTransform;
             Put(AimOut { p_Sequence, g_AimHeld, static_cast<uint8_t>(g_Mod->m_Aimbot.m_Status.m_Phase), Target(), Numbers(s_Camera.Trans),
                 { -s_Camera.ZAxis.x, -s_Camera.ZAxis.y, -s_Camera.ZAxis.z }, Gain() });
+        }
+
+        // Of the last frame only.
+        void WriteShot() const {
+            if (m_Sequence != m_Options.m_Last) return;
+            Shot::WatchRenderer();
+            Shot::Writer s_Shot("");
+            for (size_t i = 0; i < m_Fed.size(); ++i) s_Shot.AddBody(g_Bodies[m_Now->m_Npcs[i].m_Head.m_Id]);
+            const std::string s_Text = s_Shot.Finish();
+            g_Dump.assign(s_Text.begin(), s_Text.end());
         }
 
         void WriteStep(uint32_t p_Sequence) const {
@@ -586,7 +602,7 @@ namespace {
         if (s_Name == "uref") return sscanf_s(s_Value.c_str(), "%f", &p_Options.m_URef) == 1;
         if (s_Name == "kill") return sscanf_s(s_Value.c_str(), "%u@%u", &p_Options.m_KillId, &p_Options.m_KillFrom) == 2;
         if (s_Name == "lag") return (p_Options.m_Lag = std::strtoul(s_Value.c_str(), nullptr, 10)) == 1 || p_Options.m_Lag == 2;
-        if (s_Name == "dump") return (p_Options.m_IsAimDump = s_Value == "aim");
+        if (s_Name == "dump") return (p_Options.m_IsAimDump = s_Value == "aim") || (p_Options.m_IsShotDump = s_Value == "shot");
         return false;
     }
 
@@ -609,7 +625,9 @@ namespace {
     }
 
     void TickBoxes(const Options& p_Options) {
-        g_Mod->m_ShowWindow = true; // the probe, for the camera, 47 and the NPC count as the mod reads them
+        // The probe, for the camera, 47 and the NPC count as the mod reads them. It writes names on the screen, which the game never shows.
+        g_Mod->m_ShowWindow = !p_Options.m_IsShotDump;
+        g_Mod->m_Ui.m_Tracers = p_Options.m_IsShotDump;
         g_Mod->m_EspEnabled = true;
         g_Mod->m_SkeletonEnabled = true;
         g_Mod->m_AimbotEnabled = p_Options.UsesAimbot();
@@ -629,6 +647,8 @@ namespace {
 }
 
 extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
+    if (argc > 2 && std::string_view(argv[2]) == "picture") return RunScenario(argc, argv);
+
     Options s_Options;
     for (int i = 4; i < argc; ++i)
         if (!ParseOption(argv[i], s_Options)) return printf("unknown argument %s\n", argv[i]), 2;

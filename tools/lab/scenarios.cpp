@@ -1,6 +1,6 @@
 // Behaviour tests of the real AimAssist.dll: a scene with a few NPCs, a player who presses buttons and moves the mouse,
 // and checks on what comes out: where the camera ends up, what input the game gets, what is drawn, what is in the ini.
-// One scenario per process: bench.exe <AimAssist.dll> <scenario>
+// One scenario per process: bench.exe <AimAssist.dll> <scenario>. For the pictures see picture_scenes.h.
 //
 // Built on the benchmark's stand-in SDK. Private fields are only used to tick the mod's boxes. The DLL runs on a fake
 // clock (its QueryPerformanceCounter import), so a second takes no time and every run is the same.
@@ -680,14 +680,14 @@ namespace {
         const auto s_Ahead = Lines();
         Expect(s_Ahead.size() == 5 && Dist(s_Ahead[4].b, s_Npc.m_World.Trans) < 0.001f, "ahead: ends at his feet");
         const SVector2 s_Start = s_Ahead.size() == 5 ? Pixel(s_Ahead[4].a) : SVector2 {};
-        Expect(std::fabs(s_Start.x - c_Width / 2) < 2.f && s_Start.y > c_Height * 0.98f, "starts at the bottom middle");
+        Expect(std::fabs(s_Start.x - g_Width / 2) < 2.f && s_Start.y > c_Height * 0.98f, "starts at the bottom middle");
         // 6 m up: above the camera, where "up" and "behind" pull the line to different halves of the screen.
         for (const auto& [s_Side, s_Height] : { std::pair { 90.f, 0.f }, { -90.f, 0.f }, { 150.f, 0.f }, { -150.f, 0.f }, { 150.f, 6.f }, { -150.f, 6.f } }) {
             MoveTo(s_Npc, Spot(s_Side, 10.f) + SVector3(0.f, 0.f, s_Height));
             Frame();
             const auto s_Lines = Lines();
             const SVector2 s_End = s_Lines.size() == 1 ? Pixel(s_Lines[0].b) : SVector2 { -1.f, -1.f };
-            const bool s_OwnSide = s_Side > 0.f ? s_End.x >= 0.f && s_End.x < c_Width / 2 : s_End.x > c_Width / 2;
+            const bool s_OwnSide = s_Side > 0.f ? s_End.x >= 0.f && s_End.x < g_Width / 2 : s_End.x > g_Width / 2;
             Expect(s_OwnSide && s_End.y > c_Height / 2, "%.0f deg to the %s, %.0f m up: ends on his side, lower half", std::fabs(s_Side),
                 s_Side > 0.f ? "left" : "right", s_Height);
         }
@@ -729,28 +729,40 @@ namespace {
         { "skeletons", &Skeletons },
         { "tracers", &Tracers },
     };
+
+    bool StartGame(const char* p_Mod, const std::string& p_Gain) {
+        SetUnhandledExceptionFilter(&PrintCrash);
+        FakeGameBuild();
+        SetUpInterfaces();
+        SetUpGame();
+        MakeWorld(0);
+        g_EntityType = *reinterpret_cast<ZEntityType**>(g_Player.m_Mem + 8);
+        PlaceCamera();
+        if (!p_Gain.empty()) {
+            g_Ini["gain/stored"] = p_Gain;
+            g_Ini["gain/uref"] = c_StoredURef;
+        }
+        return StartMod(p_Mod, &TakeClock);
+    }
 }
+
+#include "picture_scenes.h"
 
 extern "C" __declspec(dllexport) int SCENARIOS_ENTRY(int argc, char** argv) {
     const std::string_view s_Name = argc > 2 ? argv[2] : "";
+    if (s_Name == "picture" && argc < 5) return PictureScenes::List();
+    if (s_Name == "picture") {
+        const int s_Code = StartGame(argv[1], "") ? PictureScenes::Run(argv[3], argv[4]) : 1;
+        fflush(stdout);
+        TerminateProcess(GetCurrentProcess(), s_Code);
+    }
+
     const auto* s_Scenario = std::find_if(std::begin(c_Scenarios), std::end(c_Scenarios), [&](const Scenario& s) { return s_Name == s.m_Name; });
     if (s_Scenario == std::end(c_Scenarios)) {
         printf("no such scenario\n");
         return 2;
     }
-
-    SetUnhandledExceptionFilter(&PrintCrash);
-    FakeGameBuild();
-    SetUpInterfaces();
-    SetUpGame();
-    MakeWorld(0);
-    g_EntityType = *reinterpret_cast<ZEntityType**>(g_Player.m_Mem + 8);
-    PlaceCamera();
-    if (!s_Scenario->m_Gain.empty()) {
-        g_Ini["gain/stored"] = s_Scenario->m_Gain;
-        g_Ini["gain/uref"] = c_StoredURef;
-    }
-    if (!StartMod(argv[1], &TakeClock)) return 1;
+    if (!StartGame(argv[1], s_Scenario->m_Gain)) return 1;
 
     printf("%s\n", s_Scenario->m_Name);
     s_Scenario->m_Run();

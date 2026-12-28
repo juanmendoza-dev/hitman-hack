@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from benchmark import commit_builder
 from build import REPO, TOOLS, BuildError, Builder, Missing, compiler_environment, git
 from lab import OUT, SDK, copy_recorder, copy_source, fresh
 from recording import FAR_MARK, PAUSED, PLAYING, TESTED, Frame, NotARecording, Recording
@@ -203,26 +204,31 @@ def expect_aim(suite: Suite, aim: AimReport, locks: int):
 
 # ---- For the user ----
 
-def source_stamp(sdk: Path) -> str:
-    """Changes with every file the replay program is built from."""
-    digest = hashlib.sha256(git(sdk, "rev-parse", "HEAD").encode() + git(sdk, "diff", "HEAD", "--", "ZHMModSDK").encode())
-    folders = [REPO / "Mods/AimAssist", REPO / "Mods/Recorder", TOOLS / "lab", TOOLS / "perf"]
+def source_stamp(sdk: Path, commit: str = "") -> str:
+    """Changes with every file the replay program is built from. commit: the full hash, when the mod isn't the worktree's."""
+    digest = hashlib.sha256(git(sdk, "rev-parse", "HEAD").encode() + git(sdk, "diff", "HEAD", "--", "ZHMModSDK").encode() + commit.encode())
+    folders = [REPO / "Mods/Recorder", TOOLS / "lab", TOOLS / "perf"] + ([] if commit else [REPO / "Mods/AimAssist"])
     for path in sorted(p for folder in folders for p in folder.rglob("*") if p.suffix in (".cpp", ".h", ".txt") or p.name == "build.py"):
         if OUT not in path.parents:
             digest.update(str(path.relative_to(REPO)).encode() + path.read_bytes())
     return digest.hexdigest()
 
 
-def built_program() -> Path:
-    folder, sdk = OUT / "replay", Path(SDK)
-    program, stamp_file, stamp = folder / "replay/bench.exe", folder / "stamp.txt", source_stamp(sdk)
+def built_program(commit: str = "") -> Path:
+    """The replay program with the worktree's mod, or with the one of a commit (full hash). Built again only when a source changed."""
+    folder, sdk = OUT / ("replay-commit" if commit else "replay"), Path(SDK)
+    program, stamp_file, stamp = folder / "build/replay/bench.exe", folder / "stamp.txt", source_stamp(sdk, commit)
     if program.exists() and stamp_file.exists() and stamp_file.read_text() == stamp:
         return program
-    print("Building the mod, about a minute...", flush=True)
+    print(f"Building the mod{f' of {commit[:8]}' if commit else ''}, about a minute...", flush=True)
     fresh(folder)
-    copy_source(sdk, folder / "src")
-    copy_recorder(REPO, folder / "src/Recorder")
-    Builder(sdk, folder / "src", folder, compiler_environment()).need("replay")
+    if commit:
+        builder = commit_builder(sdk, commit, folder / "build", compiler_environment())
+    else:
+        copy_source(sdk, folder / "src")
+        builder = Builder(sdk, folder / "src", folder / "build", compiler_environment())
+    copy_recorder(REPO, builder.source / "Recorder")
+    builder.need("replay")
     stamp_file.write_text(stamp)
     return program
 

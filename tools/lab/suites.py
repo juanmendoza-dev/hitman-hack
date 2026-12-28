@@ -154,6 +154,12 @@ EXCERPTS = {
     "restart": (CLIP_3, 100, 700, [], 24),  # pause, loading, a new scene with bones that can't be read
     "bones-come-back": (CLIP_3, 1500, 1800, [], 21),
 }
+# scores.py: name -> recording (none: the made-up one), arguments, checks
+SCORES = {
+    "made-up": (None, ["--presses", "7", "--faults"], 14),
+    "fast-turn": (CLIP_1, ["--from", "2600", "--to", "3400", "--presses", "25", "--faults"], 14),
+    "own-presses": (CLIP_2, ["--from", "19300", "--to", "20260", "--presses", "2", "--own", "2", "--deaths", "1"], 5),
+}
 WHOLE_CLIPS = {"whole-1": (CLIP_1, 37), "whole-2": (CLIP_2, 37), "whole-3": (CLIP_3, 40)}
 
 # Patterns that are known not to match 3.300.1.0 as they should, see docs/version-check.md. The mod uses none of them.
@@ -172,6 +178,13 @@ def replay_suites(python: str, tools: Path, clips: Path, whole_clips: bool) -> l
     if whole_clips:
         suites += [suite(name, clips / clip, ["--aim", "often"], checks, 600, clips / clip) for name, (clip, checks) in WHOLE_CLIPS.items()]
     return suites
+
+
+def score_suites(python: str, tools: Path, clips: Path) -> list[Suite]:
+    return [Suite(f"scores-{name}", "replay", [python, "-I", str(tools / "lab/scores.py"), "--program", "bench.exe", "--clip",
+                                               str(clips / clip) if clip else "made_up.hmrec", *arguments],
+                  checks, PassLines("ALL PASSED"), 60, clip=clips / clip if clip else None)
+            for name, (clip, arguments, checks) in SCORES.items()]
 
 
 def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips: Path, whole_clips: bool = False) -> list[Suite]:
@@ -196,4 +209,5 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
         *[Suite(f"scene-{name}", "scenarios", ["bench.exe", "AimAssist.dll", name], checks, PassLines("ALL PASSED"))
           for name, checks in SCENARIOS.items()],
         *replay_suites(python, tools, clips, whole_clips),
+        *score_suites(python, tools, clips),
     ]

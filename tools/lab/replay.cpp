@@ -2,7 +2,8 @@
 // replay.py runs it, compares the result with the recording and explains it.
 //
 //   bench.exe <AimAssist.dll> <clip> <dump> [first=1] [last=500] [camera=recorded|mouse|steered] [aim=off|recorded|often]
-//             [stored=1] [wide=1] [fault=shift|swap|gain|clear]
+//             [stored=1] [wide=1] [fault=shift|swap|gain|clear|slow|far|low]
+//             [press=<first>-<last>] [gain=<degrees per unit>@<fov>] [uref=<units>] [kill=<npc>@<frame>] [lag=1|2] [dump=aim]
 //
 // camera=recorded  the camera is the clip's
 // camera=mouse     the recorded mouse turns the camera through the model below, to show that the model is right
@@ -10,7 +11,14 @@
 // aim=recorded     the aimbot's button is held when the user held the right mouse button, aim=often: also every few seconds
 // stored=1         the mod starts with the gain it stored in the user's own game, else it has to measure one
 // wide=1           ESP and skeletons as far as they go, instead of the mod's own settings
-// fault=...        a planted mistake in the replay itself, which replay.py has to notice
+// fault=...        a planted mistake in the replay itself, which replay.py has to notice. slow, far and low make the aim worse, for scores.py
+//
+// For scores.py, which plays one press at a time:
+// press=...        the aimbot's button is held in these frames and no others
+// gain=, uref=     what the mod finds in its ini at the start. Without gain= it has to measure one
+// kill=...         this NPC is dead from that frame on
+// lag=2            what the game gets from the mod shows in the camera 2 frames later, not 1
+// dump=aim         one AimOut per frame and nothing else
 //
 // Same stand-in game and fake clock as scenarios.cpp. NPCs only exist while the clip has them.
 #include <algorithm>
@@ -35,7 +43,13 @@ namespace {
     struct Options {
         uint32_t m_First = 1, m_Last = UINT32_MAX;
         std::string m_Camera = "recorded", m_Aim = "off", m_Fault = "none";
-        bool m_IsWide = false, m_HasStoredGain = false;
+        bool m_IsWide = false, m_HasStoredGain = false, m_IsAimDump = false;
+        uint32_t m_PressFrom = 0, m_PressTo = 0; // 0: no press of its own
+        float m_Gain = 0.f, m_GainFov = 0.f, m_URef = 0.f; // 0: not in the ini
+        uint32_t m_KillId = UINT32_MAX, m_KillFrom = 0;
+        size_t m_Lag = 1;
+
+        bool UsesAimbot() const { return m_Aim != "off" || m_PressFrom; }
     };
 
     // How an NPC's bones were given to the mod. Written to the dump, so nobody has to guess it from what the mod says.
@@ -203,10 +217,11 @@ namespace {
     class CameraModel {
     public:
         explicit CameraModel(const Options& p_Options) :
-            m_IsSteered(p_Options.m_Camera == "steered"), m_Gain(p_Options.m_Fault == "gain" ? c_WrongGain : 1.) {}
+            m_IsSteered(p_Options.m_Camera == "steered"), m_Gain(p_Options.m_Fault == "gain" ? c_WrongGain : 1.), m_Lag(p_Options.m_Lag) {}
 
         void Forget() {
             m_HasLast = false;
+            m_Sent = {};
             m_Offsets.clear();
         }
 
@@ -218,7 +233,7 @@ namespace {
 
             if (m_HasLast) {
                 const Angles s_Rest = Difference(s_Recorded, Turn(m_LastRecorded, m_RecordedX, m_RecordedY, s_Fov));
-                m_Now = Turn(m_Now, m_GameX, m_GameY, s_Fov, m_Gain);
+                m_Now = Turn(m_Now, m_Sent[m_Lag - 1].m_X, m_Sent[m_Lag - 1].m_Y, s_Fov, m_Gain);
                 s_HasCaughtUp = !m_IsSteered && (Largest(s_Rest) > c_Unexplained || Largest(Difference(s_Recorded, m_Now)) > c_MaxDrift);
                 // Recoil, cutscenes and the like. Steered: added to where the mod has turned the camera.
                 if (m_IsSteered) m_Now = { m_Now.m_Yaw + s_Rest.m_Yaw, m_Now.m_Pitch + s_Rest.m_Pitch };
@@ -235,8 +250,7 @@ namespace {
         void TakeLook(const Record::FrameHead& p_Head, float p_GameX, float p_GameY) {
             m_RecordedX = p_Head.m_LookReadsX ? p_Head.m_LookX : 0.f;
             m_RecordedY = p_Head.m_LookReadsY ? p_Head.m_LookY : 0.f;
-            m_GameX = p_GameX;
-            m_GameY = p_GameY;
+            m_Sent = { Look { p_GameX, p_GameY }, m_Sent[0] };
         }
 
         void Place(const Record::FrameHead& p_Head, float p_ScaleX, float p_ScaleY) const {
@@ -249,6 +263,10 @@ namespace {
         }
 
     private:
+        struct Look {
+            float m_X = 0.f, m_Y = 0.f;
+        };
+
         void RememberOffset(const Record::FrameHead& p_Head) {
             const auto& c = p_Head.m_Camera;
             const SVector3 s_FromPivot = ToGame(c.m_Position) - ToGame(p_Head.m_Player.m_Position) - c_Pivot;
@@ -258,9 +276,11 @@ namespace {
 
         bool m_IsSteered;
         double m_Gain;
+        size_t m_Lag;
         bool m_HasLast = false;
         Angles m_Now, m_LastRecorded;
-        float m_RecordedX = 0.f, m_RecordedY = 0.f, m_GameX = 0.f, m_GameY = 0.f;
+        float m_RecordedX = 0.f, m_RecordedY = 0.f;
+        std::array<Look, 2> m_Sent {}; // what the game got in the last frames, the newest first
         std::deque<SVector3> m_Offsets; // the camera's place from the pivot, in its own axes, oldest first
     };
 
@@ -306,7 +326,20 @@ namespace {
         uint32_t m_Present;
         std::array<std::array<float, 3>, Record::c_JointCount> m_Joints;
     };
+    // dump=aim. aim_score.py has the same layout.
+    struct AimOut {
+        uint32_t m_Sequence;
+        uint8_t m_AimHeld;
+        uint8_t m_AimbotPhase;
+        uint16_t m_TargetId;
+        std::array<float, 3> m_CameraPosition, m_CameraForward; // the stand-in game's own, not what the mod read
+        std::array<float, 3> m_Gain; // as in StepOut
+    };
 #pragma pack(pop)
+
+    // The Python side knows the phases by number.
+    static_assert(static_cast<int>(AimbotPhase::Calibrating) == 2 && static_cast<int>(AimbotPhase::Tracking) == 3 &&
+        static_cast<int>(AimbotPhase::Stopped) == 5, "the mod's phases have other numbers: update replay_aim.py and aim_score.py");
 
     std::array<float, 3> Numbers(const SVector3& v) { return { v.x, v.y, v.z }; }
 
@@ -328,6 +361,7 @@ namespace {
     constexpr uint16_t c_Nobody = Record::c_NoNpc;
     // aim=often: the button is held for the last part of each round, whoever is in front of the camera then.
     constexpr double c_AimRound = 2.5, c_AimFrom = 0.8; // seconds
+    constexpr float c_TooFar = 2.5f; // fault=far: the camera turns so much more than the mod asked for. It copes up to about 2.3
 
     class Replay {
     public:
@@ -357,6 +391,7 @@ namespace {
         bool Step(uint32_t p_Sequence) {
             const Record::FrameHead& s_Head = m_Now->m_Head;
             const bool s_IsPlaying = s_Head.m_Flags & Playing;
+            m_Sequence = p_Sequence;
             g_Ticks = m_StartTicks + static_cast<int64_t>(s_Head.m_TimeMicros * (g_TicksPerSecond / 1e6));
             if (m_Played && s_Head.m_Scene != m_Before->m_Head.m_Scene) ClearScene();
             m_Flags = s_IsPlaying ? UpdateRan : ViewHeld;
@@ -367,7 +402,8 @@ namespace {
             ReadLook();
             if (s_IsPlaying) RunUpdate();
             Draw();
-            WriteStep(p_Sequence);
+            if (m_Options.m_IsAimDump) WriteAim(p_Sequence);
+            else WriteStep(p_Sequence);
             SayWhyItStopped(p_Sequence);
             return true;
         }
@@ -387,6 +423,8 @@ namespace {
                 const auto s_Fed = PlaceNpc(s_Frame.m_Npcs[i].m_Head.m_Id, s_Frame.m_Npcs[s_IsSwapped ? 1 - i : i]);
                 if (!s_Fed) return false;
                 m_Fed.push_back(*s_Fed);
+                const uint16_t s_Id = s_Frame.m_Npcs[i].m_Head.m_Id;
+                if (s_Id == m_Options.m_KillId && m_Sequence >= m_Options.m_KillFrom) Kill(g_Bodies[s_Id]);
             }
             return true;
         }
@@ -419,6 +457,7 @@ namespace {
             const bool s_WasHeld = s_Head.m_Flags & Record::FrameFlag::AimButton;
             const bool s_IsRound = m_Options.m_Aim == "often" && std::fmod(s_Head.m_TimeMicros / 1e6, c_AimRound) > c_AimFrom;
             g_AimHeld = m_Options.m_Aim != "off" && (s_WasHeld || s_IsRound);
+            if (m_Options.m_PressFrom) g_AimHeld = m_Sequence >= m_Options.m_PressFrom && m_Sequence <= m_Options.m_PressTo;
             g_FireHeld = s_Head.m_Flags & Record::FrameFlag::FireButton;
         }
 
@@ -429,6 +468,7 @@ namespace {
             g_GameX = g_GameY = 0.f;
             for (int i = 0; i < s_Head.m_LookReadsX; ++i) g_GameX = Hooks::ZInputAction_Analog->Call(&g_LookX, 0);
             for (int i = 0; i < s_Head.m_LookReadsY; ++i) g_GameY = Hooks::ZInputAction_Analog->Call(&g_LookY, 0);
+            if (m_Options.m_Fault == "far" && g_AimHeld) g_GameX *= c_TooFar, g_GameY *= c_TooFar;
             // What is read in a pause goes to the menu.
             if (s_Head.m_Flags & Playing) m_Camera.TakeLook(s_Head, g_GameX, g_GameY);
         }
@@ -445,6 +485,16 @@ namespace {
             if (m_IsStopped && !s_WasStopped) printf("STOPPED %u %s | %s\n", p_Sequence, s_Status.m_Message, s_Status.m_Detail);
         }
 
+        static uint16_t Target() { return g_Mod->m_Aimbot.m_Status.m_HasTarget ? IdOf(g_Mod->m_Aimbot.m_TargetId) : c_Nobody; }
+
+        static std::array<float, 3> Gain() { return { g_Mod->m_GainCache.m_Yaw, g_Mod->m_GainCache.m_Pitch, g_Mod->m_GainCache.m_FovDeg }; }
+
+        static void WriteAim(uint32_t p_Sequence) {
+            const SMatrix43& s_Camera = CurrentCamera()->m_mTransform;
+            Put(AimOut { p_Sequence, g_AimHeld, static_cast<uint8_t>(g_Mod->m_Aimbot.m_Status.m_Phase), Target(), Numbers(s_Camera.Trans),
+                { -s_Camera.ZAxis.x, -s_Camera.ZAxis.y, -s_Camera.ZAxis.z }, Gain() });
+        }
+
         void WriteStep(uint32_t p_Sequence) const {
             const auto& s_Probe = g_Mod->m_Snapshot;
             const auto& s_Status = g_Mod->m_Aimbot.m_Status;
@@ -455,7 +505,7 @@ namespace {
             s_Out.m_AimHeld = g_AimHeld;
             s_Out.m_AimbotPhase = static_cast<uint8_t>(s_Status.m_Phase);
             s_Out.m_HeadSource = static_cast<uint8_t>(s_Status.m_Result.m_HeadSource);
-            s_Out.m_TargetId = s_Status.m_HasTarget ? IdOf(g_Mod->m_Aimbot.m_TargetId) : c_Nobody;
+            s_Out.m_TargetId = Target();
             s_Out.m_Lines = static_cast<uint32_t>(g_LineCount / 2);
             s_Out.m_LineHash = HashLines();
             s_Out.m_CameraPosition = Numbers(s_Probe.m_CameraPosition);
@@ -463,7 +513,7 @@ namespace {
             s_Out.m_Player = Numbers(s_Probe.m_PlayerPosition);
             s_Out.m_GameLook = { g_GameX, g_GameY };
             s_Out.m_AimPoint = Numbers(s_Status.m_Head);
-            s_Out.m_Gain = { g_Mod->m_GainCache.m_Yaw, g_Mod->m_GainCache.m_Pitch, g_Mod->m_GainCache.m_FovDeg };
+            s_Out.m_Gain = Gain();
             if (m_Flags & UpdateRan) {
                 s_Out.m_Npcs = static_cast<uint16_t>(m_Fed.size());
                 s_Out.m_Seen = static_cast<uint16_t>(g_Mod->m_EspFrame.m_Count);
@@ -507,6 +557,7 @@ namespace {
         std::unique_ptr<Record::Frame> m_Before = std::make_unique<Record::Frame>(), m_Now = std::make_unique<Record::Frame>(),
                                        m_Next = std::make_unique<Record::Frame>();
         bool m_HasNext = false;
+        uint32_t m_Sequence = 0;
         int m_Played = 0;
         bool m_IsStopped = false;
         uint8_t m_Flags = 0;
@@ -529,18 +580,40 @@ namespace {
         if (s_Name == "stored") return (p_Options.m_HasStoredGain = s_Value == "1");
         if (s_Name == "camera") return OneOf(p_Options.m_Camera, { "recorded", "mouse", "steered" });
         if (s_Name == "aim") return OneOf(p_Options.m_Aim, { "off", "recorded", "often" });
-        if (s_Name == "fault") return OneOf(p_Options.m_Fault, { "shift", "swap", "gain", "clear" });
+        if (s_Name == "fault") return OneOf(p_Options.m_Fault, { "shift", "swap", "gain", "clear", "slow", "far", "low" });
+        if (s_Name == "press") return sscanf_s(s_Value.c_str(), "%u-%u", &p_Options.m_PressFrom, &p_Options.m_PressTo) == 2 && p_Options.m_PressFrom;
+        if (s_Name == "gain") return sscanf_s(s_Value.c_str(), "%f@%f", &p_Options.m_Gain, &p_Options.m_GainFov) == 2;
+        if (s_Name == "uref") return sscanf_s(s_Value.c_str(), "%f", &p_Options.m_URef) == 1;
+        if (s_Name == "kill") return sscanf_s(s_Value.c_str(), "%u@%u", &p_Options.m_KillId, &p_Options.m_KillFrom) == 2;
+        if (s_Name == "lag") return (p_Options.m_Lag = std::strtoul(s_Value.c_str(), nullptr, 10)) == 1 || p_Options.m_Lag == 2;
+        if (s_Name == "dump") return (p_Options.m_IsAimDump = s_Value == "aim");
         return false;
     }
 
     // The mod's own [gain] entry from the game, measured while aiming a pistol.
     constexpr float c_StoredGain = -0.0430f, c_StoredFov = 25.f;
 
+    void FillIni(const Options& p_Options) {
+        if (p_Options.m_HasStoredGain) {
+            g_Ini["gain/stored"] = GainLine(c_StoredGain, c_StoredGain, "6B128685", c_StoredFov);
+            g_Ini["gain/uref"] = c_StoredURef;
+        }
+        if (p_Options.m_Gain != 0.f) g_Ini["gain/stored"] = GainLine(p_Options.m_Gain, p_Options.m_Gain, "6B128685", p_Options.m_GainFov);
+        if (p_Options.m_URef != 0.f) g_Ini["gain/uref"] = "u1|6B128685|" + std::to_string(p_Options.m_URef) + "|eIAKBMLookHorizontal";
+    }
+
+    // fault=slow and low: an aim that has to score worse, with the mod's own settings.
+    void SpoilAim(const std::string& p_Fault) {
+        if (p_Fault == "slow") g_Mod->m_AimbotStrength = 0.05f;
+        if (p_Fault == "low") g_Mod->m_AimbotBoneOffset = -0.14f; // 20 cm under where it aims
+    }
+
     void TickBoxes(const Options& p_Options) {
         g_Mod->m_ShowWindow = true; // the probe, for the camera, 47 and the NPC count as the mod reads them
         g_Mod->m_EspEnabled = true;
         g_Mod->m_SkeletonEnabled = true;
-        g_Mod->m_AimbotEnabled = p_Options.m_Aim != "off";
+        g_Mod->m_AimbotEnabled = p_Options.UsesAimbot();
+        SpoilAim(p_Options.m_Fault);
         if (!p_Options.m_IsWide) return;
         g_Mod->m_EspMaxDistance = 200.f;
         g_Mod->m_SkeletonRange = 100.f;
@@ -575,10 +648,7 @@ extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     g_EntityType = *reinterpret_cast<ZEntityType**>(g_Player.m_Mem + 8);
     g_Reader.Init(Base());
     PlaceCamera();
-    if (s_Options.m_HasStoredGain) {
-        g_Ini["gain/stored"] = GainLine(c_StoredGain, c_StoredGain, "6B128685", c_StoredFov);
-        g_Ini["gain/uref"] = c_StoredURef;
-    }
+    FillIni(s_Options);
     if (!StartMod(argv[1], &TakeClock)) return 1;
     TickBoxes(s_Options);
 

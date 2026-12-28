@@ -276,6 +276,9 @@ class Builder:
     def build_tracers(self, folder: Path):
         self.build_test(folder, "c++20", [TOOLS / "tracers/tracer_test.cpp"], [self.source])
 
+    def build_sight(self, folder: Path):
+        self.build_test(folder, "c++latest", [TOOLS / "glow/sight_test.cpp"], [self.glow_source()])
+
     def recorder_source(self) -> Path:
         folder = self.source / "Recorder"
         if not folder.exists():

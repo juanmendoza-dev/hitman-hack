@@ -225,7 +225,7 @@ def program_of(commit: str) -> Path:
         return built_program(commit)
     except BuildError as error:
         who = f"the mod of {commit[:8]}" if commit else "the worktree's mod"
-        raise BuildError(f"{who} doesn't build in the lab" + (f". It can't go back further than {OLDEST}" if commit else "") + f". The compiler says: {error}")
+        raise BuildError(f"{who} doesn't build in the lab" + (f". The oldest known to work is {OLDEST}" if commit else "") + f". The compiler says: {error}")
 
 
 def run_for_user(arguments) -> int:

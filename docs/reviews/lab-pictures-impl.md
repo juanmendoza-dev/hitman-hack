@@ -4,10 +4,10 @@ Task: `docs/handoff-prompts/agent-1-lab-pictures.md`. Stage 7 of `docs/specs/tes
 
 ## Summary
 
-- **The lab now draws what the mod puts on the screen.** `tools\lab\pictures.bat` makes one page with ten made-up scenes: boxes, skeletons, tracers, dead NPCs, NPCs
-  out of range, a crowd and four more. With `--recordings` it adds twelve pictures from your own recordings.
+- **The lab now draws what the mod puts on the screen.** `tools\lab\pictures.bat` makes one page with eleven made-up scenes: boxes, skeletons, tracers, dead NPCs, NPCs
+  out of range, a crowd and five more. With `--recordings` it adds twelve pictures from your own recordings.
 - **If you see something wrong in a picture, say so.** Every picture has a line that says what it should show.
-- **`run.bat` draws the ten scenes again every time** and fails when one changes. It names the picture and puts old, new and difference side by side.
+- **`run.bat` draws the eleven scenes again every time** and fails when one changes. It names the picture and puts old, new and difference side by side.
 - **A new picture is only saved when you run `pictures.bat --accept`.**
 - **A picture is not a screenshot.** There are no walls, no game image and no menu in it. Grey is drawn by the lab: the floor, and where each person really is.
 - **The mod wasn't changed,** nothing was installed.
@@ -16,14 +16,14 @@ Task: `docs/handoff-prompts/agent-1-lab-pictures.md`. Stage 7 of `docs/specs/tes
 
 | Command | What it does |
 |---|---|
-| `tools\lab\pictures.bat` | The ten scenes against the saved pictures, and the page. Half a minute, a second time 5 s |
+| `tools\lab\pictures.bat` | The eleven scenes against the saved pictures, and the page. Half a minute, a second time 5 s |
 | `tools\lab\pictures.bat --recordings` | Also four pictures from each recording |
 | `tools\lab\pictures.bat --clip <clip.hmrec> --frames 2600 3400` | These frames of one recording |
 | `tools\lab\pictures.bat --accept` | The new pictures are right: save them all |
 | `tools\lab\pictures.bat --accept tracers dead` | Only these |
 
 - The page: `tools\lab\out\pictures\pictures.html`. It is one file with the pictures inside, so it can be sent to a phone. Tap a picture for its full size.
-- The saved pictures: `tools/lab/pictures/*.png`, 10 files, 314 KB, in the repo.
+- The saved pictures: `tools/lab/pictures/*.png`, 11 files, 331 KB, in the repo.
 - After a failed `run.bat` the page and `<scene>-old-new-difference.png` are in `tools\lab\out\run\pictures`. Orange is gone, blue is new, pink is in another colour, dark grey is as before.
 
 ## The scenes
@@ -34,6 +34,7 @@ Task: `docs/handoff-prompts/agent-1-lab-pictures.md`. Stage 7 of `docs/specs/tes
 | `skeletons` | Standing, walking, aiming, sitting |
 | `own-colours` | Other colours, opacity, thickness 4 |
 | `tracers` | Two in view, one to each side, two behind the camera |
+| `looking-up` | The camera looks up, two people are behind it. Their lines must stay in the lower half |
 | `dead` | One alive, one dead on the floor, one dead and still standing |
 | `out-of-range` | 36 m: everything. 50 m: no skeleton. 70 m: nothing |
 | `crowd` | 60 people |
@@ -74,14 +75,14 @@ Each put into a copy of the mod by `planted.py`. The five from the task first:
 
 | Bug | Pictures that change | Caught by other suites too |
 |---|---|---|
-| Boxes 1.08 m high (`box-height`) | 9 of 10 | yes |
-| A skeleton line from the wrong arm (`skeleton-crossed`) | 8 of 10, the ones with skeletons | yes |
-| Tracers to the wrong side (`tracer-mirrored`, new) | `tracers`, `crowd`, `close-up` | yes |
+| Boxes 1.08 m high (`box-height`) | 10 of 11 | yes |
+| A skeleton line from the wrong arm (`skeleton-crossed`) | 8 of 11, the ones with skeletons | yes |
+| Tracers to the wrong side (`tracer-mirrored`, new) | `tracers`, `looking-up`, `crowd`, `close-up` | yes |
 | Dead NPCs still drawn (`dead-collected`) | `dead` | yes |
-| Red and green swapped (`box-color`, new) | 10 of 10 | **no** |
-| Boxes 2 pixels too wide on each side at 4 m (`box-wide`, new) | 9 of 10 | **no** |
-| Boxes without a left side (`box-open`, new) | 9 of 10, the ones with boxes | yes |
-| Tracers to people behind go to the top when you look up (`tracer-behind`) | **none**, no scene looks up | yes |
+| Red and green swapped (`box-color`, new) | 11 of 11 | **no** |
+| Boxes 2 pixels too wide on each side at 4 m (`box-wide`, new) | 10 of 11 | **no** |
+| Boxes without a left side (`box-open`, new) | 10 of 11, the ones with boxes | yes |
+| Tracers to people behind go to the top when you look up (`tracer-behind`) | `looking-up`, added because no other scene showed it | yes |
 
 Without a bug all pass. So the pictures catch a wrong colour and a small shift, which nothing in the lab noticed before.
 
@@ -98,8 +99,8 @@ Without a bug all pass. So the pictures catch a wrong colour and a small shift, 
 
 **Checked:**
 
-- **I looked at all ten pictures and the twelve from the recordings.** Boxes stand on the people, from the feet to just over the head. Skeletons look like people, in the recordings too.
-  Tracers go to the feet or to the right edge. I also looked at old, new and difference for three planted bugs.
+- **I looked at all eleven pictures and the twelve from the recordings.** Boxes stand on the people, from the feet to just over the head. Skeletons look like people, in the recordings too.
+  Tracers go to the feet or to the edge on their side. I also looked at old, new and difference for three planted bugs.
 - **The same code twice gives the same pictures,** byte for byte. The suite checks it in every run.
 - **`run.bat`: all 51 pass,** the 50 from before and `pictures` (9 s). `coverage.bat`: every suite measured. `test_lab.py`: 120 tests, 42 of them new. `scores.bat --base bd5dd72` still builds that old commit.
 - **All 8 planted bugs were caught,** see above.
@@ -112,12 +113,12 @@ Without a bug all pass. So the pictures catch a wrong colour and a small shift, 
 - **Against the real game.** Nobody has laid a picture next to a screenshot of the same moment.
 - The page on a real phone.
 
-**Files:** new in `tools/lab`: `pictures.bat`, `pictures.py`, `picture.py`, `picture_compare.py`, `picture_frames.py`, `picture_page.py`, `picture_scenes.h`, `shot.h`, `test_pictures.py`, `pictures/` (10 PNGs).
+**Files:** new in `tools/lab`: `pictures.bat`, `pictures.py`, `picture.py`, `picture_compare.py`, `picture_frames.py`, `picture_page.py`, `picture_scenes.h`, `shot.h`, `test_pictures.py`, `pictures/` (11 PNGs).
 Changed: `scenarios.cpp`, `replay.cpp`, `suites.py`, `planted.py`, `test_lab.py`, `tools/perf/stand_in_sdk.cpp` (the screen width can differ), the roadmap. Nothing under `Mods/`, `sdk/` or in the SDK clone.
 
 ## For `PROJECT.md`
 
-> 76. 2026-12-28: scene pictures built (stage 7 done, `docs/reviews/lab-pictures-impl.md`). `tools\lab\pictures.bat` draws ten made-up scenes as the screen would show them, `--recordings` adds twelve from the
-> recordings, all on one page: `tools\lab\out\pictures\pictures.html`. `run.bat` (now 51 suites) compares the ten with `tools/lab/pictures` line by line, to 0.45 pixels, and fails with old, new and difference side by side.
+> 76. 2026-12-28: scene pictures built (stage 7 done, `docs/reviews/lab-pictures-impl.md`). `tools\lab\pictures.bat` draws eleven made-up scenes as the screen would show them, `--recordings` adds twelve from the
+> recordings, all on one page: `tools\lab\out\pictures\pictures.html`. `run.bat` (now 51 suites) compares the eleven with `tools/lab/pictures` line by line, to 0.45 pixels, and fails with old, new and difference side by side.
 > `pictures.bat --accept` saves new ones after an intended change. New planted bugs: a wrong colour and boxes 2 pixels too wide are caught by the pictures alone. No walls, game image or menu in a picture, and none has been compared
 > with a real screenshot yet.

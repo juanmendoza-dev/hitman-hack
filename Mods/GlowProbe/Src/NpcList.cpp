@@ -47,13 +47,6 @@ namespace {
         const float s_Cosine = -(p_To.x * s_Back.x + p_To.y * s_Back.y + p_To.z * s_Back.z) / s_Length;
         return std::acos(std::clamp(s_Cosine, -1.f, 1.f)) * 57.29578f;
     }
-
-    uintptr_t ModelOf(const ZActor& p_Actor) {
-        const TEntityRef<ZLinkedEntity>& s_Model = p_Actor.m_pGeomLinkedEntityInterface;
-        const auto s_Address = reinterpret_cast<uintptr_t>(s_Model.m_pInterfaceRef);
-
-        return s_Address == reinterpret_cast<uintptr_t>(s_Model.m_entityRef.GetEntity()) ? s_Address : 0;
-    }
 }
 
 void NpcList::Read() {
@@ -88,7 +81,9 @@ void NpcList::Read() {
 
         NpcSight& s_Npc = m_Npcs[m_Count++];
         s_Npc.m_Key = { s_Actor->m_nActorRuntimeId, reinterpret_cast<uintptr_t>(s_Actor), reinterpret_cast<uintptr_t>(s_Entry.m_entityRef.m_pObj) };
-        s_Npc.m_Model = ModelOf(*s_Actor);
+        s_Npc.m_ModelPointer = reinterpret_cast<uintptr_t>(s_Actor->m_pGeomLinkedEntityInterface.m_pInterfaceRef);
+        s_Npc.m_ModelEntity = reinterpret_cast<uintptr_t>(s_Actor->m_pGeomLinkedEntityInterface.m_entityRef.GetEntity());
+        s_Npc.m_Model = s_Npc.m_ModelPointer == s_Npc.m_ModelEntity ? s_Npc.m_ModelPointer : 0;
         s_Npc.m_Foot = s_Spatial->m_mTransform.Trans;
         s_Npc.m_IsAlive = s_Actor->IsAlive();
 

@@ -1,6 +1,6 @@
 # Chams glow probe: implementation notes
 
-Task: `docs/handoff-prompts/agent-1-glow-probe.md`. For Agent 2: diff `0f59452..97c1795` in this repo, `56a969a0..ad2601a7` in the SDK clone (three lines in `CMakeLists.txt`).
+Task: `docs/handoff-prompts/agent-1-glow-probe.md`. For Agent 2: `git diff 0f59452..7868d3e -- Mods/GlowProbe tools/glow sdk .gitignore` in this repo, `56a969a0..ad2601a7` in the SDK clone (three lines in `CMakeLists.txt`).
 
 ## Summary
 
@@ -9,7 +9,7 @@ Task: `docs/handoff-prompts/agent-1-glow-probe.md`. For Agent 2: diff `0f59452..
 - **It does nothing until a key is pressed.** Another key puts everything back.
 - **It uses the game's own two calls** for this. The game remembers the NPC's old glow itself.
 - **Colours and distances can be read and changed too**, with the game's own setters. One key makes the current type bright, one key puts it back.
-- **Tested:** the real DLL in a made-up level, on the real game code from the exe copy. 72 checks, 12 planted mistakes, all noticed.
+- **Tested:** the real DLL in a made-up level, on the real game code from the exe copy. 73 checks, 12 planted mistakes, all noticed.
 - **Not tested:** the real game. Nothing is installed. Whether anything glows at all is exactly what the probe is for.
 - **Next:** Agent 2 reviews it. Then Agent 0 installs it on the user's word, then the test below, under 5 minutes.
 
@@ -28,7 +28,7 @@ After the first key there is text at the top: which NPC, which type, how far awa
 wears its type number, also behind a wall. The `+` and the number are the probe's own text. **Only the look of the body counts.**
 
 **If anything is odd, stop:** close the game (Alt+F4) and tell Agent 0 at which step. That goes for a freeze, a flicker, something else on the screen changing
-colour (except in step 6), or text that says `DIDN'T TAKE` or `GLOW PROBE OFF`.
+colour (fine from step 6 until Num / in step 8), or text that says `DIDN'T TAKE` or `GLOW PROBE OFF`.
 
 | | Do | Look at | Write down |
 |---|---|---|---|
@@ -42,6 +42,8 @@ colour (except in step 6), or text that says `DIDN'T TAKE` or `GLOW PROBE OFF`.
 | 8 | Press **Num /**, then **Num -** | the text says `put back: 1, left alone: 0, waiting: 0`. The NPC looks normal | the text, if it is another one |
 | 9 | Last: **Num +** on an NPC, then restart the mission | no crash, everybody looks normal | crash yes or no |
 
+- **`left alone` in step 1:** try one other NPC. If it says that again, write down the whole line, with the `Kind` at the end, and stop. That is a result too.
+- **Before you judge steps 5 and 6**, check that the number over that NPC is 23 (or 19). All bright types look the same, and a press can land on somebody else.
 - "No glow" in step 1 is no answer yet. The level may have no colour or distance for that type. Only "no glow" after step 2 counts.
 - Yellow `These settings can hide it` means the same: press Num * first.
 - If Num * says `not made bright`, write down the reason and do steps 3 to 9 without it.
@@ -54,7 +56,7 @@ What the answers mean:
 |---|---|
 | through the wall without Instinct (3) | the glow route for chams works |
 | only with Instinct held (3) | the game leaves out the whole glow step without Instinct. Chams would need to switch that on: a new task |
-| not at all, although bright | route D in `docs/research/chams.md` |
+| not at all, although bright | route D in `docs/research/chams.md`. Only if the log says `done` for that NPC and `is bright now` for the type, otherwise the test didn't happen |
 | only an edge (2) | it works, but as an outline, not a filled body |
 | free and hidden half differ (6) | one type could show both colours at once |
 
@@ -121,8 +123,9 @@ SEEN: read in the 3.300.1.0 exe. GUESS: likely, not proven. Nothing here has run
   game's note of the old type. SEEN and run on the game's code
 - All of them run in the play-mode update. The game marks the change for the renderer under its own lock (`0x1239DC0`). SEEN. That this is the thread the game
   uses for these calls as well: GUESS
-- **One hook, not on a game function of our own choosing:** the SDK's `ClearScene` event, as the recorder uses it. It only leaves a note. Without it, a
-  level that is cleared while the loading stage still says "playing" would be read once more.
+- **One hook, not on a game function of our own choosing:** the SDK's `ClearScene` event, as the recorder uses it. It only leaves a note. The
+  probe's update doesn't run while a level is taken down and loaded (`docs/reviews/lab-record-impl.md`, "Review fixes", 4), so it can't count on seeing the stage
+  change. Without the note, the numbers of old NPCs could be compared with the new level's.
 
 **Checked right before each call:** game build, the model's vtable (`0x1F5DB58`, `ZLinkedEntity`), both slot addresses, that the actor's reference and pointer agree. For
 putting back also: the NPC is in the game's list now, still has the same model, the override is on, and it is our type.
@@ -137,12 +140,13 @@ putting back also: the NPC is in the game's list now, still has the same model, 
 - Covered: off until a key, stepping, putting back, two NPCs, the limit of 16, dead NPCs, NPCs that go away, a changed model, a foreign override, a clear with
   a broken NPC list, restart, bright twice, bright refused in 7 ways, wrong build, wrong slots, missing camera, player and scene, unloading.
 - Planted mistakes, all noticed: 12. Among them no check for a foreign override, no wait after a clear, no vtable check, NPCs kept after a restart.
-- The DLL from `build-aim.bat` passes the same 72 checks (`--dll`).
-- `tools\lab\run.bat`: all 50 passed, on `97c1795`.
+- The DLL from `build-aim.bat` passes the same 73 checks (`--dll`).
+- `tools\lab\run.bat`: all 50 passed, on `97c1795`. The one code change after that is in the probe only, which the lab doesn't build.
 
 ## Only the game can show
 
-- Whether an NPC's model really is a `ZLinkedEntity`. If not, the probe says `its model is of an unknown kind` and leaves everyone alone.
+- Whether an NPC's model really is a `ZLinkedEntity`. If not, the probe leaves everyone alone and says
+  `its model is of an unknown kind` with the class (`Kind`, the vtable's address in the exe). The log also has the two addresses it compared.
 - Whether anything glows, through walls or not, with Instinct off. **Known gap:** the renderer runs this glow step only if one of two switches is on (`0x11E1A46`).
   One looks like "this is the main view" (`view+0xA0`), the other is set from a renderer setting (`0x120CE76`). Neither looks tied to Instinct, but that is a GUESS.
   Step 3 with Instinct held is there for this.
@@ -176,5 +180,5 @@ putting back also: the NPC is in the game's list now, still has the same model, 
 
 > 76. 2026-12-28: chams glow probe built, a separate mod (`Mods/GlowProbe`, notes `docs/reviews/glow-probe-impl.md`). Num + gives the NPC at the crosshair glow type 24, 23
 > or 19 with the game's own calls, Num - puts NPCs back, Num * makes the type bright, Num / puts the colours back. The way to the live glow settings was found, so colours
-> and distances can be changed while playing. BUILD OK, 72 checks on the exe's own code, lab 50 of 50. Not installed, never run in the game. Next: Agent 2 review, install on
+> and distances can be changed while playing. BUILD OK, 73 checks on the exe's own code, lab 50 of 50. Not installed, never run in the game. Next: Agent 2 review, install on
 > the user's word, then the test script (under 5 minutes). It decides whether chams use the glow.

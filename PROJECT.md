@@ -301,4 +301,6 @@ clone on the PC. No license file yet.
 
 77. 2026-12-28: user skipped the Agent 2 review of the glow probe and had it installed. `GlowProbe.dll` `b55a3ed2...e240` in `Retail\mods`, `[glowprobe]` under `[aimassist]` in `mods.ini`, backup `mods.ini.bak-glowprobe`. Nothing else changed. Next: the in-game test in the notes. It decides whether chams use the glow. Rollback: put the backup back and delete the DLL.
 
-78. 2026-12-28: first glow probe run (log `docs/logs/2026-12-28-glowprobe-ZHMModLoader.log`). The glow works in the game and shows through walls, filled magenta with a green edge after Num *, no flicker. Only the 7 NPCs pressed were changed, as built. One type has one colour, seen or hidden. Not answered yet: whether Instinct was off.
+78. 2026-12-28: first glow probe run (log `docs/logs/2026-12-28-glowprobe-ZHMModLoader.log`). The glow draws in the game, no flicker. Only the 6 NPCs pressed were changed, as built. User: the purple never showed through walls, so that is unresolved.
+
+79. 2026-12-28: chams step 1 written: all NPCs, green seen, red blocked, on-screen labels to settle the wall question (`docs/specs/chams.md`, prompt `docs/handoff-prompts/agent-1-chams.md`). Menu colours and the move into AimAssist come after. The user tests first, Agent 2 reviews after.

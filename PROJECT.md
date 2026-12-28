@@ -318,3 +318,5 @@ clone on the PC. No license file yet.
 85. 2026-12-28: chams split, stages A and B built (notes `docs/reviews/chams-split-impl.md`). The two-mark glow types cannot carry two colours. New way, not seen in the game: a hook on `DrawInstinct` draws our NPCs a second time in green over the red. BUILD OK, lab 55 of 55.
 
 86. 2026-12-28: user had test build `c253da32` installed before the Agent 2 review. Rollback: copy `glow-builds\bb45e4c6\GlowProbe.dll` back. Next: the test of under 3 minutes in the notes.
+
+87. 2026-12-28: Agent 2 prompt for the split colour chams: `docs/handoff-prompts/agent-2-chams-split.md`, output `docs/reviews/chams-split.md`.

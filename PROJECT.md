@@ -304,3 +304,5 @@ clone on the PC. No license file yet.
 78. 2026-12-28: first glow probe run (log `docs/logs/2026-12-28-glowprobe-ZHMModLoader.log`). The glow draws in the game, no flicker. Only the 6 NPCs pressed were changed, as built. User: the purple never showed through walls, so that is unresolved.
 
 79. 2026-12-28: chams step 1 written: all NPCs, green seen, red blocked, on-screen labels to settle the wall question (`docs/specs/chams.md`, prompt `docs/handoff-prompts/agent-1-chams.md`). Menu colours and the move into AimAssist come after. The user tests first, Agent 2 reviews after.
+
+80. 2026-12-28: user: Agent 1 runs Opus 5.6 on extra high (replaces "high" in entry 54).

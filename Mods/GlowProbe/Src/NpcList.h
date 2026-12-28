@@ -21,25 +21,26 @@ struct NpcSight {
     uintptr_t m_Model = 0; // body and clothes. Weapons and held items are objects of their own. 0 unless the next two agree
     uintptr_t m_ModelPointer = 0;
     uintptr_t m_ModelEntity = 0;
-    SVector3 m_Foot;
+    SMatrix43 m_World;      // the origin is between the feet
     float m_Distance = 0.f; // from the camera
     float m_Angle = 0.f;    // off the crosshair, in degrees
     bool m_IsAlive = false;
 };
 
-// The NPCs the game has active, read fresh. Meant to live for one update only.
+// The NPCs the game has active. Read fresh and cleared again in every update.
 class NpcList {
 public:
     static constexpr size_t c_MostNpcs = 500; // the game's own array has this size
 
     void Read();
+    void Clear() { m_Count = 0; }
 
-    const NpcSight* Find(const NpcKey& p_Key) const;
+    std::span<const NpcSight> All() const { return std::span(m_Npcs).first(m_Count); }
     const NpcSight* FindAimed() const;
+    const SVector3& Camera() const { return m_Camera; } // only when there are NPCs
 
 private:
-    std::span<const NpcSight> All() const { return std::span(m_Npcs).first(m_Count); }
-
     std::array<NpcSight, c_MostNpcs> m_Npcs;
     size_t m_Count = 0;
+    SVector3 m_Camera;
 };

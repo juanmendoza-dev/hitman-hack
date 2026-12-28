@@ -16,10 +16,14 @@
 
 namespace {
     // The second one is for keyboards without a number pad. Neither the game's key list, the SDK nor our other mods have them.
-    constexpr std::array<int, 2> c_Keys { VK_ADD, VK_F2 };
+    constexpr std::array<int, 2> c_ChamsKeys { VK_ADD, VK_F2 };
+    constexpr std::array<int, 2> c_TestKeys { VK_SUBTRACT, VK_DELETE };
 
-    constexpr GlowLooks::Color c_SeenColor { 0.f, 1.f, 0.f, 1.f };
-    constexpr GlowLooks::Color c_BlockedColor { 1.f, 0.f, 0.f, 1.f };
+    constexpr GlowLooks::Color c_Green { 0.f, 1.f, 0.f, 1.f };
+    constexpr GlowLooks::Color c_Red { 1.f, 0.f, 0.f, 1.f };
+    constexpr GlowLooks::Color c_Blue { 0.f, 0.2f, 1.f, 1.f };
+    constexpr size_t c_MostWithTwoMarks = 31; // types that are drawn only where they are visible take two of the 63
+    constexpr const char* c_VisibleOnly = "Green with a blue edge. Does the covered part glow?";
     static_assert(GlowLooks::c_FadeNear >= Chams::c_Range);
 
     constexpr int c_SettleUpdates = 15;            // in a row with the scene playing, after it was cleared
@@ -60,26 +64,27 @@ namespace {
         return { p_Text.data(), static_cast<size_t>(s_End - p_Text.data()) };
     }
 
-    const char* NameOf(Sight p_Sight) {
-        return p_Sight == Sight::Seen ? "seen" : p_Sight == Sight::Blocked ? "blocked" : "not tested yet";
+    const char* NameOf(const Chams::Label& p_Label) {
+        const Sight s_Sight = p_Label.m_Sight;
+        return p_Label.m_IsTest ? "test" : s_Sight == Sight::Seen ? "seen" : s_Sight == Sight::Blocked ? "blocked" : "not tested yet";
     }
 
     template <size_t N>
     std::string_view PrintLabel(std::array<char, N>& p_Text, const Chams::Label& p_Label) {
         using enum Chams::Status;
-        const uint8_t s_Type = Chams::TypeFor(p_Label.m_Sight);
+        const uint8_t s_Type = p_Label.m_Type;
 
         switch (p_Label.m_Status) {
             case Marked:
-                return Print(p_Text, "{}: {} {}, marked{}{}", p_Label.m_Id, s_Type, NameOf(p_Label.m_Sight),
+                return Print(p_Text, "{}: {} {}, marked{}{}", p_Label.m_Id, s_Type, NameOf(p_Label),
                     p_Label.m_HasDrawn && p_Label.m_Drawn.m_IsHidden ? ", hidden by the game" : "",
                     p_Label.m_HasDrawn && p_Label.m_Drawn.m_Fade == 0 ? ", not drawn" : "");
             case Refused:
                 if (p_Label.m_GameType != 0) {
-                    return Print(p_Text, "{}: {} {}, refused: the game has type {} on it", p_Label.m_Id, s_Type, NameOf(p_Label.m_Sight), p_Label.m_GameType);
+                    return Print(p_Text, "{}: {} {}, refused: the game has type {} on it", p_Label.m_Id, s_Type, NameOf(p_Label), p_Label.m_GameType);
                 }
 
-                return Print(p_Text, "{}: {} {}, refused: {}", p_Label.m_Id, s_Type, NameOf(p_Label.m_Sight), p_Label.m_Why);
+                return Print(p_Text, "{}: {} {}, refused: {}", p_Label.m_Id, s_Type, NameOf(p_Label), p_Label.m_Why);
             case NotTested:
                 return Print(p_Text, "{}: not tested yet", p_Label.m_Id);
             case NoMarkLeft:
@@ -109,6 +114,23 @@ namespace {
     }
 }
 
+const GlowProbe::Mode GlowProbe::c_Chams {
+    "CHAMS", nullptr, 0, Chams::c_MostMarks, false, { { { Chams::c_SeenType, c_Green, c_Green }, { Chams::c_BlockedType, c_Red, c_Red } } }
+};
+
+const std::array<GlowProbe::Mode, 5> GlowProbe::c_Tests { {
+    { "TEST 1 of 5, type 29", c_VisibleOnly, 29, c_MostWithTwoMarks, false, { { { 29, c_Green, c_Blue } } } },
+    { "TEST 2 of 5, SPLIT", "Green: visible, red: covered. Does the edge follow the wall?", SplitDraw::c_WholeType, Chams::c_MostMarks, true,
+        { { { SplitDraw::c_WholeType, c_Red, c_Red }, { SplitDraw::c_VisibleType, c_Green, c_Green } } } },
+    { "TEST 3 of 5, type 19", c_VisibleOnly, 19, c_MostWithTwoMarks, false, { { { 19, c_Green, c_Blue } } } },
+    { "TEST 4 of 5, type 20", c_VisibleOnly, 20, c_MostWithTwoMarks, false, { { { 20, c_Green, c_Blue } } } },
+    { "TEST 5 of 5, type 21", c_VisibleOnly, 21, c_MostWithTwoMarks, false, { { { 21, c_Green, c_Blue } } } },
+} };
+
+bool GlowProbe::Mode::Uses(uint8_t p_Type) const {
+    return std::ranges::any_of(m_Coats, [&](const Coat& c) { return c.m_Type == p_Type; });
+}
+
 template <class... T>
 void GlowProbe::Say(std::format_string<const T&...> p_Format, const T&... p_Values) {
     Logger::Info("[GlowProbe] {}", Print(m_SignDraft.m_Message, p_Format, p_Values...));
@@ -118,6 +140,7 @@ void GlowProbe::Say(std::format_string<const T&...> p_Format, const T&... p_Valu
 // No call into the game here: this isn't its thread, and the level may be gone. What is changed stays until the level
 // is loaded again.
 GlowProbe::~GlowProbe() {
+    SplitDraw::Stop();
     const ZMemberDelegate<GlowProbe, void(const SGameUpdateEvent&)> s_PlayUpdate(this, &GlowProbe::OnPlayUpdate);
     Globals::GameLoopManager->UnregisterFrameUpdate(s_PlayUpdate, 1, EUpdateMode::eUpdatePlayMode);
 
@@ -129,6 +152,7 @@ GlowProbe::~GlowProbe() {
 
 void GlowProbe::Init() {
     Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &GlowProbe::OnClearScene);
+    SplitDraw::CreateHook(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))); // early, while there is memory left near the exe
 }
 
 void GlowProbe::OnEngineInitialized() {
@@ -136,11 +160,13 @@ void GlowProbe::OnEngineInitialized() {
     const char* s_LooksProblem = m_Looks.Init(s_ModuleBase);
     m_Problem = m_Chams.Init(s_ModuleBase);
     m_Problem = m_Problem ? m_Problem : s_LooksProblem;
+    m_SplitProblem = SplitDraw::CreateHook(s_ModuleBase);
 
     const ZMemberDelegate<GlowProbe, void(const SGameUpdateEvent&)> s_PlayUpdate(this, &GlowProbe::OnPlayUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_PlayUpdate, 1, EUpdateMode::eUpdatePlayMode);
 
-    Logger::Info("[GlowProbe] ready, chams are off. Glow calls and colours: {}. Num + or F2 switches them on and off", m_Problem ? m_Problem : "ok");
+    Logger::Info("[GlowProbe] ready, chams are off. Glow calls and colours: {}, second drawing: {}. Num + or F2 switches chams on and off, Num - or "
+        "Delete steps through the tests", m_Problem ? m_Problem : "ok", m_SplitProblem ? m_SplitProblem : "ok");
 }
 
 // ---- The level ----
@@ -159,28 +185,53 @@ bool GlowProbe::IsLevelReady() {
 // The NPCs and their models went with the level, and our types with them. The colours may have stayed: they are put back
 // once the new level is ready.
 void GlowProbe::OnLevelCleared() {
-    if (m_IsOn || m_Chams.HasMarks()) {
+    if (IsOn() || m_Chams.HasMarks()) {
         Say("The level was cleared, chams are off");
     }
 
-    m_IsOn = false;
+    SplitDraw::Stop();
+    m_Mode = nullptr;
+    m_NextTest = 0;
     m_Chams.Forget();
     m_Looks.OnLevelCleared();
 }
 
-// ---- The key, game thread ----
+// ---- The keys, game thread ----
 
-bool GlowProbe::TakePress() {
-    const bool s_IsDown = std::ranges::any_of(c_Keys, IsDown);
+GlowProbe::Key GlowProbe::TakePress() {
+    const bool s_IsChams = std::ranges::any_of(c_ChamsKeys, IsDown);
+    const bool s_IsDown = s_IsChams || std::ranges::any_of(c_TestKeys, IsDown);
     const bool s_IsPress = s_IsDown && !m_WasDown;
     m_WasDown = s_IsDown;
 
-    return s_IsPress && IsGameInFront();
+    if (!s_IsPress || !IsGameInFront()) {
+        return Key::None;
+    }
+
+    return s_IsChams ? Key::Chams : Key::Test;
+}
+
+// A test that can't run is passed over by the next press.
+void GlowProbe::OnKey(Key p_Key) {
+    const size_t s_Test = m_NextTest;
+    m_NextTest = 0;
+
+    if (p_Key == Key::Chams) {
+        IsOn() ? SwitchOff() : SwitchTo(c_Chams);
+    }
+    else if (s_Test == c_Tests.size()) {
+        SwitchOff();
+    }
+    else {
+        SwitchTo(c_Tests[s_Test]);
+        m_NextTest = s_Test + 1;
+    }
 }
 
 // Doesn't run in menus, in the pause and while loading.
 void GlowProbe::OnPlayUpdate(const SGameUpdateEvent&) {
-    const bool s_IsPress = TakePress();
+    const Key s_Key = TakePress();
+    const bool s_IsPress = s_Key != Key::None;
     const auto s_Now = Clock::now();
 
     if (m_IsCleared.exchange(false)) {
@@ -190,7 +241,7 @@ void GlowProbe::OnPlayUpdate(const SGameUpdateEvent&) {
     const bool s_IsReady = IsLevelReady();
     m_SignEnd = s_IsPress ? s_Now + c_SignTime : m_SignEnd;
 
-    if (!s_IsPress && !m_IsOn && !m_Chams.HasMarks() && !m_Looks.IsAnyPainted()) {
+    if (!s_IsPress && !IsOn() && !m_Chams.HasMarks() && !m_Looks.IsAnyPainted()) {
         m_IsSignOn = m_IsSignOn && s_Now < m_SignEnd;
         return; // off: nothing of the game is read
     }
@@ -205,54 +256,81 @@ void GlowProbe::OnPlayUpdate(const SGameUpdateEvent&) {
     }
 
     if (s_IsPress) {
-        m_IsOn ? SwitchOff() : SwitchOn();
+        OnKey(s_Key);
     }
 
-    if (m_IsOn || m_Chams.HasMarks()) {
+    if (IsOn() || m_Chams.HasMarks()) {
         m_Npcs.Read();
-        m_Chams.Update(m_Npcs, m_IsOn, s_Now);
+        m_Chams.Update(m_Npcs, IsOn(), s_Now);
         m_Npcs.Clear();
 
-        if (!m_IsOn && !m_Chams.HasMarks()) {
+        if (!IsOn() && !m_Chams.HasMarks() && !m_HasFailed) { // the reason stays on the sign
             Say("Chams are off, nothing of ours is left on an NPC");
         }
     }
 
     if (s_IsPress || s_Now >= m_NextCheck) {
-        m_IsOn ? Check() : PutLooksBack();
+        PutLooksBack();
+
+        if (IsOn()) {
+            Check();
+        }
+
         m_NextCheck = s_Now + c_CheckTime;
     }
 
     UpdateSign(true);
 }
 
-// Both colours or nothing: a type without ours could be invisible, and would look like a wall that hides it.
-void GlowProbe::SwitchOn() {
-    const char* s_Problem = m_Chams.FindProblem();
+void GlowProbe::SwitchTo(const Mode& p_Mode) {
+    SplitDraw::Stop();
+    const char* s_Problem = PutOn(p_Mode);
+    m_Mode = s_Problem ? nullptr : &p_Mode;
+    m_HasFailed = s_Problem != nullptr;
 
-    if (!s_Problem) {
-        std::ranges::for_each(GlowLooks::c_Types, [&](uint8_t p_Type) { LogLook(p_Type); });
-        s_Problem = m_Looks.Paint(Chams::c_SeenType, c_SeenColor);
+    if (&p_Mode == &c_Chams) {
+        Say("{}{}", s_Problem ? "Chams stay off: " : "Chams are on. Green: seen, red: blocked", s_Problem ? s_Problem : "");
+    }
+    else {
+        Say("{}: {}", p_Mode.m_Name, s_Problem ? s_Problem : "on");
+    }
+}
+
+// All of it or nothing: a type without our colours could be invisible, and would look like a wall that hides it.
+const char* GlowProbe::PutOn(const Mode& p_Mode) {
+    if (const char* s_Problem = p_Mode.m_TypeForAll == 0 ? m_Chams.FindProblem() : nullptr) {
+        return s_Problem;
     }
 
-    if (!s_Problem) {
-        s_Problem = m_Looks.Paint(Chams::c_BlockedType, c_BlockedColor);
+    for (const Coat& s_Coat : p_Mode.m_Coats) {
+        if (s_Coat.m_Type == 0) {
+            continue;
+        }
+
+        LogLook(s_Coat.m_Type);
+
+        if (const char* s_Problem = m_Looks.Paint(s_Coat.m_Type, s_Coat.m_Body, s_Coat.m_Edge)) {
+            return s_Problem;
+        }
     }
 
-    m_IsOn = !s_Problem;
-    Say("{}{}", s_Problem ? "Chams stay off: " : "Chams are on. Green: seen, red: blocked", s_Problem ? s_Problem : "");
+    m_Chams.SetPlan(p_Mode.m_TypeForAll, p_Mode.m_MostMarks);
+    return !p_Mode.m_IsSplit ? nullptr : m_SplitProblem ? m_SplitProblem : SplitDraw::Start();
 }
 
 void GlowProbe::SwitchOff() {
-    m_IsOn = false;
+    SplitDraw::Stop();
+    m_Mode = nullptr;
+    m_HasFailed = false;
     Say("Chams are off");
 }
 
+// Those that aren't in use.
 void GlowProbe::PutLooksBack() {
     m_LooksProblem = nullptr;
 
     for (const uint8_t s_Type : GlowLooks::c_Types) {
-        if (!m_Looks.IsPainted(s_Type)) {
+        if (!m_Looks.IsPainted(s_Type) || (m_Mode && m_Mode->Uses(s_Type))) {
             continue;
         }
 
@@ -268,8 +346,8 @@ void GlowProbe::PutLooksBack() {
 
 void GlowProbe::Check() {
     const bool s_IsChanged = std::ranges::any_of(GlowLooks::c_Types, [&](uint8_t p_Type) { return m_Looks.HasGameChanged(p_Type); });
-    m_LooksProblem = s_IsChanged ? "the game has changed them, switch off and on again" : nullptr;
-    m_SightProblem = m_Chams.FindProblem();
+    m_LooksProblem = s_IsChanged ? "the game has changed them, switch off and on again" : m_LooksProblem;
+    m_SightProblem = m_Mode->m_TypeForAll == 0 ? m_Chams.FindProblem() : nullptr;
     LogState();
 }
 
@@ -292,9 +370,14 @@ void GlowProbe::LogLook(uint8_t p_Type) const {
 
 void GlowProbe::LogState() const {
     const Chams::Counts& c = m_Chams.GetCounts();
-    Logger::Info("[GlowProbe] wanted {}, applied {} (seen {}, blocked {}), refused {}, not tested {}, no mark left {}, drawn {}, put away with ours {}. "
-        "Colours: {}, sight: {}", c.m_InRange, c.Marked(), c.m_Seen, c.m_Blocked, c.m_Refused, c.m_NotTested, c.m_NoMarkLeft, c.m_Drawn, c.m_Away,
+    Logger::Info("[GlowProbe] {}: wanted {}, applied {} (seen {}, blocked {}), refused {}, not tested {}, no mark left {}, drawn {}, put away with ours {}. "
+        "Colours: {}, sight: {}", m_Mode->m_Name, c.m_InRange, c.Marked(), c.m_Seen, c.m_Blocked, c.m_Refused, c.m_NotTested, c.m_NoMarkLeft, c.m_Drawn, c.m_Away,
         m_LooksProblem ? m_LooksProblem : "ok", m_SightProblem ? m_SightProblem : "ok");
+
+    if (m_Mode->m_IsSplit) {
+        const SplitDraw::Counts s_Split = SplitDraw::GetCounts();
+        Logger::Info("[GlowProbe] second drawing: {} shapes in {} drawings, {}", s_Split.m_Shapes, s_Split.m_Drawings, s_Split.m_Problem ? s_Split.m_Problem : "ok");
+    }
 
     if (const Chams::Label* s_Aimed = m_Chams.GetAimed()) {
         Text s_Text;
@@ -308,13 +391,14 @@ void GlowProbe::LogState() const {
 // Without a level only the text, no NPCs.
 void GlowProbe::UpdateSign(bool p_HasLevel) {
     Sign& s_Sign = m_SignDraft;
-    const bool s_HasNpcs = p_HasLevel && m_IsOn;
+    const bool s_HasNpcs = p_HasLevel && IsOn();
     const auto s_Labels = m_Chams.GetLabels();
 
-    s_Sign.m_IsOn = m_IsOn;
+    s_Sign.m_Mode = m_Mode;
     s_Sign.m_Problem = m_Problem;
     s_Sign.m_LooksProblem = m_LooksProblem;
-    s_Sign.m_SightProblem = m_IsOn ? m_SightProblem : nullptr;
+    s_Sign.m_SightProblem = IsOn() ? m_SightProblem : nullptr;
+    s_Sign.m_Split = SplitDraw::GetCounts();
     s_Sign.m_Counts = m_Chams.GetCounts();
     s_Sign.m_LabelCount = s_HasNpcs ? s_Labels.size() : 0;
     std::ranges::copy(s_Labels.first(s_Sign.m_LabelCount), s_Sign.m_Labels.begin());
@@ -325,7 +409,7 @@ void GlowProbe::UpdateSign(bool p_HasLevel) {
         m_Sign = s_Sign;
     }
 
-    m_IsSignOn = m_IsOn || Clock::now() < m_SignEnd;
+    m_IsSignOn = IsOn() || Clock::now() < m_SignEnd;
 }
 
 void GlowProbe::OnDraw3D(IRenderer* p_Renderer) {
@@ -359,7 +443,11 @@ void GlowProbe::DrawSign(IRenderer* p_Renderer, const Sign& p_Sign) const {
 
     const Chams::Counts& c = p_Sign.m_Counts;
 
-    if (p_Sign.m_IsOn) {
+    if (p_Sign.m_Mode && p_Sign.m_Mode != &c_Chams) {
+        DrawLine(c_White, Print(s_Text, "{}: {} in range, {} marked, {} refused", p_Sign.m_Mode->m_Name, c.m_InRange, c.Marked(), c.m_Refused));
+        DrawLine(c_White, p_Sign.m_Mode->m_Legend);
+    }
+    else if (p_Sign.m_Mode) {
         DrawLine(c_White, Print(s_Text, "CHAMS ON: {} in range, {} marked ({} seen, {} blocked), {} refused", c.m_InRange, c.Marked(), c.m_Seen,
             c.m_Blocked, c.m_Refused));
     }
@@ -367,7 +455,13 @@ void GlowProbe::DrawSign(IRenderer* p_Renderer, const Sign& p_Sign) const {
         DrawLine(c_White, "CHAMS OFF");
     }
 
-    if (!p_Sign.m_IsOn && c.m_Away > 0) {
+    if (p_Sign.m_Mode && p_Sign.m_Mode->m_IsSplit) {
+        const SplitDraw::Counts& s = p_Sign.m_Split;
+        DrawLine(s.m_Problem ? c_Yellow : c_White, Print(s_Text, "Second drawing: {} shapes in {} drawings{}{}", s.m_Shapes, s.m_Drawings, s.m_Problem ? ", " : "",
+            s.m_Problem ? s.m_Problem : ""));
+    }
+
+    if (!p_Sign.m_Mode && c.m_Away > 0) {
         DrawLine(c_White, Print(s_Text, "{} NPCs get their own glow back when the game has them active again", c.m_Away));
     }
 

@@ -55,6 +55,10 @@ namespace {
     constexpr std::array<TypeInfo, GlowLooks::c_Types.size()> c_TypeInfos { {
         { 24, 0x1F6F890, 0x1313D90, 0x7D8, { 0xF9F4ABF9, 0xDEF8D622, 0xE56C8D9E, 0x104324D8, 0x84464F68, 0x5F38A006 } }, // GlowVSOpponent
         { 23, 0x1F6F740, 0x1313CD0, 0x7A0, { 0x9B025367, 0xCE95DA42, 0x6264EF42, 0x031E76FA, 0xC9300B97, 0x1BD578FF } }, // GlowPlayerSeenInLVA
+        { 29, 0x1F6FB30, 0x1313F10, 0x848, { 0xFDC6F20D, 0x31CBED66, 0x286CD606, 0x83FF13A4, 0x1E6BFAA8, 0x8BC0BACA } }, // security cameras
+        { 19, 0x1F6F200, 0x13139D0, 0x6C0, { 0x72BBA117, 0xCC07D6AC, 0x964A9B1E, 0xD058A198, 0xF41AB68B, 0x511E53AC } }, // things 47 can use
+        { 20, 0x1F6F350, 0x1313A90, 0x6F8, { 0xF072C64C, 0x5B71A019, 0x06B79C7D, 0x9D0ACF5B, 0xC4C5AAD6, 0x028A4EBD } }, // the one he has selected
+        { 21, 0x1F6F4A0, 0x1313B50, 0x730, { 0xB8DE9DB8, 0x467E44A2, 0x61DD20BF, 0x6DDED6A2, 0xE042905D, 0x98BA58D0 } }, // and no longer has
     } };
 
     // The reference type has two more colours, between the outline colour and the width.
@@ -212,7 +216,7 @@ const char* GlowLooks::Write(uint8_t p_Type, const GlowLook& p_Look) const {
     return nullptr;
 }
 
-const char* GlowLooks::Paint(uint8_t p_Type, const Color& p_Color) {
+const char* GlowLooks::Paint(uint8_t p_Type, const Color& p_Body, const Color& p_Edge) {
     const auto s_Index = IndexOf(p_Type);
     GlowLook s_Old, s_Reference;
 
@@ -239,7 +243,8 @@ const char* GlowLooks::Paint(uint8_t p_Type, const Color& p_Color) {
     }
 
     GlowLook s_Ours = s_Reference;
-    s_Ours.m_Color = s_Ours.m_OutlineColor = p_Color;
+    s_Ours.m_Color = p_Body;
+    s_Ours.m_OutlineColor = p_Edge;
     s_Ours.m_FadeSpeed = c_FadeSpeed;
     s_Ours.m_FadeNear = c_FadeNear;
     s_Ours.m_FadeFar = c_FadeFar;

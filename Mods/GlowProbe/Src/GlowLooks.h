@@ -24,7 +24,7 @@ static_assert(sizeof(GlowLook) == 0x38);
 // The object is looked up for every use and never kept. Functions return null when it worked, otherwise why not.
 class GlowLooks {
 public:
-    static constexpr std::array<uint8_t, 2> c_Types { 24, 23 }; // the ones that can be written
+    static constexpr std::array<uint8_t, 6> c_Types { 24, 23, 29, 19, 20, 21 }; // the ones that can be written
     static constexpr uint8_t c_ReferenceType = 8;               // contract target, which the game shows in Instinct
     static constexpr float c_FadeNear = 150.f;                  // up to here a painted type has its full colour
 
@@ -33,7 +33,7 @@ public:
     const char* Init(uintptr_t p_ModuleBase);
 
     const char* Read(uint8_t p_Type, GlowLook& p_Look) const;
-    const char* Paint(uint8_t p_Type, const Color& p_Color); // body and edge
+    const char* Paint(uint8_t p_Type, const Color& p_Body, const Color& p_Edge);
     const char* PutBack(uint8_t p_Type);
 
     bool IsPainted(uint8_t p_Type) const;

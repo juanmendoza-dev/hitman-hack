@@ -1,21 +1,22 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index f3fde5d7..669d40f5 100644
+index f3fde5d7..5c4bf5e0 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -66,10 +66,19 @@ set(MODS
+@@ -66,10 +66,20 @@ set(MODS
          World
          FreelancerSeeder
          QuickSave
 +        AimAssist
 +        Recorder
++        GlowProbe
  )
  
 +set(HITMAN_HACK_DIR "" CACHE PATH "Checkout of the hitman-hack repo")
 +
  foreach (MOD IN LISTS MODS)
 -    add_subdirectory("Mods/${MOD}")
-+    # AimAssist and Recorder live in the hitman-hack repo, not in this tree.
-+    if (MOD STREQUAL "AimAssist" OR MOD STREQUAL "Recorder")
++    # AimAssist, Recorder and GlowProbe live in the hitman-hack repo, not in this tree.
++    if (MOD STREQUAL "AimAssist" OR MOD STREQUAL "Recorder" OR MOD STREQUAL "GlowProbe")
 +        add_subdirectory("${HITMAN_HACK_DIR}/Mods/${MOD}" "Mods/${MOD}")
 +    else ()
 +        add_subdirectory("Mods/${MOD}")

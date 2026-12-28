@@ -65,8 +65,9 @@ What the answers mean:
 Game closed. `R` = `C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail`.
 
 1. Copy `R\mods.ini` to `R\mods.ini.bak-glowprobe`.
-2. Copy `C:\Users\superCookie\projects\hitman-aim\ZHMModSDK\_build\x64-Release\Mods\GlowProbe\GlowProbe.dll` to `R\mods\GlowProbe.dll`.
-   SHA-256: not filled in yet, comes from the build on `main`. A new build has another one.
+2. Copy `C:\Users\superCookie\projects\hitman-aim\glow-builds\b55a3ed2\GlowProbe.dll` to `R\mods\GlowProbe.dll`.
+   SHA-256 `b55a3ed2c80534d8bb6d052186c8ee9290b6c4cd2accdb48533a7a617a5ae240`, built from `main` at `9ced610`. It is a copy of that build, because the next
+   build overwrites the file in `_build` and has another hash.
 3. In `R\mods.ini` add a line `[glowprobe]` right under `[aimassist]`. Not at the very end: the last line, `[boneprobe]`, has no line break after it.
    Leave the other lines and their order alone.
 4. Leave `ZHMModSDK.dll`, `AimAssist.dll` and `Recorder.dll` alone. All 11 functions the probe needs from the SDK are in the
@@ -140,7 +141,7 @@ putting back also: the NPC is in the game's list now, still has the same model, 
 - Covered: off until a key, stepping, putting back, two NPCs, the limit of 16, dead NPCs, NPCs that go away, a changed model, a foreign override, a clear with
   a broken NPC list, restart, bright twice, bright refused in 7 ways, wrong build, wrong slots, missing camera, player and scene, unloading.
 - Planted mistakes, all noticed: 12. Among them no check for a foreign override, no wait after a clear, no vtable check, NPCs kept after a restart.
-- The DLL from `build-aim.bat` passes the same 73 checks (`--dll`).
+- The DLL to install (`b55a3ed2...`) passes the same 73 checks (`--dll`).
 - `tools\lab\run.bat`: all 50 passed, on `97c1795`. The one code change after that is in the probe only, which the lab doesn't build.
 
 ## Only the game can show

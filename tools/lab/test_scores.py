@@ -14,7 +14,7 @@ def track(*misses, target=1, start=0.0, dead=False, dies=False):
     """One sample a frame. A miss under 0 is on the other side of the head."""
     out = [Sample(start + i * FRAME, FRAME, target, True, dead, False, abs(miss), (miss, 0.0)) for i, miss in enumerate(misses)]
     if dies:
-        out[-1].dies_next = True
+        out[-1].dies_next, out[-1].next_since = True, start + len(misses) * FRAME
     return out
 
 
@@ -61,6 +61,8 @@ class Times(unittest.TestCase):
         samples = track(0.01, dies=True) + track(0.01, 0.01, dead=True, start=0.01)
         self.assertEqual(next_head(samples), NEVER)
         self.assertIsNone(next_head(track(0.01, 0.01)))
+        samples[0].next_since = None  # nobody else was near
+        self.assertIsNone(next_head(samples))
 
 
 class Lengths(unittest.TestCase):
@@ -174,6 +176,9 @@ class Presses(unittest.TestCase):
         self.assertEqual(who(npc(1, 2, 20), npc(2, 1, 20)), 2)
         self.assertEqual(who(npc(1, 2, 20), npc(2, 1, 20, alive=False)), 1)
         self.assertIsNone(who(npc(1, 0, MIN_DISTANCE - 0.1), npc(2, 0, 51), npc(3, 20, 20)))
+        self.assertEqual(who(npc(1, 20, 20)), None)
+        frame = Fake(camera=(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, -4, 1.66), player=(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0), npcs=[npc(1, 20, 20), npc(2, 22, 20)])
+        self.assertEqual(nearest_in_reach(frame, around=(20, 20, 1.66), without=1), 2)
         self.assertIsNone(who(npc(1, 1, -1.8)))  # beside the line from the camera to 47: turning to him would swing the camera away
 
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from recording import NO_NPC, Frame
 from replay_aim import CALIBRATING, TRACKING
 from replay_compare import angle_between, cross, dot, minus
-from aim_presses import Press, aim_point
+from aim_presses import ENOUGH_TIME, Press, aim_point, nearest_in_reach
 
 AIM = struct.Struct("<I2BH3f3f3f")  # AimOut in replay.cpp
 STOPPED = 5  # AimbotPhase
@@ -48,6 +48,7 @@ class Sample:
     dies_next: bool = False  # he is alive here and dead in the next frame
     miss: float | None = None  # metres between the crosshair's line and the middle of his head. None: not recorded
     offset: tuple = (0.0, 0.0)  # from the crosshair to the head, metres to the right and up
+    next_since: float | None = None  # when he dies next: when somebody else was within reach of where he died. None: nobody was
 
     @property
     def is_on(self) -> bool:
@@ -92,6 +93,10 @@ def samples_of(press: Press, frames: dict[int, Frame], steps: list[AimStep], kil
         sample.dies_next = not sample.is_dead and is_dead(find(step.sequence + 1, step.target), step.sequence + 1)
         if npc and npc.head:
             sample.miss, sample.offset = look(aim_point(npc), step)
+        if npc and sample.dies_next:
+            later = (frames[number] for number in range(step.sequence + 1, press.last + 1) if number in frames)
+            sample.next_since = next((f.time for f in later if frames[press.last].time - f.time >= ENOUGH_TIME
+                                      and nearest_in_reach(f, aim_point(npc), npc.id) is not None), None)
     return out
 
 
@@ -106,7 +111,7 @@ class Score:
     share_of_press: float | None = None
     settled_miss: float | None = None
     next_head: float | None = None
-    never_there: bool = False
+    never_there: bool | None = None
     stopped: bool = False
     dropped_gain: bool = False
     words: str = ""  # why it stopped, in the mod's words
@@ -176,12 +181,12 @@ def settled(samples: list[Sample]) -> float | None:
 
 
 def next_head(samples: list[Sample]) -> float | None:
-    """From the first death of whom the aimbot had, to being on somebody else's head."""
+    """From the first death of whom the aimbot had, to being on somebody else's head. None: nobody died, or nobody else was near."""
     last_alive = next((i for i, sample in enumerate(samples[:-1]) if sample.dies_next), None)
-    if last_alive is None:
+    if last_alive is None or samples[last_alive].next_since is None:
         return None
-    dead, after = samples[last_alive].target, samples[last_alive + 1:]
-    return next((sample.time - after[0].time for sample in after if sample.is_on and sample.target != dead), NEVER)
+    dead, since = samples[last_alive].target, samples[last_alive].next_since
+    return next((max(0.0, sample.time - since) for sample in samples[last_alive + 1:] if sample.is_on and sample.target != dead), NEVER)
 
 
 def score(press: Press, samples: list[Sample], steps: list[AimStep], words: str = "") -> Score:

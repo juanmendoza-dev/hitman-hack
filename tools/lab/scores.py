@@ -152,9 +152,12 @@ def notes(all_tables: list[Table]) -> list[str]:
         lines += [change_text(change) for change in changed[:SHOWN]]
     else:
         lines.append("Some presses differ a little, none by enough to count.")
-    for table, row in compare.against(all_tables, compare.verdict(all_tables)):
-        lines.append(f"Against the verdict: {table.title.lower()}, {row.measure.name.lower()} is {row.verdict}, "
-                     f"{row.count(BETTER)} presses better and {row.count(WORSE)} worse.")
+    against = compare.against(all_tables, compare.verdict(all_tables))
+    if against:
+        lines.append("Measures that don't agree with the verdict, with presses better : worse")
+    for table in all_tables:
+        rows = [f"{row.measure.name.lower()} {row.count(BETTER)}:{row.count(WORSE)}" for of, row in against if of is table]
+        lines += [f"  {table.title}: {', '.join(rows)}"] if rows else []
     for table in all_tables:
         if table.other_targets:
             lines.append(f"{table.title}: in {len(table.other_targets)} of {len(table.pairs)} presses the builds went for different people. Only failures count there.")

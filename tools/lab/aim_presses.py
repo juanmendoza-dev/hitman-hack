@@ -124,13 +124,15 @@ def aim_point(npc: Npc) -> tuple:
     return x, y, z + OVER_THE_JOINT
 
 
-def nearest_in_reach(frame: Frame) -> int | None:
-    """Who the button should lock in this frame, by the mod's own rules and with the recorded camera."""
-    forward, place = tuple(-v for v in frame.camera[6:9]), frame.camera[9:]
+def nearest_in_reach(frame: Frame, around: tuple | None = None, without: int | None = None) -> int | None:
+    """Who the button should lock in this frame, by the mod's own rules and from the recorded camera's place.
+    around: the point the camera looks at. By default it looks where it did in the recording."""
+    place = frame.camera[9:]
+    forward = minus(around, place) if around else tuple(-v for v in frame.camera[6:9])
     x, y, z = frame.player[9:]
     behind_47 = math.dist((x, y, z + OVER_THE_FEET), place) + MIN_DISTANCE
     near = [(angle_between(minus(aim_point(npc), place), forward), npc.id) for npc in frame.npcs
-            if npc.alive and MIN_DISTANCE <= math.dist(npc.position, (x, y, z)) <= AIM_RANGE and math.dist(aim_point(npc), place) >= behind_47]
+            if npc.alive and npc.id != without and MIN_DISTANCE <= math.dist(npc.position, (x, y, z)) <= AIM_RANGE and math.dist(aim_point(npc), place) >= behind_47]
     angle, who = min(near, default=(math.inf, None))
     return who if angle <= AIM_CONE else None
 

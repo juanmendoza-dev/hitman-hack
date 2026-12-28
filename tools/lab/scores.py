@@ -34,6 +34,7 @@ from score_compare import BETTER, MEASURES, MIXED, NEXT_HEAD, SAME, WORSE, Pair,
 WORKERS = 7  # programs at once, of 12 threads
 SUITE_WORKERS = 3  # other suites run at the same time
 LAG, OTHER_LAG = 1, 2  # frames until the mouse shows on the screen: fitted to the recordings, and from an older game log
+OLDEST = "bd5dd72 of 2026-12-21"  # the lab's own code needs what the mod has since then
 SHOWN = 5  # changed presses in the short table
 KNOWN, NONE, KILL = "known", "none", "kill"
 WAYS = {
@@ -219,6 +220,14 @@ def list_jobs(clips: list[Path], builds: list[Build], lags: tuple[int, ...]) -> 
     return jobs, lines
 
 
+def program_of(commit: str) -> Path:
+    try:
+        return built_program(commit)
+    except BuildError as error:
+        who = f"the mod of {commit[:8]}" if commit else "the worktree's mod"
+        raise BuildError(f"{who} doesn't build in the lab" + (f". It can't go back further than {OLDEST}" if commit else "") + f". The compiler says: {error}")
+
+
 def run_for_user(arguments) -> int:
     start = time.monotonic()
     clips = sorted(arguments.clips.resolve().glob("*.hmrec"))
@@ -231,7 +240,7 @@ def run_for_user(arguments) -> int:
         print(f"No commit {arguments.base} in {REPO}")
         return 2
     with ThreadPoolExecutor(2) as pool:
-        base, new = pool.map(built_program, (commit, ""))
+        base, new = pool.map(program_of, (commit, ""))
     names = commit[:8], "worktree"
     jobs, facts = list_jobs(clips, [Build(names[0], base), Build(names[1], new)], (LAG, OTHER_LAG))
     changed = " with uncommitted changes" if git(REPO, "status", "--porcelain", "--", "Mods/AimAssist") else ""

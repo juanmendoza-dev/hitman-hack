@@ -146,7 +146,7 @@ def change_text(change: compare.Change) -> str:
 def notes(all_tables: list[Table]) -> list[str]:
     lines = []
     if compare.is_identical(all_tables):
-        return ["Every press came out identical in both builds, to the last bit."]
+        return ["Every score of every press is identical in both builds."]
     changed = compare.biggest(all_tables, sys.maxsize)
     if changed:
         lines += [f"{len(changed)} presses changed by more than the limit" + (f". The {SHOWN} largest:" if len(changed) > SHOWN else ":")]
@@ -159,6 +159,10 @@ def notes(all_tables: list[Table]) -> list[str]:
     for table in all_tables:
         rows = [f"{row.measure.name.lower()} {row.count(BETTER)}:{row.count(WORSE)}" for of, row in against if of is table]
         lines += [f"  {table.title}: {', '.join(rows)}"] if rows else []
+    alone = [(table, [f"{row.measure.name.lower()} {row.only_base}:{row.only_new}" for row in table.rows if row.only_base or row.only_new]) for table in all_tables]
+    if any(rows for _, rows in alone):
+        lines.append("Not compared and not in the table, because only one build has a number there. Presses, first build : second build")
+        lines += [f"  {table.title}: {', '.join(rows)}" for table, rows in alone if rows]
     for table in all_tables:
         if table.other_targets:
             lines.append(f"{table.title}: in {len(table.other_targets)} of {len(table.pairs)} presses the builds went for different people. Only failures count there.")

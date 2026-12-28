@@ -6,13 +6,13 @@ Task: `docs/handoff-prompts/agent-1-lab-scores.md`. Stage 6 of `docs/specs/test-
 
 - **One command grades the aimbot on your recordings: `tools\lab\scores.bat`.** It compares the code as it is now with the build in the game folder and ends with
   a verdict: better, worse, the same or mixed. About a minute.
-- **Today the verdict is "the same".** The aim hasn't changed since the installed build. All 104 presses come out identical, to the last bit.
+- **Today the verdict is "the same".** The aim hasn't changed since the installed build. Every score of all 104 presses is identical.
 - **The installed build is on the head after 0.09 s** in a typical press, and then on it 94% of the time. The first press of a session takes 0.51 s, because it
   measures the camera first. After a kill the next head takes 0.23 s.
 - **A worse aim is noticed.** I made the aim slow, overshooting and 20 cm low in copies of the mod. Each one is called worse, in the measure that belongs to it.
 - **"On the head" is not "hit".** No shot is fired. The head's size (10 cm around its middle) is an assumption, and the NPCs don't react.
 - **`run.bat`: all 50 pass,** the 47 from before and 3 new ones. **The mod wasn't changed,** nothing was installed.
-- **Worth a look, not fixed:** 6 of 104 presses end because the mod turned further than it allows itself, mostly while 47 runs past somebody. One of your own two
+- **Worth a look, not fixed:** 6 of 104 presses end because the mod turned further than it allows itself, mostly while 47 moves past somebody. One of your own two
   presses lost its stored gain because of the zoom. See "What the scores show".
 
 ## How to run it
@@ -24,7 +24,7 @@ Task: `docs/handoff-prompts/agent-1-lab-scores.md`. Stage 6 of `docs/specs/test-
 | `tools\lab\scores.bat --clips <folder>` | Other recordings |
 | `python -I tools\lab\planted_scores.py` | Makes the aim worse in three ways and checks that each is noticed, a minute and a half |
 
-Every press with all its numbers is in `tools\lab\out\scores\report.md`. It isn't in the repo, like the recordings.
+Every run writes all presses with all their numbers to `tools\lab\out\scores\report.md`. It isn't in the repo, like the recordings.
 
 ## What is compared
 
@@ -72,10 +72,23 @@ Times count from the press, or from when somebody first came within reach if tha
 5. **Better needs a clean win.** One situation that is mixed or worse, or a single extra failure, turns "better" into "mixed". Worse in one situation and mixed in another is "worse".
 6. **If the builds go for different people** in more than 1 press in 10, it is mixed at best. Below that those presses are left out, except for failures, and counted in a note.
 
+**Not every press has every number.** A build that stops early has no settled aim, and so no number there. Such presses can't be compared in that measure and could make a broken build look good in it. The command
+says how many there are and which build has none. The overshooting copy has no settled number in 36 presses in which the good build has one.
+
 The 5 largest changes are always listed with recording, time and frame, failures first, also when the verdict is "the same".
 
-**The test of the limits:** all three meaningless changes give "the same". There is no random noise: the same build gives the same bytes every time. The limits are about how
-much a tiny difference in timing can move a press.
+**The test of the limits,** with five changes that should mean nothing. The limits were set with the first three, the last two were tried afterwards and nothing was adjusted to them:
+
+| Change | 1 frame | 2 frames |
+|---|---|---|
+| Button pressed 1 frame later | the same | the same |
+| 2 frames later | the same | mixed |
+| Gain 1% smaller | the same | the same |
+| 3 frames later (new) | the same | mixed |
+| Gain 1% larger (new) | the same | better: 7 presses overshoot less |
+
+So the verdict at 1 frame holds, and the one at 2 frames alone would not. There is no random noise: the same build gives the same bytes every time. The limits are about how much a tiny
+difference in timing can move a press.
 
 ## The mouse 1 or 2 frames later
 
@@ -86,8 +99,8 @@ whether the verdict holds:
 - different: "but not certain",
 - better in one and worse in the other: "but DON'T RELY ON IT".
 
-At 2 frames the scores are more jumpy. The installed build then overshoots by 8 cm in a typical press and throws its gain away in 6 presses instead of 1. One of the three meaningless
-changes gave "mixed" there, so "not certain" can be a false alarm. Which of the two is right matters for the aimbot, and only the game can tell.
+At 2 frames the scores are more jumpy. The installed build then overshoots by 8 cm in a typical press and throws its gain away in 6 presses instead of 1. Three of the five meaningless
+changes gave something else than "the same" there, so "not certain" can be a false alarm. Which of the two is right matters for the aimbot, and only the game can tell.
 
 ## Baseline: the installed build, 2026-12-28
 
@@ -123,13 +136,13 @@ Typical press / 1 press in 10 is as bad as this or worse. The mouse shows 1 fram
 | Stopped by itself | 0 of 30 | 0 of 54 | 0 of 12 |
 | Threw its gain away | 0 of 30 | 0 of 54 | 0 of 12 |
 
-**47 runs in many of these presses,** because he walks the recorded path. That is where the bad tenth comes from:
+**47 moves fast in 32 of these presses,** because he walks the recorded path. That is where the bad tenth comes from:
 
 | Gain known | Presses | On the head while locked | Bad tenth | Off once settled | Stopped | Never got there |
 |---|---|---|---|---|---|---|
 | 47 stands or walks, under 2 m/s | 72 | 95 % | 91 % | 2.0 cm | 2 | 0 |
 | 2 to 4 m/s | 24 | 91 % | 33 % | 6.1 cm | 4 | 2 |
-| Over 4 m/s | 8 | 82 % | 31 % | 7.8 cm | 1 | 0 |
+| Over 4 m/s, running | 8 | 82 % | 31 % | 7.8 cm | 1 | 0 |
 
 In both of your own presses you stood still. So the first row is probably closest to how you play.
 
@@ -138,10 +151,10 @@ In both of your own presses you stood still. So the first row is probably closes
 Reported, not fixed:
 
 - **6 presses with a known gain, and 3 without one, end with "total turn over 2x FOV + 20 deg".** The mod gives up when the camera has turned 50 degrees since the lock, and the lock is gone for the
-  rest of the press. In the 6 the camera passes a target 2 to 8 m from 47, mostly while 47 runs. Clip `00-08-21`: frames 3730, 5716, 9961. Clip `00-11-16`: 3838, 5566, 17521.
+  rest of the press. In the 6 the camera passes a target 2 to 8 m from 47, mostly while 47 moves faster than 2 m/s. Clip `00-08-21`: frames 3730, 5716, 9961. Clip `00-11-16`: 3838, 5566, 17521.
 - **One of your own presses (clip `00-11-16`, frame 19640) stops and loses its stored gain,** "render FOV differs from the cached gain's". Your ini has the gain for zoom 25, and the press zooms from 40 to 30.
   With no gain at all the same press works.
-- **When 47 runs past somebody, the aim trails behind the head,** often 10 cm and more, so it is near the edge of the head or off it.
+- **When 47 moves past somebody quickly, the aim trails behind the head,** often 10 cm and more, so it is near the edge of the head or off it.
 - **It matters a lot whether the game shows the mouse 1 or 2 frames later.** A copy that turned 3 times as hard was on the head 0.04 s sooner in most presses with 1 frame. With 2 frames it shook and
   stopped by itself in 101 of 104. The command called it mixed and worse. Don't make the aim stronger before that question is settled.
 
@@ -154,13 +167,16 @@ Reported, not fixed:
 - **Other settings.** Both builds get the mod's defaults (strength 0.4, 15 degrees, lead 1) plus the sensitivity value from your ini. The menu's other settings aren't tried.
 - **Other places.** Three recordings, and 102 of the 104 presses are scripted. They start wherever the view was, not where you would have pressed, and
   in 32 of them 47 moves faster than 2 m/s.
-- **A small improvement in few presses.** 6 of 104 presses that get better are listed but give "the same".
+- **A small change in every press.** A build that is 0.02 s slower in all 104 presses gives "the same", and that is a fifth of 0.09 s. The two columns with the typical press show it, so look at them too.
+- **A change in few presses.** 6 of 104 presses that get better are counted in the table but give "the same".
 
 A verdict says which build aims better in this lab. It doesn't replace the in-game test.
 
 ## Decisions taken
 
 - Checked first: the DLL in the game folder is the one from entry 49, and that is `311ac38b`, so `benchmark.py` was right. Only the date in its comment was a day off.
+- Commits before 2026-12-21 can't be scored, and I didn't stop to ask about it. The installed build and the ones back to `bd5dd72` build as they are. The older ones fail in the lab's own code (`replay.cpp` and the stand-in
+  need parts the mod didn't have yet), so no change to the mod or the recorder would be needed.
 - Scripted presses start with the right gain for their zoom. With the gain from your ini (made at another zoom) most would only show the "render FOV differs" stop.
 - The replay got options to play one press, stage a death, show the mouse 2 frames later and make the aim worse on purpose. Its old modes give the same bytes as before.
 - The first try at a planted overshoot, 3 times the turn, mostly wasn't one: the mod takes into account what is still on its way. The one used now forgets that.
@@ -171,16 +187,16 @@ A verdict says which build aims better in this lab. It doesn't replace the in-ga
 
 | What | How | Result |
 |---|---|---|
-| The same build scores the same | Default comparison: two separate builds, 104 presses, three situations, 1 and 2 frames | identical, "the same" |
+| The same build scores the same | Default comparison: two separate builds, 104 presses, three situations, 1 and 2 frames | every score identical, "the same" |
 | Slow (a third of every turn) | Copy of the mod, all recordings | worse. Stays on it after 0.24 s, was 0.09. 95 presses worse, 1 better |
-| Overshooting (twice the turn, forgets what is on its way) | same | worse. Typical overshoot 46 cm, was 0. Stops by itself in 44 presses, was 7 |
+| Overshooting (twice the turn, forgets what is on its way) | same | worse. Typical overshoot 51 cm, was 0. Stops by itself in 44 presses, was 7 |
 | 20 cm low | same | worse. 20.8 cm off once settled, was 2.8. Never on the head in 94 of 101 |
 | Numbers by hand | Four presses read frame by frame: camera, head, distance, angle | match |
 | Numbers by other code | All 101 presses with a known gain, with a separate reader and the camera the mod itself read. Next head too | equal. Overshoot up to 3 mm apart, two ways to say "direction" |
 | Who is within reach | The rule against whom the mod really locked first | 101 of 104. The other 3 are ties within 0.05 degrees |
 | Old replay modes | 7 combinations, old and new program | the same bytes |
 | Older commits | Built and played | `bd5dd72` and five later ones work. `553ab71` and `97882c0`, both older, don't build, and the command says so |
-| `run.bat` | Whole, twice | 50 of 50 both times. 2 min 13 s, it was 2 min 6 s with 47 |
+| `run.bat` | Whole, twice. After that only the scores' text and gaps changed: the three `scores-` suites again | 50 of 50 both times. 2 min 13 s, it was 2 min 6 s with 47. 3 of 3 |
 | `test_lab.py` | 78 tests, 31 of them new | all pass |
 | `coverage.bat` | Whole | works, 136 s |
 | `planted.py` | 2 of its bugs, not the whole list | both caught |
@@ -194,6 +210,6 @@ without their NPCs, faster), `suites.py`, `test_lab.py`, `benchmark.py` (a comme
 ## Entry for PROJECT.md
 
 > 74. 2026-12-28: aim scores built (stage 6 done, `docs/reviews/lab-scores-impl.md`). `tools\lab\scores.bat` plays 104 presses from the three recordings in two builds and says better, worse, the same
-> or mixed. Default: the worktree against the installed build, today "the same", identical to the last bit. Baseline: on the head after 0.09 s, on it 94% of the time, next head after a kill 0.23 s, first press of
-> a session 0.51 s. 47 runs in 32 of the scripted presses, and the bad ones are mostly there. Agent 1 reports `run.bat` 50 of 50, no mod change. The head size (10 cm around the middle) is an assumption, and no shot is fired. Found, not fixed: 6 of 104 presses end with "total turn over 2x FOV + 20 deg", and
+> or mixed. Default: the worktree against the installed build, today "the same", every score identical. Baseline: on the head after 0.09 s, on it 94% of the time, next head after a kill 0.23 s, first press of
+> a session 0.51 s. 47 moves faster than 2 m/s in 32 presses, and the bad ones are mostly there. Agent 1 reports `run.bat` 50 of 50, no mod change. The head size (10 cm around the middle) is an assumption, and no shot is fired. Found, not fixed: 6 of 104 presses end with "total turn over 2x FOV + 20 deg", and
 > the stored gain is thrown away when pressing at another zoom. Open: whether the game shows the mouse 1 or 2 frames later. A stronger aim is partly better with 1 and useless with 2.

@@ -89,10 +89,12 @@ class Change:
 
 @dataclass
 class Row:
-    """One measure over all presses."""
+    """One measure over all presses that can be compared in it."""
     measure: Measure
     base: list[float]
     new: list[float]
+    only_base: int = 0  # presses in which only that build has a number. A build that gives up early has fewer
+    only_new: int = 0
     changes: list[Change] = field(default_factory=list)  # only those over the limit
 
     def count(self, verdict: str) -> int:
@@ -129,12 +131,14 @@ def compare(measure: Measure, pairs: list[Pair]) -> Row:
     row = Row(measure, [], [])
     for pair in pairs:
         base, new = getattr(pair.base, measure.field), getattr(pair.new, measure.field)
-        if base is not None:
-            row.base.append(base)
-        if new is not None:
-            row.new.append(new)
-        if None in (base, new) or not (measure.is_failure or pair.is_same_target):
+        if not (measure.is_failure or pair.is_same_target):
             continue
+        row.only_base += new is None and base is not None
+        row.only_new += base is None and new is not None
+        if None in (base, new):
+            continue
+        row.base.append(base)
+        row.new.append(new)
         if size := gain(measure, base, new):
             row.changes.append(Change(pair, measure, size))
     return row

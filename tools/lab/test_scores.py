@@ -6,6 +6,7 @@ import score_compare as compare
 from aim_presses import MIN_DISTANCE, Rounds, nearest_in_reach
 from aim_score import HEAD_RADIUS, NEVER, SETTLED, STAY, AimStep, Sample, Score, first_stay, look, next_head, overshoot, settled, staying
 from score_compare import BETTER, MEASURES, MIXED, SAME, WORSE, Pair, Table
+from scores import notes
 
 FRAME = 0.01
 
@@ -141,8 +142,12 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(judge(pairs(*[(0.1, NEVER)] * 5)), WORSE)
         self.assertEqual(judge(pairs(*[(NEVER, 0.1)] * 5)), BETTER)
 
-    def test_nothing_measured_is_not_a_change(self):
-        self.assertEqual(judge(pairs(*[(0.1, None)] * 5)), SAME)
+    def test_a_number_in_one_build_only_is_no_change_but_is_told(self):
+        table = Table("", pairs(*[(0.1, None)] * 5, (0.3, 0.3)), MEASURES)
+        self.assertEqual(compare.verdict([table]), SAME)
+        row = table.rows[0]
+        self.assertEqual((row.only_base, row.only_new, row.base, row.new), (5, 0, [0.3], [0.3]))
+        self.assertIn("first on the head after 5:0", "\n".join(notes([table])))
 
     def test_other_targets(self):
         self.assertEqual(judge(pairs(*self.same * 20, others=2)), SAME)

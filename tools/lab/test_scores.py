@@ -174,6 +174,7 @@ class Presses(unittest.TestCase):
         self.assertEqual(who(npc(1, 2, 20), npc(2, 1, 20)), 2)
         self.assertEqual(who(npc(1, 2, 20), npc(2, 1, 20, alive=False)), 1)
         self.assertIsNone(who(npc(1, 0, MIN_DISTANCE - 0.1), npc(2, 0, 51), npc(3, 20, 20)))
+        self.assertIsNone(who(npc(1, 1, -1.8)))  # beside the line from the camera to 47: turning to him would swing the camera away
 
 
 if __name__ == "__main__":

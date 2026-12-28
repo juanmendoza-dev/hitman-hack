@@ -14,7 +14,7 @@ from replay_compare import angle_between, minus
 LEAD_IN = 1.0  # seconds played before a press, for the mod's memory of the mouse and of shots
 MIN_LEAD_IN = 5  # frames, when a pause or a new scene was shortly before
 AIM_CONE = 15.0  # degrees around the crosshair, the mod's own setting for whom it may lock
-MIN_DISTANCE = 1.5  # metres from 47, the mod leaves anyone nearer alone
+MIN_DISTANCE = 1.5  # metres. The mod leaves alone who is nearer to 47, or not that much farther from the camera than 47's head
 OVER_THE_FEET = 1.65  # metres, where a head is when it wasn't recorded
 OTHER_CAMERA = 10.0  # metres from the camera to 47. In play it is about 4, further away it is a cutscene's
 STEADY_ZOOM = 0.01  # share the zoom may change during a scripted press
@@ -127,8 +127,10 @@ def aim_point(npc: Npc) -> tuple:
 def nearest_in_reach(frame: Frame) -> int | None:
     """Who the button should lock in this frame, by the mod's own rules and with the recorded camera."""
     forward, place = tuple(-v for v in frame.camera[6:9]), frame.camera[9:]
+    x, y, z = frame.player[9:]
+    behind_47 = math.dist((x, y, z + OVER_THE_FEET), place) + MIN_DISTANCE
     near = [(angle_between(minus(aim_point(npc), place), forward), npc.id) for npc in frame.npcs
-            if npc.alive and MIN_DISTANCE <= math.dist(npc.position, frame.player[9:]) <= AIM_RANGE]
+            if npc.alive and MIN_DISTANCE <= math.dist(npc.position, (x, y, z)) <= AIM_RANGE and math.dist(aim_point(npc), place) >= behind_47]
     angle, who = min(near, default=(math.inf, None))
     return who if angle <= AIM_CONE else None
 

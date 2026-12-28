@@ -208,7 +208,7 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               Counts(r"faults caught inside bone reads: (\d+)")),
         *[Suite(f"scene-{name}", "scenarios", ["bench.exe", "AimAssist.dll", name], checks, PassLines("ALL PASSED"))
           for name, checks in SCENARIOS.items()],
-        Suite("pictures", "scenarios", [python, "-I", str(tools / "lab/pictures.py"), "--program", "bench.exe", "--out", "../pictures"], 11,
+        Suite("pictures", "scenarios", [python, "-I", str(tools / "lab/pictures.py"), "--program", "bench.exe", "--out", "../pictures"], 12,
               PassLines("ALL PASSED"), 120),
         *replay_suites(python, tools, clips, whole_clips),
         *score_suites(python, tools, clips),

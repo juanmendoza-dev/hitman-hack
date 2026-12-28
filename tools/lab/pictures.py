@@ -132,10 +132,11 @@ def run_suite(program: Path, out: Path) -> int:
     verdicts = judge_all(drawn)
     write_page(out / "pictures.html", facts(verdicts), write_results(out, verdicts))
     for verdict in verdicts:
-        where = f". Old, new and difference: {out.resolve() / verdict.name}-old-new-difference.png" if verdict.new and verdict.old else ""
-        suite.expect(not verdict.problem, f"{verdict.name}: {verdict.problem or 'as saved'}{where if verdict.problem else ''}")
+        where = f". See {verdict.name}-old-new-difference.png" if verdict.problem and verdict.new and verdict.old else ""
+        suite.expect(not verdict.problem, f"{verdict.name}: {verdict.problem or 'as saved'}{where}")
     different = [name for name, picture in drawn.items() if png_bytes(picture) != png_bytes(again[name])]
     suite.expect(not different, f"drawn twice, {'not the same: ' + ', '.join(different) if different else 'the same to the last byte'}")
+    print(f"The page and the pictures: {out}")
     return suite.end()
 
 

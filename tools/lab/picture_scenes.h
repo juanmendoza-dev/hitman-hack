@@ -137,6 +137,15 @@ namespace PictureScenes {
         Play();
     }
 
+    void LookingUp() {
+        Person(12.f, 15.f, c_Walking, 120.f);
+        Person(-10.f, 18.f);
+        Person(135.f, 9.f);  // behind the camera, to the left
+        Person(-150.f, 9.f); // to the right
+        Show(false, true);
+        Play({ .m_Pitch = 18.f });
+    }
+
     void Dead() {
         Person(12.f, 5.f, c_Standing, 200.f);
         Kill(Person(-1.f, 5.f, c_Lying, 60.f));
@@ -204,6 +213,8 @@ namespace PictureScenes {
         { "tracers", "Tracers start at the bottom middle. Two go to the feet of the people in view. Four are not in view: one to the left, one to the "
             "right and two behind the camera. Their lines end at the edge on their side, always in the lower half. One of the two behind is almost straight "
             "behind: that line lies flat on the bottom edge, to the left, and is easy to miss.", &TracerLines },
+        { "looking-up", "The camera looks up. Two people are ahead, two are behind the camera, one to each side. The lines to those behind still end in the "
+            "lower half: at the top they would look like people ahead.", &LookingUp },
         { "dead", "Only the living one on the left has a box, a skeleton and a tracer. The one on the floor and the one on the right are dead.", &Dead },
         { "out-of-range", "Through a zoom. The nearest is 36 m away and has everything, the next is at 50 m and over the 40 m for skeletons, the "
             "last is at 70 m and over the 60 m for boxes and tracers.", &OutOfRange },

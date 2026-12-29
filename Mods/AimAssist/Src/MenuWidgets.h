@@ -40,15 +40,6 @@ namespace Menu {
         float m_Padding = 0.f; // left and right
         float m_Control = 0.f; // from the label's left edge
         float m_Value = 0.f; // width kept free for the number
-        bool m_Pane = true; // a rounded dark strip behind it
-        float m_Indent = 0.f; // of the label, for a button in front of it
-
-        // Plain rows, when above 0: nothing around the row, the tick or colour in a slot this wide in front of the label,
-        // and a slider as a line under its text.
-        float m_Slot = 0.f;
-
-        bool Plain() const { return m_Slot > 0.f; }
-        float LabelX() const { return Left() + m_Indent + m_Slot; }
         float Left() const { return m_Pos.x + m_Padding; }
         float Right() const { return m_Pos.x + m_Width - m_Padding; }
         float ControlX() const { return Left() + m_Control; }
@@ -69,7 +60,6 @@ namespace Menu {
         void Animate(ControlAnim& p_Anim, float p_Target, bool p_Hovered) const;
 
         // Each returns whether the user changed the value (or pressed it) this frame. Labels are ImGui labels ("Range##x").
-        // The label is drawn in the current font.
         bool Toggle(const Row& p_Row, const char* p_Label, bool& p_Value, ControlAnim& p_Anim) const;
         bool Slider(
             const Row& p_Row, const char* p_Label, float& p_Value, float p_Min, float p_Max, const char* p_Format,
@@ -85,18 +75,6 @@ namespace Menu {
         bool Colour(const Row& p_Row, const char* p_Label, float* p_Rgba, bool p_HasAlpha) const;
         // p_Right is the button's right edge.
         bool Button(const Row& p_Row, float p_Right, const char* p_Label, ControlAnim& p_Anim) const;
-        // One icon, p_Size square. p_On: drawn as selected.
-        bool IconButton(const ImVec2& p_Pos, float p_Size, const char* p_Id, const char* p_Icon, bool p_On, ControlAnim& p_Anim) const;
-        // A rounded tab as wide as its text; p_Width gets that width.
-        bool Pill(
-            const ImVec2& p_Pos, float p_Height, const char* p_Label, bool p_Selected, ControlAnim& p_Anim, float& p_Width
-        ) const;
-
-        // A page's name as plain text, underlined when open; p_Width gets its width.
-        bool TextTab(
-            const ImVec2& p_Pos, float p_Height, const char* p_Label, bool p_Selected, ControlAnim& p_Anim, float& p_Width
-        ) const;
-
         // Faked glass: a see-through dark gradient, a soft streak of light and a thin bright edge. Nothing is blurred.
         void Glass(const ImVec2& p_Min, const ImVec2& p_Max, float p_Rounding, float p_Opacity) const;
         void RowPane(const Row& p_Row, float p_Hover) const;

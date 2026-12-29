@@ -21,11 +21,6 @@ namespace Menu {
         constexpr float c_SwitchWidth = 2.15f;
         constexpr float c_SwitchHeight = 1.15f;
         constexpr float c_KnobSize = 0.78f; // of a slider
-        constexpr float c_TickSize = 1.1f; // plain rows from here on
-        constexpr float c_PlainRounding = 0.18f;
-        constexpr float c_MarkWidth = 0.24f; // of a slider
-        constexpr float c_MarkHeight = 0.36f;
-        constexpr float c_PlainSegments = 9.4f; // width of a choice of two
 
         ImVec4 Mix(const ImVec4& p_From, const ImVec4& p_To, float p_Amount) {
             return ImVec4(
@@ -133,10 +128,6 @@ namespace Menu {
     }
 
     void Painter::RowPane(const Row& p_Row, float p_Hover) const {
-        if (!p_Row.m_Pane) {
-            return;
-        }
-
         ImDrawList* s_List = ImGui::GetWindowDrawList();
         const ImVec2 s_Max(p_Row.m_Pos.x + p_Row.m_Width, p_Row.m_Pos.y + p_Row.m_Height);
         const float s_Rounding = m_Em * c_RowRounding;
@@ -151,10 +142,9 @@ namespace Menu {
 
     // The whole row is the item, so it can be pressed anywhere.
     bool Painter::Toggle(const Row& p_Row, const char* p_Label, bool& p_Value, ControlAnim& p_Anim) const {
-        const float s_Start = p_Row.m_Pos.x + p_Row.m_Indent;
-        ImGui::SetCursorScreenPos(ImVec2(s_Start, p_Row.m_Pos.y));
+        ImGui::SetCursorScreenPos(p_Row.m_Pos);
         const bool s_Pressed = ImGui::InvisibleButton(
-            p_Label, ImVec2(p_Row.m_Pos.x + p_Row.m_Width - s_Start, p_Row.m_Height), ImGuiButtonFlags_EnableNav
+            p_Label, ImVec2(p_Row.m_Width, p_Row.m_Height), ImGuiButtonFlags_EnableNav
         );
 
         if (s_Pressed) {
@@ -166,25 +156,6 @@ namespace Menu {
 
         ImDrawList* s_List = ImGui::GetWindowDrawList();
         const float s_On = Ease(p_Anim.m_On);
-
-        if (p_Row.Plain()) {
-            const float s_Box = std::round(m_Em * c_TickSize);
-            const ImVec2 s_Corner(std::floor(s_Start), std::floor(p_Row.m_Pos.y + (p_Row.m_Height - s_Box) * 0.5f));
-            const ImVec2 s_End(s_Corner.x + s_Box, s_Corner.y + s_Box);
-            const auto s_At = [&](float x, float y) { return ImVec2(s_Corner.x + s_Box * x, s_Corner.y + s_Box * y); };
-            const ImVec2 s_Tick[] = { s_At(0.24f, 0.52f), s_At(0.43f, 0.70f), s_At(0.77f, 0.31f) };
-            s_List->AddRectFilled(s_Corner, s_End, Accent(s_On), m_Em * c_PlainRounding);
-            s_List->AddRect(
-                s_Corner, s_End, White(std::lerp(0.45f + 0.35f * p_Anim.m_Hover, 0.25f, s_On)), m_Em * c_PlainRounding
-            );
-            s_List->AddPolyline(s_Tick, 3, White(s_On), 0, std::max(1.5f, m_Em * 0.13f));
-            Label(
-                ImVec2(p_Row.LabelX(), p_Row.m_Pos.y), p_Row.m_Height,
-                White(std::lerp(c_LabelAlpha, 1.f, std::max(p_Anim.m_Hover, s_On))), p_Label
-            );
-
-            return s_Pressed;
-        }
 
         const ImVec2 s_Size(std::round(m_Em * c_SwitchWidth), std::round(m_Em * c_SwitchHeight));
         const ImVec2 s_Min(
@@ -213,7 +184,7 @@ namespace Menu {
         s_List->AddCircleFilled(ImVec2(s_KnobX, s_Min.y + s_Rounding), s_Radius, White(0.62f + 0.38f * s_On));
 
         Label(
-            ImVec2(p_Row.LabelX(), p_Row.m_Pos.y), p_Row.m_Height,
+            ImVec2(p_Row.Left(), p_Row.m_Pos.y), p_Row.m_Height,
             White(std::lerp(c_LabelAlpha, 1.f, std::max(p_Anim.m_Hover, s_On))), p_Label
         );
 
@@ -228,8 +199,8 @@ namespace Menu {
     ) const {
         // m_On is unused by the slider itself, so it says whether a number is being typed.
         const bool s_WasTyping = p_Anim.m_On > 0.f && p_Anim.m_LastFrame == ImGui::GetFrameCount() - 1;
-        const float s_HandleWidth = std::round(m_Em * (p_Row.Plain() ? c_MarkWidth : c_KnobSize));
-        const float s_FramePadding = p_Row.Plain() ? (p_Row.m_Height - m_Em) * 0.5f : m_Em * 0.25f;
+        const float s_HandleWidth = std::round(m_Em * c_KnobSize);
+        const float s_FramePadding = m_Em * 0.25f;
         constexpr ImVec4 c_Hidden(0.f, 0.f, 0.f, 0.f);
 
         // Before the item: the text box is drawn by ImGui.
@@ -286,14 +257,8 @@ namespace Menu {
         p_Anim.m_On = s_Typing ? 1.f : 0.f;
         ImGui::EndGroup();
 
-        // The text box covers a plain row.
-        if (s_WasTyping && p_Row.Plain()) {
-            return s_Changed;
-        }
-
-        const float s_TextHeight = p_Row.m_Height - (p_Row.Plain() ? m_Em * 0.12f : 0.f);
         Label(
-            ImVec2(p_Row.LabelX(), p_Row.m_Pos.y), s_TextHeight, White(std::lerp(c_LabelAlpha, 1.f, p_Anim.m_Hover)), p_Label
+            ImVec2(p_Row.Left(), p_Row.m_Pos.y), p_Row.m_Height, White(std::lerp(c_LabelAlpha, 1.f, p_Anim.m_Hover)), p_Label
         );
 
         if (s_WasTyping) {
@@ -303,7 +268,7 @@ namespace Menu {
         char s_Text[32];
         snprintf(s_Text, sizeof(s_Text), p_Format, p_Value);
         Label(
-            ImVec2(p_Row.Right() - ImGui::CalcTextSize(s_Text).x, p_Row.m_Pos.y), s_TextHeight,
+            ImVec2(p_Row.Right() - ImGui::CalcTextSize(s_Text).x, p_Row.m_Pos.y), p_Row.m_Height,
             White(c_ValueAlpha + (1.f - c_ValueAlpha) * p_Anim.m_Hover), s_Text
         );
 
@@ -319,24 +284,6 @@ namespace Menu {
         const float s_Usable = s_Track - s_Grab;
         const float s_Progress = static_cast<float>(p_Value - p_Min) / static_cast<float>(p_Max - p_Min);
         const float s_KnobX = s_First + s_Usable * s_Progress;
-
-        if (p_Row.Plain()) {
-            ImDrawList* s_Lines = ImGui::GetWindowDrawList();
-            const float s_Line = std::max(1.f, std::round(m_Em * 0.1f));
-            const float s_Bottom = std::floor(p_Row.m_Pos.y + p_Row.m_Height);
-            const float s_Mark = std::round(s_KnobX - s_HandleWidth * 0.5f);
-            s_Lines->AddRectFilled(ImVec2(s_Min.x, s_Bottom - s_Line), ImVec2(s_Max.x, s_Bottom), White(0.16f));
-            s_Lines->AddRectFilled(
-                ImVec2(s_Min.x, s_Bottom - s_Line), ImVec2(s_Mark, s_Bottom), White(0.5f + 0.35f * p_Anim.m_Hover)
-            );
-            s_Lines->AddRectFilled(
-                ImVec2(s_Mark, s_Bottom - std::round(m_Em * (c_MarkHeight + 0.12f * p_Anim.m_Hover))),
-                ImVec2(s_Mark + s_HandleWidth, s_Bottom),
-                ImGui::GetColorU32(Mix(m_Theme.m_Accent, m_Theme.m_AccentHovered, p_Anim.m_Hover))
-            );
-
-            return s_Changed;
-        }
 
         const float s_Thickness = std::max(2.f, std::round(m_Em * 0.17f));
         const float s_Top = std::round((s_Min.y + s_Max.y - s_Thickness) * 0.5f);
@@ -391,7 +338,7 @@ namespace Menu {
         int& p_Selected, ControlAnim& p_Anim
     ) const {
         const float s_Height = std::round(m_Em * 1.5f);
-        const float s_Left = p_Row.Plain() ? p_Row.Right() - m_Em * c_PlainSegments : p_Row.ControlX();
+        const float s_Left = p_Row.ControlX();
         const float s_Half = std::floor((p_Row.Right() - s_Left) * 0.5f);
         const ImVec2 s_Pos(std::floor(s_Left), std::floor(p_Row.m_Pos.y + (p_Row.m_Height - s_Height) * 0.5f));
         bool s_Changed = false;
@@ -416,7 +363,7 @@ namespace Menu {
         RowPane(p_Row, 0.f);
 
         ImDrawList* s_List = ImGui::GetWindowDrawList();
-        const float s_Rounding = p_Row.Plain() ? m_Em * c_PlainRounding : s_Height * 0.5f;
+        const float s_Rounding = s_Height * 0.5f;
         const float s_Position = Ease(p_Anim.m_On);
         const float s_X = std::round(s_Pos.x + s_Half * s_Position);
         s_List->AddRectFilled(s_Pos, ImVec2(s_Pos.x + s_Half * 2.f, s_Pos.y + s_Height), White(0.09f), s_Rounding);
@@ -432,7 +379,7 @@ namespace Menu {
             );
         }
 
-        Label(ImVec2(p_Row.LabelX(), p_Row.m_Pos.y), p_Row.m_Height, White(c_LabelAlpha), p_Label);
+        Label(ImVec2(p_Row.Left(), p_Row.m_Pos.y), p_Row.m_Height, White(c_LabelAlpha), p_Label);
 
         return s_Changed;
     }
@@ -442,8 +389,7 @@ namespace Menu {
         const float s_Padding = m_Em * 0.09f;
         const float s_Swatch = m_Em + s_Padding * 2.f;
         const ImVec2 s_Pos(
-            std::floor(p_Row.Plain() ? p_Row.Left() + p_Row.m_Indent : p_Row.Right() - s_Swatch),
-            std::floor(p_Row.m_Pos.y + (p_Row.m_Height - s_Swatch) * 0.5f)
+            std::floor(p_Row.Right() - s_Swatch), std::floor(p_Row.m_Pos.y + (p_Row.m_Height - s_Swatch) * 0.5f)
         );
         constexpr ImGuiColorEditFlags c_Flags = ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel;
 
@@ -453,7 +399,7 @@ namespace Menu {
         ImGui::Dummy(ImVec2(p_Row.m_Width, p_Row.m_Height));
         ImGui::SetCursorScreenPos(s_Pos);
         ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(s_Padding, s_Padding));
-        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, m_Em * (p_Row.Plain() ? c_PlainRounding : 0.3f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, m_Em * 0.3f);
         const bool s_Changed = p_HasAlpha
             ? ImGui::ColorEdit4(p_Label, p_Rgba, c_Flags | ImGuiColorEditFlags_AlphaBar)
             : ImGui::ColorEdit3(p_Label, p_Rgba, c_Flags);
@@ -461,12 +407,12 @@ namespace Menu {
         ImGui::EndGroup();
 
         // A ring around it, so a colour close to the glass still shows.
-        const float s_Gap = p_Row.Plain() ? 0.f : std::round(m_Em * 0.14f);
+        const float s_Gap = std::round(m_Em * 0.14f);
         ImGui::GetWindowDrawList()->AddRect(
             ImVec2(s_Pos.x - s_Gap, s_Pos.y - s_Gap), ImVec2(s_Pos.x + s_Swatch + s_Gap, s_Pos.y + s_Swatch + s_Gap),
-            White(p_Row.Plain() ? 0.45f : 0.32f), m_Em * (p_Row.Plain() ? c_PlainRounding : 0.36f)
+            White(0.32f), m_Em * 0.36f
         );
-        Label(ImVec2(p_Row.LabelX(), p_Row.m_Pos.y), p_Row.m_Height, White(c_LabelAlpha), p_Label);
+        Label(ImVec2(p_Row.Left(), p_Row.m_Pos.y), p_Row.m_Height, White(c_LabelAlpha), p_Label);
 
         return s_Changed;
     }
@@ -484,71 +430,11 @@ namespace Menu {
 
         ImDrawList* s_List = ImGui::GetWindowDrawList();
         const ImVec2 s_Max(s_Pos.x + s_Size.x, s_Pos.y + s_Size.y);
-        const float s_Rounding = p_Row.Plain() ? m_Em * c_PlainRounding : s_Size.y * 0.5f;
+        const float s_Rounding = s_Size.y * 0.5f;
         s_List->AddRectFilled(s_Pos, s_Max, White(0.09f + 0.08f * p_Anim.m_Hover + 0.1f * p_Anim.m_On), s_Rounding);
         s_List->AddRect(s_Pos, s_Max, White(0.14f + 0.1f * p_Anim.m_Hover), s_Rounding);
         Label(
             ImVec2(s_Pos.x + s_Padding, s_Pos.y), s_Size.y, White(c_LabelAlpha + (1.f - c_LabelAlpha) * p_Anim.m_Hover), p_Label
-        );
-
-        return s_Pressed;
-    }
-
-    bool Painter::IconButton(
-        const ImVec2& p_Pos, float p_Size, const char* p_Id, const char* p_Icon, bool p_On, ControlAnim& p_Anim
-    ) const {
-        ImGui::SetCursorScreenPos(p_Pos);
-        const bool s_Pressed = ImGui::InvisibleButton(p_Id, ImVec2(p_Size, p_Size), ImGuiButtonFlags_EnableNav);
-        Animate(p_Anim, p_On ? 1.f : 0.f, ImGui::IsItemHovered());
-
-        const float s_IconSize = ImGui::CalcTextSize(p_Icon).x;
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            p_Pos, ImVec2(p_Pos.x + p_Size, p_Pos.y + p_Size), White(0.1f * std::max(p_Anim.m_Hover, p_Anim.m_On)), p_Size * 0.3f
-        );
-        Label(
-            ImVec2(p_Pos.x + (p_Size - s_IconSize) * 0.5f, p_Pos.y), p_Size,
-            White(std::lerp(0.55f, 1.f, std::max(p_Anim.m_Hover, p_Anim.m_On))), p_Icon
-        );
-
-        return s_Pressed;
-    }
-
-    bool Painter::Pill(
-        const ImVec2& p_Pos, float p_Height, const char* p_Label, bool p_Selected, ControlAnim& p_Anim, float& p_Width
-    ) const {
-        const float s_Padding = m_Em * 1.05f;
-        p_Width = std::round(ImGui::CalcTextSize(p_Label, LabelEnd(p_Label)).x + s_Padding * 2.f);
-        ImGui::SetCursorScreenPos(p_Pos);
-        const bool s_Pressed = ImGui::InvisibleButton(p_Label, ImVec2(p_Width, p_Height), ImGuiButtonFlags_EnableNav);
-        Animate(p_Anim, p_Selected ? 1.f : 0.f, ImGui::IsItemHovered());
-
-        ImDrawList* s_List = ImGui::GetWindowDrawList();
-        const ImVec2 s_Max(p_Pos.x + p_Width, p_Pos.y + p_Height);
-        const float s_On = Ease(p_Anim.m_On);
-        s_List->AddRectFilled(p_Pos, s_Max, ImGui::GetColorU32(ImVec4(0.f, 0.f, 0.f, 0.36f)), p_Height * 0.5f);
-        s_List->AddRectFilled(p_Pos, s_Max, White(0.06f * p_Anim.m_Hover), p_Height * 0.5f);
-        s_List->AddRectFilled(p_Pos, s_Max, Accent(s_On), p_Height * 0.5f);
-        s_List->AddRect(p_Pos, s_Max, White(0.1f + 0.1f * std::max(s_On, p_Anim.m_Hover)), p_Height * 0.5f);
-        Label(
-            ImVec2(p_Pos.x + s_Padding, p_Pos.y), p_Height, White(std::lerp(0.75f, 1.f, std::max(s_On, p_Anim.m_Hover))), p_Label
-        );
-
-        return s_Pressed;
-    }
-
-    bool Painter::TextTab(
-        const ImVec2& p_Pos, float p_Height, const char* p_Label, bool p_Selected, ControlAnim& p_Anim, float& p_Width
-    ) const {
-        p_Width = std::round(ImGui::CalcTextSize(p_Label, LabelEnd(p_Label)).x);
-        ImGui::SetCursorScreenPos(p_Pos);
-        const bool s_Pressed = ImGui::InvisibleButton(p_Label, ImVec2(p_Width, p_Height), ImGuiButtonFlags_EnableNav);
-        Animate(p_Anim, p_Selected ? 1.f : 0.f, ImGui::IsItemHovered());
-
-        const float s_On = Ease(p_Anim.m_On);
-        const float s_LineY = std::round(p_Pos.y + (p_Height + m_Em) * 0.5f + m_Em * 0.18f);
-        Label(p_Pos, p_Height, White(std::lerp(0.62f, 1.f, std::max(s_On, p_Anim.m_Hover))), p_Label);
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(p_Pos.x, s_LineY), ImVec2(p_Pos.x + p_Width, s_LineY + std::max(2.f, std::round(m_Em * 0.12f))), Accent(s_On)
         );
 
         return s_Pressed;

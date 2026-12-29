@@ -126,25 +126,13 @@ namespace Menu {
 
     static_assert(static_cast<int>(Control::Count) <= 64);
 
-    // Drafts, until one is picked.
-    enum class Layout : int {
-        Columns, // every setting of a page in two columns
-        Gears, // the main settings on one page, the rest behind gears
-        Pills, // one short column at a time
-        Body, // the figure in the middle, every group of settings tied to the part it changes
-    };
-
     // The parts of the figure that fade in and out.
     enum class Shown : int { Chams, Box, Tracer, Skeleton, HeadBend, AimPoint, Count };
 
     // What the menu remembers between frames. Fixed size.
     struct State {
-        Layout m_Layout = Layout::Columns;
         ControlAnim m_Controls[static_cast<int>(Control::Count)];
-        ControlAnim m_Gears[static_cast<int>(Control::Count)];
         ControlAnim m_Tabs[c_TabCount];
-        ControlAnim m_Sections[3];
-        int m_Section = 0; // the open pill
         float m_Figure[static_cast<int>(Shown::Count)] = {};
         float m_Yaw = -0.55f; // of the figure, radians
         float m_YawRest = 0.f; // seconds until it turns by itself again after a drag

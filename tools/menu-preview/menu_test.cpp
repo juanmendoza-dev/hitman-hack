@@ -24,7 +24,6 @@ namespace {
     int g_Failures = 0;
     int g_Checks = 0;
     int g_Allocations = 0;
-    Menu::Layout g_Layout = Menu::Layout::Columns;
 
 #define CHECK(condition, ...)                                 \
     do {                                                      \
@@ -55,7 +54,6 @@ namespace {
             s_IO.DisplaySize = ImVec2(p_Width, p_Height);
             s_IO.DeltaTime = 1.f / 60.f;
             s_IO.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-            m_State.m_Layout = g_Layout;
             m_Game.m_Model.m_Fonts = SetupSdkFonts();
             SetupSdkStyle();
         }
@@ -143,7 +141,7 @@ namespace {
         }
 
         ImRect TabItem(const char* p_Label) {
-            return m_Items[ImHashStr(p_Label, 0, g_Layout == Menu::Layout::Body ? Child()->ID : Root()->ID)];
+            return m_Items[ImHashStr(p_Label, 0, Root()->ID)];
         }
 
         static ImGuiWindow* Root() { return ImGui::FindWindowByName("###AimAssistWindow"); }
@@ -392,7 +390,7 @@ namespace {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
         m.m_Spin = m.m_LookDown = true;
-        s.Show(g_Layout == Menu::Layout::Body ? Tab::Aimbot : Tab::Misc);
+        s.Show(Tab::Misc);
         TestToggle(s, Control::Spin, "Spin", m.m_Spin);
         TestToggle(s, Control::LookDown, "Look down", m.m_LookDown);
         TestSlider(s, Control::SpinSpeed, "Spin speed", m.m_SpinSpeed);
@@ -448,10 +446,9 @@ namespace {
     void TestTabsAndKeyboard() {
         Session s;
         s.Show(Tab::Aimbot);
-        const bool s_Body = g_Layout == Menu::Layout::Body;
-        const ImVec2 s_Other = Center(s.TabItem(s_Body ? "Menu" : "Visuals"));
+        const ImVec2 s_Other = Center(s.TabItem("Visuals"));
         s.Click(s_Other);
-        CHECK(s.m_Game.m_Model.m_Tab == (s_Body ? Tab::Misc : Tab::Esp) && s.m_Seen == Bit(Control::Tab), "tab click");
+        CHECK(s.m_Game.m_Model.m_Tab == Tab::Esp && s.m_Seen == Bit(Control::Tab), "tab click");
         s.m_Seen = 0;
         s.Click(s_Other);
         CHECK(s.m_Seen == 0, "the open tab again is no change");
@@ -485,8 +482,7 @@ namespace {
         s.Show(Tab::Aimbot);
         s.MoveMouse(ImVec2(5.f, 5.f));
 
-        // The Body layout has no sidebar, only the figure comes first.
-        for (int i = 0; i < (g_Layout == Menu::Layout::Body ? 1 : 4); ++i) {
+        for (int i = 0; i < 4; ++i) {
             s.Key(ImGuiKey_Tab);
         }
 
@@ -618,8 +614,7 @@ namespace {
     }
 }
 
-int RunMenuTests(std::string_view p_Only, int p_Layout) {
-    g_Layout = static_cast<Menu::Layout>(p_Layout);
+int RunMenuTests(std::string_view p_Only) {
     ImGui::SetAllocatorFunctions(
         [](size_t p_Size, void*) {
             ++g_Allocations;

@@ -2,7 +2,7 @@
 // against the SDK's ImGui build and fonts, with fake game data.
 //   menu_preview.exe [background image]                    the window
 //   menu_preview.exe --shots <folder> [names starting with] [background image]   a PNG of every tab and state
-//   menu_preview.exe --test [one part, see menu_test.cpp] [4 for that layout]   scripted clicks and drags, no window
+//   menu_preview.exe --test [one part, see menu_test.cpp]                    scripted clicks and drags, no window
 #include <Windows.h>
 
 #include <chrono>
@@ -25,7 +25,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
-int RunMenuTests(std::string_view p_Only, int p_Layout);
+int RunMenuTests(std::string_view p_Only);
 
 namespace {
     constexpr const char* c_MenuWindow = "HITMAN HACKS###AimAssistWindow";
@@ -124,8 +124,6 @@ namespace {
         bool m_Click = false;
         ImGuiKey m_Modifier = ImGuiKey_None; // held during the click
         int m_TabPresses = 0; // moves the keyboard focus this many controls on
-        Menu::Layout m_Layout = Menu::Layout::Columns;
-        int m_Section = 0;
         bool m_Bright = false;
     };
 
@@ -171,62 +169,28 @@ namespace {
             };
         };
 
-        const auto s_Draft = [](const char* p_Name, Menu::Layout p_Layout, Tab p_Tab, int p_Section = 0, bool p_Bright = false) {
+        // What a player would have on, for looking at the design.
+        const auto s_Look = [](const char* p_Name, Tab p_Tab, bool p_Bright = false) {
             Shot s_Shot { p_Name, 1920, 1080, [=](FakeGame& p_Game) {
                 Menu::Model& m = p_Game.m_Model;
                 m.m_Tab = p_Tab;
                 m.m_Aimbot = true;
                 m.m_Opacity.m_Value = 0.86f;
 
-                if (p_Tab != Tab::Aimbot || p_Layout == Menu::Layout::Gears) {
+                if (p_Tab != Tab::Aimbot) {
                     m.m_Esp = m.m_Skeleton = m.m_Chams = m.m_Tracers = true;
                     m.m_BoxColour[1] = m.m_BoxColour[2] = 0.25f;
                 }
             } };
-            s_Shot.m_Layout = p_Layout;
-            s_Shot.m_Section = p_Section;
             s_Shot.m_Bright = p_Bright;
             return s_Shot;
         };
-        const auto s_Body = [&](const char* p_Name, Tab p_Tab, bool p_Visuals, bool p_Bright = false) {
-            Shot s_Shot = s_Draft(p_Name, Menu::Layout::Body, p_Tab, 0, p_Bright);
-            s_Shot.m_Setup = [=](FakeGame& p_Game) {
-                Menu::Model& m = p_Game.m_Model;
-                m.m_Tab = p_Tab;
-                m.m_Aimbot = true;
-                m.m_Esp = m.m_Skeleton = m.m_Chams = m.m_Tracers = p_Visuals;
-            };
-            return s_Shot;
-        };
-        Shot s_AllBroken = s_Body("draft-4-problems", Tab::Aimbot, true);
-        s_AllBroken.m_Setup = [](FakeGame& p_Game) {
-            Menu::Model& m = p_Game.m_Model;
-            m.m_Tab = Tab::Aimbot;
-            m.m_Aimbot = m.m_Esp = m.m_Skeleton = m.m_Spin = m.m_LookDown = true;
-            p_Game.m_Problem = 1;
-            p_Game.m_Spin = 2;
-            p_Game.m_RecoilSliderBroken = p_Game.m_RecoilModesBroken = true;
-        };
-        Shot s_Gear = s_Draft("draft-2-gear", Menu::Layout::Gears, Tab::Aimbot);
-        s_Gear.m_Mouse = ImVec2(24.6f, 13.f);
-        s_Gear.m_Click = true;
 
         return {
-            s_Draft("draft-1-aimbot", Menu::Layout::Columns, Tab::Aimbot),
-            s_Draft("draft-1-visuals", Menu::Layout::Columns, Tab::Esp),
-            s_Draft("draft-1-misc", Menu::Layout::Columns, Tab::Misc),
-            s_Draft("draft-1-bright", Menu::Layout::Columns, Tab::Esp, 0, true),
-            s_Draft("draft-2-main", Menu::Layout::Gears, Tab::Aimbot),
-            s_Gear,
-            s_Draft("draft-2-menu", Menu::Layout::Gears, Tab::Misc),
-            s_Draft("draft-3-targeting", Menu::Layout::Pills, Tab::Aimbot),
-            s_Draft("draft-3-chams", Menu::Layout::Pills, Tab::Esp, 2),
-            s_Draft("draft-3-boxes", Menu::Layout::Pills, Tab::Esp, 0),
-            s_Body("draft-4-main", Tab::Aimbot, true),
-            s_Body("draft-4-calm", Tab::Aimbot, false),
-            s_Body("draft-4-menu", Tab::Misc, true),
-            s_Body("draft-4-bright", Tab::Aimbot, true, true),
-            s_AllBroken,
+            s_Look("look-aimbot", Tab::Aimbot),
+            s_Look("look-visuals", Tab::Esp),
+            s_Look("look-misc", Tab::Misc),
+            s_Look("look-bright", Tab::Esp, true),
             { "aimbot", 2560, 1080, s_Tab(Tab::Aimbot, true) },
             { "esp", 2560, 1080, s_Tab(Tab::Esp, true) },
             { "misc", 2560, 1080, s_Tab(Tab::Misc, true) },
@@ -273,8 +237,6 @@ namespace {
 
             FakeGame s_Game;
             Menu::State s_State;
-            s_State.m_Layout = s_Shot.m_Layout;
-            s_State.m_Section = s_Shot.m_Section;
             s_Game.m_Model.m_Fonts = SetupSdkFonts();
             SetupSdkStyle();
             s_Shot.m_Setup(s_Game);
@@ -397,7 +359,7 @@ namespace {
         ImGui::Combo(p_Label, &p_Value, p_Items, static_cast<int>(N));
     }
 
-    void DrawPreviewPanel(PreviewSettings& p_Settings, FakeGame& p_Game, Menu::State& p_State) {
+    void DrawPreviewPanel(PreviewSettings& p_Settings, FakeGame& p_Game) {
         const ImVec2 s_Origin = ImGui::GetMainViewport()->Pos;
         ImGui::SetNextWindowPos(ImVec2(s_Origin.x + 20.f, s_Origin.y + 20.f), ImGuiCond_FirstUseEver);
         ImGui::Begin("PREVIEW (not part of the menu)", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
@@ -413,9 +375,6 @@ namespace {
             p_Settings.m_Quit = true;
         }
 
-        int s_Layout = static_cast<int>(p_State.m_Layout);
-        StateCombo("Layout", s_Layout, { "1: two columns", "2: one page, gears", "3: compact, pills", "4: the figure in the middle" });
-        p_State.m_Layout = static_cast<Menu::Layout>(s_Layout);
         ImGui::Checkbox("Background", &p_Settings.m_ShowBackground);
         ImGui::SameLine();
         ImGui::Checkbox("Bright", &p_Settings.m_Bright);
@@ -494,7 +453,7 @@ namespace {
                 ++s_Frames;
             }
 
-            DrawPreviewPanel(s_Settings, s_Game, s_State);
+            DrawPreviewPanel(s_Settings, s_Game);
             ImGui::Render();
             g_Gpu.Render(ImGui::GetDrawData());
             ImGui::UpdatePlatformWindows();
@@ -524,8 +483,7 @@ int wmain(int argc, wchar_t** argv) {
     const auto s_Arg = [&](int p_Index) { return p_Index < argc ? std::wstring(argv[p_Index]) : std::wstring(); };
 
     if (s_Arg(1) == L"--test") {
-        const std::wstring s_Layout = s_Arg(3);
-        return RunMenuTests(std::filesystem::path(s_Arg(2)).string(), s_Layout == L"4" ? 3 : 0);
+        return RunMenuTests(std::filesystem::path(s_Arg(2)).string());
     }
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

@@ -1,6 +1,7 @@
 #include "MenuFigure.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iterator>
@@ -59,6 +60,23 @@ namespace Menu {
             { Pelvis, RightThigh }, { RightThigh, RightCalf }, { RightCalf, RightFoot },
         };
 
+        // Per triangle, bit by bit: the edges where another material starts.
+        constexpr auto c_Seams = [] {
+            std::array<uint8_t, c_TriangleCount> s_Seams {};
+
+            for (int i = 0; i < c_TriangleCount; ++i) {
+                for (int e = 0; e < 3; ++e) {
+                    const uint16_t* s_Other = c_Triangles[c_Neighbours[i][e]];
+
+                    if (c_Vertices[c_Triangles[i][0]].m_Material != c_Vertices[s_Other[0]].m_Material) {
+                        s_Seams[i] |= static_cast<uint8_t>(1 << e);
+                    }
+                }
+            }
+
+            return s_Seams;
+        }();
+
         // Worked out again every frame. Fixed size, render thread only.
         struct Scratch {
             ImVec2 m_Points[c_VertexCount];
@@ -72,8 +90,9 @@ namespace Menu {
             ImDrawIdx m_Index[c_VertexCount];
             ImU32 m_Colour[c_VertexCount];
             bool m_Written[c_VertexCount];
+            bool m_Drawn[c_TriangleCount];
             int m_OrderCount = 0;
-            int m_OutlineEdges = 0;
+            int m_SoftEdges = 0; // at most this many get a fringe
         };
 
         Scratch g_Scratch;
@@ -183,7 +202,7 @@ namespace Menu {
             static uint16_t s_Bucket[c_TriangleCount];
             int s_Starts[c_DepthSteps + 1] = {};
             g_Scratch.m_OrderCount = 0;
-            g_Scratch.m_OutlineEdges = 0;
+            g_Scratch.m_SoftEdges = 0;
 
             for (int i = 0; i < c_TriangleCount; ++i) {
                 const uint16_t* t = c_Triangles[i];
@@ -210,27 +229,37 @@ namespace Menu {
                 if (g_Scratch.m_Front[i]) {
                     g_Scratch.m_Order[s_Starts[s_Bucket[i]]++] = static_cast<uint16_t>(i);
 
-                    for (const uint16_t s_Neighbour : c_Neighbours[i]) {
-                        g_Scratch.m_OutlineEdges += g_Scratch.m_Front[s_Neighbour] ? 0 : 1;
+                    for (int e = 0; e < 3; ++e) {
+                        const uint16_t s_Neighbour = c_Neighbours[i][e];
+                        // A seam has a triangle on both sides, only one of them fades over the other.
+                        const bool s_Seam = (c_Seams[i] >> e & 1) != 0 && i < s_Neighbour;
+                        g_Scratch.m_SoftEdges += !g_Scratch.m_Front[s_Neighbour] || s_Seam ? 1 : 0;
                     }
                 }
             }
         }
 
-        // Every edge where the surface turns away gets a thin strip that fades out: smooth outlines without a texture.
+        // Thin strips that fade out: smooth edges without a texture. Along the outline, and where one material ends on
+        // another that is already drawn.
         void WriteFringe(ImDrawList& p_List, const ImVec2& p_Uv, int p_Triangle) {
             for (int e = 0; e < 3; ++e) {
-                if (g_Scratch.m_Front[c_Neighbours[p_Triangle][e]]) {
+                const uint16_t s_Neighbour = c_Neighbours[p_Triangle][e];
+                const bool s_Outline = !g_Scratch.m_Front[s_Neighbour];
+
+                if (!s_Outline && ((c_Seams[p_Triangle] >> e & 1) == 0 || !g_Scratch.m_Drawn[s_Neighbour])) {
                     continue;
                 }
 
                 const uint16_t a = c_Triangles[p_Triangle][e];
                 const uint16_t b = c_Triangles[p_Triangle][(e + 1) % 3];
+                const ImVec2 s_Along(
+                    g_Scratch.m_Points[b].x - g_Scratch.m_Points[a].x, g_Scratch.m_Points[b].y - g_Scratch.m_Points[a].y
+                );
                 const auto s_Outer = static_cast<ImDrawIdx>(p_List._VtxCurrentIdx);
 
                 for (const uint16_t v : { a, b }) {
                     const ImVec2& p = g_Scratch.m_Points[v];
-                    const ImVec2& n = g_Scratch.m_Normal[v];
+                    const ImVec2 n = s_Outline ? g_Scratch.m_Normal[v] : ImVec2(-s_Along.y, s_Along.x);
                     const float s_Scale = c_FringePixels / std::max(std::sqrt(n.x * n.x + n.y * n.y), 1e-4f);
                     p_List.PrimWriteVtx(
                         ImVec2(p.x + n.x * s_Scale, p.y + n.y * s_Scale), p_Uv, g_Scratch.m_Colour[v] & ~IM_COL32_A_MASK
@@ -347,13 +376,14 @@ namespace Menu {
                 return Pack(c.x, c.y, c.z, s_Alpha);
             };
 
-            const int s_Indices = g_Scratch.m_OrderCount * 3 + g_Scratch.m_OutlineEdges * 6;
-            const int s_Vertices = c_VertexCount + g_Scratch.m_OutlineEdges * 2;
+            const int s_Indices = g_Scratch.m_OrderCount * 3 + g_Scratch.m_SoftEdges * 6;
+            const int s_Vertices = c_VertexCount + g_Scratch.m_SoftEdges * 2;
             p_List.PrimReserve(s_Indices, s_Vertices);
             const ImDrawIdx* s_IndexStart = p_List._IdxWritePtr;
             const ImDrawVert* s_VertexStart = p_List._VtxWritePtr;
             const ImVec2 s_Uv = ImGui::GetFontTexUvWhitePixel();
             std::fill_n(g_Scratch.m_Written, c_VertexCount, false);
+            std::fill_n(g_Scratch.m_Drawn, c_TriangleCount, false);
 
             for (int i = 0; i < g_Scratch.m_OrderCount; ++i) {
                 const int s_Triangle = g_Scratch.m_Order[i];
@@ -375,6 +405,7 @@ namespace Menu {
                 }
 
                 WriteFringe(p_List, s_Uv, s_Triangle);
+                g_Scratch.m_Drawn[s_Triangle] = true;
             }
 
             p_List.PrimUnreserve(

@@ -29,6 +29,23 @@ namespace Spin {
     // Any thread. The caller keeps it within c_MinLookDown and c_MaxLookDown.
     void SetLookDownAngle(float p_Degrees);
 
+    enum class Box : int {
+        Spin,
+        LookDown,
+    };
+
+    struct BoxState {
+        bool m_CanTick = false; // false: can't be unticked either. The same for both boxes
+        bool m_IsTicked = false;
+        char m_Note[96] = ""; // why it can't be used or isn't working
+    };
+
+    // Render thread. The boxes aren't saved: off on every launch.
+    BoxState ReadBox(Box p_Box);
+
+    // Render thread. Can leave both boxes unticked, when the hooks can't be turned on: read them again after it.
+    void TickBox(Box p_Box, bool p_Ticked);
+
     // Render thread, Misc tab. Each returns whether its box is ticked.
     bool DrawCheckbox();
     bool DrawLookDownCheckbox();

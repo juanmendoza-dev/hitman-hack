@@ -8,6 +8,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <numbers>
@@ -769,6 +770,40 @@ namespace Spin {
 
         Logger::Info("[Spin] stopped: hooks {}, {} job(s) still inside", g_Created ? "disabled" : "never created",
             g_InFlight.load());
+    }
+
+    BoxState ReadBox(Box p_Box) {
+        const bool s_IsSpin = p_Box == Box::Spin;
+        const Status s_Status = g_Status.load();
+        const PoseResult s_Pose = g_PoseResult.load(std::memory_order_relaxed);
+        const char* s_Unavailable = UnavailableText(s_Status);
+        const char* s_Reason = PoseReason(s_Pose);
+
+        if (!s_IsSpin && !*s_Reason) {
+            s_Reason = PitchReason(g_PitchResult.load(std::memory_order_relaxed));
+        }
+
+        BoxState s_State;
+        s_State.m_CanTick = CanTick(s_Status);
+        s_State.m_IsTicked = (s_IsSpin ? g_SpinTicked : g_LookDownTicked).load();
+
+        if (*s_Unavailable) {
+            snprintf(s_State.m_Note, sizeof(s_State.m_Note), "%s", s_Unavailable);
+        }
+        else if (s_State.m_IsTicked && s_Pose == PoseResult::None) {
+            snprintf(s_State.m_Note, sizeof(s_State.m_Note), "on, waiting for 47 to be drawn");
+        }
+        else if (s_State.m_IsTicked && *s_Reason) {
+            snprintf(
+                s_State.m_Note, sizeof(s_State.m_Note), "on, but not %s: %s", s_IsSpin ? "spinning" : "looking down", s_Reason
+            );
+        }
+
+        return s_State;
+    }
+
+    void TickBox(Box p_Box, bool p_Ticked) {
+        SetTicked(p_Box == Box::Spin ? g_SpinTicked : g_LookDownTicked, p_Ticked);
     }
 
     bool DrawCheckbox() {

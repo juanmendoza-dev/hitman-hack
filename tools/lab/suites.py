@@ -135,7 +135,7 @@ def run_suite(suite: Suite, folder: Path, logs: Path) -> Result:
     return Result(suite.name, FAIL, passed, note, seconds)
 
 
-SPIN_CREATE = {"late": 5, "early": 5, "early-fails": 3, "inner-fails": 3, "reload": 4, "bad-pattern": 2, "wrong-build": 1}
+SPIN_CREATE = {"late": 7, "early": 6, "early-fails": 3, "inner-fails": 3, "reload": 4, "bad-pattern": 2, "wrong-build": 2}
 
 # scenarios.cpp: name -> checks
 SCENARIOS = {
@@ -192,7 +192,7 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
     return [
         Suite("headbone", "headbone", ["test.exe"], 318, Summary(r"(\d+) checks passed, (\d+) failed")),
         Suite("spin-pose", "spin_pose", ["test.exe", exe], 68, spin, needs_exe=True),
-        Suite("spin-hook", "spin_hook", ["test.exe", exe], 43, spin, needs_exe=True),
+        Suite("spin-hook", "spin_hook", ["test.exe", exe], 44, spin, needs_exe=True),
         *[Suite(f"spin-{name}", "spin_create", ["test.exe", exe, name], checks, spin, needs_exe=True)
           for name, checks in SPIN_CREATE.items()],
         Suite("recoil", "recoil", ["test.exe", exe], 63, PassLines("all passed"), needs_exe=True),

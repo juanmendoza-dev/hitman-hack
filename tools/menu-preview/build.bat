@@ -13,7 +13,7 @@ for %%f in (RobotoRegular RobotoMedium RobotoBold RobotoBlack MaterialIconsRegul
 )
 cl /nologo /std:c++latest /O2 /Zi /EHsc /MT /W4 /utf-8 /MP /DNDEBUG /DUNICODE /D_UNICODE /DNOMINMAX /DWIN32_LEAN_AND_MEAN /DIMGUI_EXPORTS ^
     /I "%~dp0..\..\Mods\AimAssist\Src" /I "%RENDERERS%" /I "%SDK%\External\IconFontCppHeaders" /external:I "%VCPKG%\include" /external:W0 ^
-    preview.cpp menu_test.cpp gpu.cpp "%~dp0..\..\Mods\AimAssist\Src\Menu.cpp" "%~dp0..\..\Mods\AimAssist\Src\MenuWidgets.cpp" out\*.gen.obj ^
+    preview.cpp menu_test.cpp gpu.cpp "%~dp0..\..\Mods\AimAssist\Src\Menu.cpp" "%~dp0..\..\Mods\AimAssist\Src\MenuWidgets.cpp" "%~dp0..\..\Mods\AimAssist\Src\MenuFigure.cpp" out\*.gen.obj ^
     /Fo"out\\" /Fd"out\menu_preview.pdb" /Fe"out\menu_preview.exe" /link /LIBPATH:"%VCPKG%\lib" ^
     imgui.lib d3d12.lib dxgi.lib d3dcompiler.lib ole32.lib windowscodecs.lib user32.lib gdi32.lib dwmapi.lib imm32.lib shell32.lib || exit /b 1
 echo BUILD OK

@@ -78,7 +78,7 @@ BUGS = [
         "p_Forward > 0.f ? p_Up : std::min(p_Up, -std::fabs(p_Height))", "p_Up"),
     Bug("tracer-mirrored", "tracers to NPCs out of view go to the wrong side", "TracerMath.h",
         "s_X = p_Right * p_ScaleX;", "s_X = -p_Right * p_ScaleX;"),
-    Bug("menu-wrong-value", "the range slider changes the FOV", "Menu.cpp", '"Range##aimbot", m.m_AimRange,', '"Range##aimbot", m.m_AimFov,'),
+    Bug("menu-wrong-value", "the range slider changes the FOV", "Menu.cpp", '"Range##aimbot", m_Model.m_AimRange,', '"Range##aimbot", m_Model.m_AimFov,'),
     Bug("aim-sign", "sign flipped in the aim angle", "AimAssist.cpp",
         "WrapDegrees(s_TargetYaw - p_Pose.m_Yaw), s_TargetPitch", "WrapDegrees(p_Pose.m_Yaw - s_TargetYaw), s_TargetPitch"),
     Bug("dead-collected", "dead NPCs not skipped", "AimAssist.cpp",

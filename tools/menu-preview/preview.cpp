@@ -1,8 +1,8 @@
 // Desktop preview of the mod's menu (docs/specs/menu-redesign.md). Compiles the mod's own Menu.cpp and MenuWidgets.cpp
 // against the SDK's ImGui build and fonts, with fake game data.
 //   menu_preview.exe [background image]                    the window
-//   menu_preview.exe --shots <folder> [background image]   a PNG of every tab and state
-//   menu_preview.exe --test                                scripted clicks and drags, no window
+//   menu_preview.exe --shots <folder> [names starting with] [background image]   a PNG of every tab and state
+//   menu_preview.exe --test [one part, see menu_test.cpp]  scripted clicks and drags, no window
 #include <Windows.h>
 
 #include <chrono>
@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <imgui.h>
@@ -24,7 +25,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
-int RunMenuTests();
+int RunMenuTests(std::string_view p_Only);
 
 namespace {
     constexpr const char* c_MenuWindow = "HITMAN HACKS###AimAssistWindow";
@@ -46,7 +47,7 @@ namespace {
     }
 
     // The picture, cropped to fill the screen. Without one, a rough room with bright and dark parts to judge opacity on.
-    void DrawBackground(const Background& p_Background, bool p_Show) {
+    void DrawBackground(const Background& p_Background, bool p_Show, bool p_Bright = false) {
         const ImGuiViewport* s_Viewport = ImGui::GetMainViewport();
         ImDrawList* s_List = ImGui::GetBackgroundDrawList();
         const ImVec2 s_Pos = s_Viewport->Pos;
@@ -55,6 +56,15 @@ namespace {
 
         if (!p_Show) {
             s_List->AddRectFilled(s_At(0.f, 0.f), s_At(1.f, 1.f), IM_COL32(20, 20, 20, 255));
+            return;
+        }
+
+        if (p_Bright) {
+            // Snow in the sun: the worst case for white text.
+            s_List->AddRectFilledMultiColor(
+                s_At(0.f, 0.f), s_At(1.f, 1.f), IM_COL32(214, 232, 250, 255), IM_COL32(255, 255, 255, 255),
+                IM_COL32(255, 255, 255, 255), IM_COL32(236, 240, 246, 255)
+            );
             return;
         }
 
@@ -114,6 +124,9 @@ namespace {
         bool m_Click = false;
         ImGuiKey m_Modifier = ImGuiKey_None; // held during the click
         int m_TabPresses = 0; // moves the keyboard focus this many controls on
+        Menu::Layout m_Layout = Menu::Layout::Columns;
+        int m_Section = 0;
+        bool m_Bright = false;
     };
 
     void TurnEverythingOn(FakeGame& p_Game) {
@@ -158,7 +171,38 @@ namespace {
             };
         };
 
+        const auto s_Draft = [](const char* p_Name, Menu::Layout p_Layout, Tab p_Tab, int p_Section = 0, bool p_Bright = false) {
+            Shot s_Shot { p_Name, 1920, 1080, [=](FakeGame& p_Game) {
+                Menu::Model& m = p_Game.m_Model;
+                m.m_Tab = p_Tab;
+                m.m_Aimbot = true;
+                m.m_Opacity.m_Value = 0.86f;
+
+                if (p_Tab != Tab::Aimbot || p_Layout == Menu::Layout::Gears) {
+                    m.m_Esp = m.m_Skeleton = m.m_Chams = m.m_Tracers = true;
+                    m.m_BoxColour[1] = m.m_BoxColour[2] = 0.25f;
+                }
+            } };
+            s_Shot.m_Layout = p_Layout;
+            s_Shot.m_Section = p_Section;
+            s_Shot.m_Bright = p_Bright;
+            return s_Shot;
+        };
+        Shot s_Gear = s_Draft("draft-2-gear", Menu::Layout::Gears, Tab::Aimbot);
+        s_Gear.m_Mouse = ImVec2(24.6f, 13.f);
+        s_Gear.m_Click = true;
+
         return {
+            s_Draft("draft-1-aimbot", Menu::Layout::Columns, Tab::Aimbot),
+            s_Draft("draft-1-visuals", Menu::Layout::Columns, Tab::Esp),
+            s_Draft("draft-1-misc", Menu::Layout::Columns, Tab::Misc),
+            s_Draft("draft-1-bright", Menu::Layout::Columns, Tab::Esp, 0, true),
+            s_Draft("draft-2-main", Menu::Layout::Gears, Tab::Aimbot),
+            s_Gear,
+            s_Draft("draft-2-menu", Menu::Layout::Gears, Tab::Misc),
+            s_Draft("draft-3-targeting", Menu::Layout::Pills, Tab::Aimbot),
+            s_Draft("draft-3-chams", Menu::Layout::Pills, Tab::Esp, 2),
+            s_Draft("draft-3-boxes", Menu::Layout::Pills, Tab::Esp, 0),
             { "aimbot", 2560, 1080, s_Tab(Tab::Aimbot, true) },
             { "esp", 2560, 1080, s_Tab(Tab::Esp, true) },
             { "misc", 2560, 1080, s_Tab(Tab::Misc, true) },
@@ -189,10 +233,14 @@ namespace {
         };
     }
 
-    int SaveShots(const std::filesystem::path& p_Folder, const std::wstring& p_Background) {
+    int SaveShots(const std::filesystem::path& p_Folder, const std::string& p_Only, const std::wstring& p_Background) {
         std::filesystem::create_directories(p_Folder);
 
         for (const Shot& s_Shot : MakeShots()) {
+            if (!std::string_view(s_Shot.m_Name).starts_with(p_Only)) {
+                continue;
+            }
+
             ImGui::CreateContext();
             ImGuiIO& s_IO = ImGui::GetIO();
             s_IO.IniFilename = nullptr;
@@ -201,6 +249,8 @@ namespace {
 
             FakeGame s_Game;
             Menu::State s_State;
+            s_State.m_Layout = s_Shot.m_Layout;
+            s_State.m_Section = s_Shot.m_Section;
             s_Game.m_Model.m_Fonts = SetupSdkFonts();
             SetupSdkStyle();
             s_Shot.m_Setup(s_Game);
@@ -236,7 +286,7 @@ namespace {
                 ImGui_ImplDX12_NewFrame();
                 SetSdkFontScale(s_IO.DisplaySize.y);
                 ImGui::NewFrame();
-                DrawBackground(s_Background, true);
+                DrawBackground(s_Background, true, s_Shot.m_Bright);
                 DrawMenu(s_Game, s_State);
                 ImGui::Render();
                 s_Gpu.Render(ImGui::GetDrawData());
@@ -299,6 +349,7 @@ namespace {
 
     struct PreviewSettings {
         bool m_ShowBackground = true;
+        bool m_Bright = false;
         float m_Speed = 1.f;
         bool m_Quit = false;
         float m_DrawMicroseconds = 0.f;
@@ -322,7 +373,7 @@ namespace {
         ImGui::Combo(p_Label, &p_Value, p_Items, static_cast<int>(N));
     }
 
-    void DrawPreviewPanel(PreviewSettings& p_Settings, FakeGame& p_Game) {
+    void DrawPreviewPanel(PreviewSettings& p_Settings, FakeGame& p_Game, Menu::State& p_State) {
         const ImVec2 s_Origin = ImGui::GetMainViewport()->Pos;
         ImGui::SetNextWindowPos(ImVec2(s_Origin.x + 20.f, s_Origin.y + 20.f), ImGuiCond_FirstUseEver);
         ImGui::Begin("PREVIEW (not part of the menu)", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
@@ -338,7 +389,12 @@ namespace {
             p_Settings.m_Quit = true;
         }
 
+        int s_Layout = static_cast<int>(p_State.m_Layout);
+        StateCombo("Layout", s_Layout, { "1: two columns", "2: one page, gears", "3: compact, pills" });
+        p_State.m_Layout = static_cast<Menu::Layout>(s_Layout);
         ImGui::Checkbox("Background", &p_Settings.m_ShowBackground);
+        ImGui::SameLine();
+        ImGui::Checkbox("Bright", &p_Settings.m_Bright);
         ImGui::SliderFloat("Animation speed", &p_Settings.m_Speed, 0.1f, 1.f, "%.1fx");
         ImGui::SeparatorText("What the game reports");
         ImGui::Checkbox("Aim key works", &p_Game.m_AimKeyBound);
@@ -405,7 +461,7 @@ namespace {
             SetSdkFontScale(s_IO.DisplaySize.y);
             s_IO.DeltaTime *= s_Settings.m_Speed;
             ImGui::NewFrame();
-            DrawBackground(s_Background, s_Settings.m_ShowBackground);
+            DrawBackground(s_Background, s_Settings.m_ShowBackground, s_Settings.m_Bright);
 
             if (g_MenuOpen) {
                 const auto s_Start = Clock::now();
@@ -414,7 +470,7 @@ namespace {
                 ++s_Frames;
             }
 
-            DrawPreviewPanel(s_Settings, s_Game);
+            DrawPreviewPanel(s_Settings, s_Game, s_State);
             ImGui::Render();
             g_Gpu.Render(ImGui::GetDrawData());
             ImGui::UpdatePlatformWindows();
@@ -444,13 +500,13 @@ int wmain(int argc, wchar_t** argv) {
     const auto s_Arg = [&](int p_Index) { return p_Index < argc ? std::wstring(argv[p_Index]) : std::wstring(); };
 
     if (s_Arg(1) == L"--test") {
-        return RunMenuTests();
+        return RunMenuTests(std::filesystem::path(s_Arg(2)).string());
     }
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     if (s_Arg(1) == L"--shots") {
-        return SaveShots(s_Arg(2), s_Arg(3));
+        return SaveShots(s_Arg(2), std::filesystem::path(s_Arg(3)).string(), s_Arg(4));
     }
 
     // The game window is per-pixel too: no blurry scaling by Windows.

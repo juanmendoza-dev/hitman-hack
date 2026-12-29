@@ -47,6 +47,8 @@ struct FakeGame {
         m.m_Build = "AimAssist built " __DATE__ " " __TIME__ ", for HITMAN 3 3.300.1.0";
         SetColour(m.m_BoxColour, 1.f, 0.f, 0.f);
         SetColour(m.m_SkeletonColour, 1.f, 1.f, 1.f);
+        SetColour(m.m_ChamsSeen, 0.10f, 0.85f, 0.30f);
+        SetColour(m.m_ChamsHidden, 0.95f, 0.15f, 0.12f);
         ResetUi();
     }
 

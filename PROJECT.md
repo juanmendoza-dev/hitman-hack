@@ -332,3 +332,7 @@ clone on the PC. No license file yet.
 92. 2026-12-28: user wants a much more modern menu, mixing two inspiration pictures (dark glass style; two columns with switches and a character panel on the right). Design session runs beside the chams work, preview only (prompt `docs/handoff-prompts/agent-ui-design.md`, pictures in `projects\hitman-aim\ui-inspo`, not in the repo). The one-column direction of `menu-redesign.md` is dropped.
 
 93. 2026-12-28: used handoff prompts deleted from `docs/handoff-prompts` on the user's word. Kept: `agent-0.md` and `agent-ui-design.md`. Older entries that name a prompt: it is in git history.
+
+94. 2026-12-28: the split is now the normal chams (`Mods/GlowProbe`, notes `docs/reviews/chams-polish-impl.md`). F2 or Num +, off at every start, nearest 62 NPCs. Edge static very likely from the game's upscaling, no clean fix. Build `b99cd929`, not installed, not reviewed.
+95. 2026-12-29: menu look approved by the user (`docs/reviews/menu-design-impl.md`). Preview only.
+96. 2026-12-29: user wants the new menu in the game. Prompt `docs/handoff-prompts/agent-1-menu-wire.md`: wire it into AimAssist, chams rows left out until chams move into AimAssist (separate task). Agent 2 skipped: menu code only, hooks unchanged.

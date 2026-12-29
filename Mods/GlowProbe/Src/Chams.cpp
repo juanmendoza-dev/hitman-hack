@@ -1,62 +1,60 @@
 #include "Chams.h"
 
 #include <algorithm>
-#include <cmath>
-#include <limits>
 
 #include "Logging.h"
+#include "SplitDraw.h"
 
 namespace {
-    constexpr size_t c_TestsPerUpdate = 4;  // NPCs, up to 7 rays each
-    constexpr float c_KeepMargin = 5.f;     // metres. At the edge of the range, or of the marks, an NPC doesn't come and go
-    constexpr float c_LabelRange = 150.f;   // out of range is said up to here
+    constexpr uint8_t c_Type = SplitDraw::c_CoveredType;
+    constexpr float c_KeepMargin = 5.f;            // metres. At the edge of the range an NPC doesn't come and go
     constexpr std::chrono::seconds c_RetryTime(1); // when the game takes ours off, it isn't fought over in every update
 }
 
-uint8_t Chams::TypeFor(Sight p_Sight) const {
-    if (m_TypeForAll != 0) {
-        return m_TypeForAll;
-    }
-
-    switch (p_Sight) {
-        case Sight::Seen: return c_SeenType;
-        case Sight::Blocked: return c_BlockedType;
-        default: return 0;
-    }
-}
-
 const char* Chams::Init(uintptr_t p_ModuleBase) {
-    m_Rays.Init(p_ModuleBase);
     return m_Override.Init(p_ModuleBase);
 }
 
-const char* Chams::FindProblem() {
-    return m_Rays.FindProblem();
-}
-
-void Chams::SetPlan(uint8_t p_TypeForAll, size_t p_MostMarks) {
-    m_TypeForAll = p_TypeForAll;
-    m_MostMarks = p_MostMarks;
-}
-
 bool Chams::HasMarks() const {
-    return std::ranges::any_of(Records(), [](const Record& r) { return r.m_Type != 0; });
+    return std::ranges::any_of(Records(), &Record::m_HasOurs);
 }
 
 void Chams::Update(const NpcList& p_Npcs, bool p_IsOn, Clock::time_point p_Now) {
+    const NpcSight* const s_Aimed = p_Npcs.FindAimed();
+    size_t s_Next = 0;
     m_Now = p_Now;
-    ++m_UpdateNumber;
-    Match(p_Npcs);
+    m_Counts = {};
+    m_IsAimed = false;
 
-    if (p_IsOn && m_TypeForAll == 0) {
-        TestSome(p_Npcs);
+    for (Record& s_Record : Records()) {
+        s_Record.m_IsHere = false;
     }
 
-    MarkInOrder(p_Npcs, p_IsOn);
-    DropUnmarked(p_IsOn);
-}
+    for (const NpcSight& s_Npc : p_Npcs.All()) {
+        Record* const s_Record = FindOrAdd(s_Npc.m_Key, s_Next);
 
-// ---- Who is there ----
+        if (!s_Record || s_Record->m_IsHere) {
+            continue;
+        }
+
+        s_Record->m_IsHere = true;
+        s_Next = s_Record - m_Records.data() + 1;
+
+        const float s_Range = c_Range + (s_Record->m_HasOurs ? c_KeepMargin : 0.f);
+        const bool s_IsInRange = s_Npc.m_IsAlive && s_Npc.m_Distance <= s_Range; // false for a NaN
+        Mark(s_Npc, *s_Record, p_IsOn && s_IsInRange);
+
+        if (s_IsInRange) {
+            Note(s_Npc, *s_Record, &s_Npc == s_Aimed);
+        }
+    }
+
+    m_Counts.m_Away = std::ranges::count_if(Records(), [](const Record& r) { return !r.m_IsHere && r.m_HasOurs; });
+
+    // A marked NPC that the game has put away stays, to be put back when it returns.
+    const auto s_Gone = std::ranges::remove_if(Records(), [&](const Record& r) { return !r.m_HasOurs && !(r.m_IsHere && p_IsOn); });
+    m_RecordCount -= s_Gone.size();
+}
 
 // The game's list keeps its order, so the next NPC's record is nearly always the next one.
 Chams::Record* Chams::FindOrAdd(const NpcKey& p_Key, size_t p_Start) {
@@ -76,124 +74,37 @@ Chams::Record* Chams::FindOrAdd(const NpcKey& p_Key, size_t p_Start) {
     return &m_Records[m_RecordCount++];
 }
 
-void Chams::Match(const NpcList& p_Npcs) {
-    const auto s_Npcs = p_Npcs.All();
-    size_t s_Next = 0;
-    m_PlaceCount = 0;
-
-    for (Record& s_Record : Records()) {
-        s_Record.m_IsHere = false;
-    }
-
-    for (size_t i = 0; i < s_Npcs.size(); ++i) {
-        Record* s_Record = FindOrAdd(s_Npcs[i].m_Key, s_Next);
-
-        if (!s_Record || s_Record->m_IsHere) {
-            continue;
-        }
-
-        const size_t s_Index = s_Record - m_Records.data();
-        const float s_Rank = s_Npcs[i].m_Distance - (s_Record->m_Type != 0 ? c_KeepMargin : 0.f);
-        const bool s_IsCandidate = s_Npcs[i].m_IsAlive && std::isfinite(s_Rank);
-
-        s_Record->m_IsHere = true;
-        s_Next = s_Index + 1;
-        m_Places[m_PlaceCount++] = {
-            s_IsCandidate ? s_Rank : std::numeric_limits<float>::infinity(), static_cast<uint16_t>(i), static_cast<uint16_t>(s_Index)
-        };
-    }
-
-    const auto s_Places = std::span(m_Places).first(m_PlaceCount);
-    std::ranges::sort(s_Places, {}, &Place::m_Rank);
-    m_InRange = std::ranges::count_if(s_Places, [](const Place& p) { return p.m_Rank <= c_Range; });
-}
-
-// ---- Seen or blocked ----
-
-// Only those that can get a mark, longest wait first.
-void Chams::TestSome(const NpcList& p_Npcs) {
-    const auto s_Marked = std::span(m_Places).first(std::min(m_InRange, m_MostMarks));
-
-    if (s_Marked.empty() || m_Rays.FindProblem()) {
-        return;
-    }
-
-    const double s_Seconds = std::chrono::duration<double>(m_Now.time_since_epoch()).count();
-    m_Rays.Begin();
-
-    for (size_t i = 0; i < std::min(c_TestsPerUpdate, s_Marked.size()); ++i) {
-        const auto s_Next = std::ranges::min_element(s_Marked, {}, [&](const Place& p) { return m_Records[p.m_Record].m_LastTest; });
-        Record& s_Record = m_Records[s_Next->m_Record];
-        s_Record.m_LastTest = m_UpdateNumber;
-        s_Record.m_Sight.Add(m_Rays.IsAnyJointReached(p_Npcs.Camera(), p_Npcs.All()[s_Next->m_Npc]), s_Seconds);
-    }
-
-    m_Rays.End();
-}
-
-// ---- The marks ----
-
-void Chams::MarkInOrder(const NpcList& p_Npcs, bool p_IsOn) {
-    const NpcSight* s_Aimed = p_Npcs.FindAimed();
-    m_Counts = {};
-    m_LabelCount = 0;
-    m_IsAimed = false;
-
-    for (size_t i = 0; i < m_PlaceCount; ++i) {
-        const NpcSight& s_Npc = p_Npcs.All()[m_Places[i].m_Npc];
-        Record& s_Record = m_Records[m_Places[i].m_Record];
-        const Status s_Status = MarkOne(i, s_Npc, s_Record, p_IsOn);
-
-        if (!s_Npc.m_IsAlive || !(s_Npc.m_Distance <= c_LabelRange)) {
-            continue;
-        }
-
-        const Label s_Label = MakeLabel(s_Npc, s_Record, s_Status);
-        Count(s_Label);
-
-        if (m_LabelCount < m_Labels.size()) {
-            m_Labels[m_LabelCount++] = s_Label;
-        }
-
-        if (&s_Npc == s_Aimed) {
-            m_Aimed = s_Label;
-            m_IsAimed = true;
-        }
-    }
-
-    m_Counts.m_InRange = m_InRange;
-    m_Counts.m_Away = std::ranges::count_if(Records(), [](const Record& r) { return !r.m_IsHere && r.m_Type != 0; });
-}
-
-Chams::Status Chams::MarkOne(size_t p_Place, const NpcSight& p_Npc, Record& p_Record, bool p_IsOn) {
-    const bool s_HasPlace = p_Place < std::min(m_InRange, m_MostMarks);
-    const uint8_t s_Type = p_IsOn && s_HasPlace ? TypeFor(p_Record.m_Sight.Get()) : 0;
-    const char* const s_Refusal = Apply(p_Npc, p_Record, s_Type);
+void Chams::Mark(const NpcSight& p_Npc, Record& p_Record, bool p_IsWanted) {
+    uint8_t s_GameType = 0;
+    const char* const s_Refusal = Apply(p_Npc, p_Record, p_IsWanted, s_GameType);
 
     if (s_Refusal && s_Refusal != p_Record.m_Refusal) {
-        Logger::Info("[GlowProbe] NPC {} left alone: {}. Type {}, kind {:X}, {:.0f} m", p_Npc.m_Key.m_Id, s_Refusal, p_Record.m_GameType,
+        Logger::Info("[GlowProbe] NPC {} left alone: {}. Type {}, kind {:X}, {:.0f} m", p_Npc.m_Key.m_Id, s_Refusal, s_GameType,
             m_Override.ReadKind(p_Npc.m_ModelPointer), p_Npc.m_Distance);
     }
 
     p_Record.m_Refusal = s_Refusal;
-
-    if (p_Place >= m_InRange) {
-        return Status::OutOfRange;
-    }
-
-    if (!s_HasPlace) {
-        return Status::NoMarkLeft;
-    }
-
-    return s_Refusal ? Status::Refused : p_Record.m_Type != 0 ? Status::Marked : Status::NotTested;
 }
 
-// Makes the NPC's override what it should be, 0 for none. The game is only called when that is a change. Null when it
-// worked, otherwise why not.
-const char* Chams::Apply(const NpcSight& p_Npc, Record& p_Record, uint8_t p_Type) {
-    p_Record.m_GameType = 0;
+void Chams::Note(const NpcSight& p_Npc, const Record& p_Record, bool p_IsAimed) {
+    GlowOverride::Drawn s_Drawn;
+    const bool s_HasDrawn = p_Record.m_HasOurs && m_Override.ReadDrawn(p_Record.m_Model, s_Drawn);
 
-    if (p_Type == 0 && p_Record.m_Type == 0) {
+    ++m_Counts.m_InRange;
+    m_Counts.m_Marked += p_Record.m_HasOurs;
+    m_Counts.m_Refused += p_Record.m_Refusal != nullptr;
+    m_Counts.m_Drawn += s_HasDrawn && s_Drawn.m_Fade > 0;
+
+    if (p_IsAimed) {
+        m_Aimed = { p_Npc.m_Key.m_Id, p_Npc.m_Distance, p_Record.m_HasOurs, p_Record.m_Refusal, s_HasDrawn, s_Drawn };
+        m_IsAimed = true;
+    }
+}
+
+// Makes the NPC's override what it should be. The game is only called when that is a change. Null when it worked,
+// otherwise why not. p_GameType: the game's own override, when that is why.
+const char* Chams::Apply(const NpcSight& p_Npc, Record& p_Record, bool p_IsWanted, uint8_t& p_GameType) {
+    if (!p_IsWanted && !p_Record.m_HasOurs) {
         return nullptr;
     }
 
@@ -204,7 +115,7 @@ const char* Chams::Apply(const NpcSight& p_Npc, Record& p_Record, uint8_t p_Type
     // Another model: the old one may be gone, so nothing is called on it.
     if (p_Npc.m_Model != p_Record.m_Model) {
         p_Record.m_Model = p_Npc.m_Model;
-        p_Record.m_Type = 0;
+        p_Record.m_HasOurs = false;
         p_Record.m_SetTime = {};
     }
 
@@ -215,78 +126,55 @@ const char* Chams::Apply(const NpcSight& p_Npc, Record& p_Record, uint8_t p_Type
     }
 
     // The game can take ours off, or put its own over it.
-    if (!s_State.m_IsOn || s_State.m_Type != p_Record.m_Type) {
-        p_Record.m_Type = 0;
+    if (!s_State.m_IsOn || s_State.m_Type != c_Type) {
+        p_Record.m_HasOurs = false;
     }
 
-    if (s_State.m_IsOn && p_Record.m_Type == 0) {
-        p_Record.m_GameType = s_State.m_Type;
+    if (s_State.m_IsOn && !p_Record.m_HasOurs) {
+        p_GameType = s_State.m_Type;
         return "the game has its own type on it"; // ours would take its place, and taking ours off would then end the game's
     }
 
-    if (p_Type == p_Record.m_Type) {
+    if (p_IsWanted == p_Record.m_HasOurs) {
         return nullptr;
     }
 
-    return p_Type == 0 ? TakeOff(p_Record) : PutOn(p_Record, p_Type);
+    return p_IsWanted ? PutOn(p_Record) : TakeOff(p_Record);
 }
 
-const char* Chams::PutOn(Record& p_Record, uint8_t p_Type) {
-    if (p_Record.m_Type == 0 && m_Now - p_Record.m_SetTime < c_RetryTime) {
+const char* Chams::PutOn(Record& p_Record) {
+    if (m_Now - p_Record.m_SetTime < c_RetryTime) {
         return "the game took it off, trying again";
     }
 
+    if (const char* s_Problem = m_Override.Set(p_Record.m_Model, c_Type)) {
+        return s_Problem;
+    }
+
     GlowOverride::State s_State;
-    const char* s_Problem = m_Override.Set(p_Record.m_Model, p_Type);
+    const char* const s_Problem = m_Override.Read(p_Record.m_Model, s_State);
     p_Record.m_SetTime = m_Now;
-
-    if (!s_Problem && (m_Override.Read(p_Record.m_Model, s_State) || !s_State.m_IsOn || s_State.m_Type != p_Type)) {
-        s_Problem = "it didn't take";
-    }
-
-    p_Record.m_Type = s_Problem ? 0 : p_Type;
-    return s_Problem;
+    p_Record.m_HasOurs = s_Problem || (s_State.m_IsOn && s_State.m_Type == c_Type); // can't be read: it may be on it
+    return s_Problem || p_Record.m_HasOurs ? s_Problem : "it didn't take";
 }
 
+// It counts as ours until it is seen to be off, so the next update tries again.
 const char* Chams::TakeOff(Record& p_Record) {
+    if (const char* s_Problem = m_Override.Clear(p_Record.m_Model)) {
+        return s_Problem;
+    }
+
     GlowOverride::State s_State;
-    const char* s_Problem = m_Override.Clear(p_Record.m_Model);
-    p_Record.m_Type = 0;
+
+    if (const char* s_Problem = m_Override.Read(p_Record.m_Model, s_State)) {
+        return s_Problem;
+    }
+
+    if (s_State.m_IsOn && s_State.m_Type == c_Type) {
+        return "ours didn't come off";
+    }
+
+    p_Record.m_HasOurs = false;
     p_Record.m_SetTime = {};
-
-    if (!s_Problem && (m_Override.Read(p_Record.m_Model, s_State) || s_State.m_IsOn)) {
-        s_Problem = "ours didn't come off";
-    }
-
-    return s_Problem;
-}
-
-// ---- What there is to say ----
-
-Chams::Label Chams::MakeLabel(const NpcSight& p_Npc, const Record& p_Record, Status p_Status) const {
-    const Sight s_Sight = p_Record.m_Sight.Get();
-    Label s_Label {
-        p_Npc.m_World.Trans, p_Npc.m_Key.m_Id, p_Npc.m_Distance, p_Status, s_Sight, TypeFor(s_Sight), m_TypeForAll != 0, p_Record.m_Refusal,
-        p_Record.m_GameType
-    };
-    s_Label.m_HasDrawn = p_Status == Status::Marked && m_Override.ReadDrawn(p_Record.m_Model, s_Label.m_Drawn);
-    return s_Label;
-}
-
-void Chams::Count(const Label& p_Label) {
-    switch (p_Label.m_Status) {
-        case Status::Marked: ++(p_Label.m_IsTest ? m_Counts.m_Same : p_Label.m_Sight == Sight::Seen ? m_Counts.m_Seen : m_Counts.m_Blocked); break;
-        case Status::Refused: ++m_Counts.m_Refused; break;
-        case Status::NotTested: ++m_Counts.m_NotTested; break;
-        case Status::NoMarkLeft: ++m_Counts.m_NoMarkLeft; break;
-        case Status::OutOfRange: break;
-    }
-
-    m_Counts.m_Drawn += p_Label.m_HasDrawn && p_Label.m_Drawn.m_Fade > 0;
-}
-
-// A marked NPC that the game has put away stays, to be put back when it returns.
-void Chams::DropUnmarked(bool p_IsOn) {
-    const auto s_Gone = std::ranges::remove_if(Records(), [&](const Record& r) { return r.m_Type == 0 && !(r.m_IsHere && p_IsOn); });
-    m_RecordCount -= s_Gone.size();
+    return nullptr;
 }

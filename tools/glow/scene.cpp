@@ -484,6 +484,7 @@ namespace {
 
     // One picture: every NPC is in the near list, some with a part before the model, and with them two glows of the game's own.
     Model g_Own[2];
+    SVector3 g_ViewFrom = c_CameraPosition;
     void PutPicture() {
         static Shape s_Player { 1, 7, 2 };
         Draw();
@@ -505,7 +506,7 @@ namespace {
         PutList(0xF0, g_Instincts);
         At<Shape>(g_Lists.data(), 0x138) = s_Player;
         At<uint64_t>(g_Lists.data(), 0x148) = 1ull << 62 | 1; // in place
-        const float s_Camera[3] { c_CameraPosition.x, c_CameraPosition.y, c_CameraPosition.z };
+        const float s_Camera[3] { g_ViewFrom.x, g_ViewFrom.y, g_ViewFrom.z };
         std::memcpy(g_View.data() + 0x5F0, s_Camera, sizeof(s_Camera));
     }
     void DrawPicture() { PutPicture(); CallDraw(); }
@@ -636,7 +637,7 @@ namespace {
         // The far list, and a list that is kept in place.
         g_Far = { { 3, static_cast<int32_t>(g_Models[2].Index()), 4 } };
         DrawPicture();
-        Expect(g_Drawings.size() == 3 && g_Drawings[1].m_Near.size() == 97 && std::count(g_Drawings[1].m_Near.begin(), g_Drawings[1].m_Near.end(), g_Far[0]) == 1 && g_Drawings[1].m_Marks == 24 && AreNodesBack(), "the far list is in it too, an NPC in both takes one mark");
+        Expect(g_Drawings.size() == 3 && g_Drawings[1].m_Near.size() == 97 && std::count(g_Drawings[1].m_Near.begin(), g_Drawings[1].m_Near.end(), g_Far[0]) == 1 && g_Drawings[1].m_Far.empty() && g_Drawings[1].m_Marks == 24 && AreNodesBack(), "the far list is in it too, an NPC in both takes one mark");
         At<Shape>(g_Lists.data(), 0xD8) = g_Far[0];
         At<uint64_t>(g_Lists.data(), 0xE8) = 1ull << 62 | 1;
         CallDraw();
@@ -864,6 +865,12 @@ namespace {
         g_Allocations = 0;
         for (int i = 0; i < 100; ++i) CallDraw();
         Expect(g_Allocations == 0, "no memory is allocated for a crowd either");
+
+        g_ViewFrom = g_People[s_First + 69]->m_Npc.m_World.Trans;
+        DrawPicture();
+        Expect(CountSplit() == 62 && IsSplit(s_First + 69) && HasRoom(), "nearest to the camera of that view, wherever it is");
+        g_ViewFrom = c_CameraPosition;
+        DrawPicture();
 
         // What it costs, with next to nothing done in the drawings themselves.
         const auto TimeOf = [] {

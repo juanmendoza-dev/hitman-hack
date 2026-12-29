@@ -45,8 +45,4 @@ namespace Spin {
 
     // Render thread. Can leave both boxes unticked, when the hooks can't be turned on: read them again after it.
     void TickBox(Box p_Box, bool p_Ticked);
-
-    // Render thread, Misc tab. Each returns whether its box is ticked.
-    bool DrawCheckbox();
-    bool DrawLookDownCheckbox();
 }

@@ -320,3 +320,7 @@ clone on the PC. No license file yet.
 86. 2026-12-28: user had test build `c253da32` installed before the Agent 2 review. Rollback: copy `glow-builds\bb45e4c6\GlowProbe.dll` back. Next: the test of under 3 minutes in the notes.
 
 87. 2026-12-28: Agent 2 prompt for the split colour chams: `docs/handoff-prompts/agent-2-chams-split.md`, output `docs/reviews/chams-split.md`.
+
+88. 2026-12-28: Agent 2 reviewed the split build (`docs/reviews/chams-split.md`): OK to test, no Critical or High.
+
+89. 2026-12-28: user ran the game (log `docs/logs/2026-12-28-split-ZHMModLoader.log`). Only the old chams (Num +) ran, no Num - test, so the split is still untested. Their screenshot shows an NPC fully hidden behind a black planter drawn green, labelled `23 seen`: the ray rule was wrong there (the ray probably passes through the planter, a guess).

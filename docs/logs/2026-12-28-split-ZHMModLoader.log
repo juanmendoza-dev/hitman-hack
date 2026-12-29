@@ -1,0 +1,132 @@
+Could not locate address for function 'ZWorldInventory_DestroyItem'. This probably means that the game was updated and the SDK requires changes.
+Could not load requested module 'EOSSDK-Win64-Shipping.dll' for hook 'EOS_Platform_Create' (error: 126).
+Could not find address for hook 'EOS_Platform_Create'. This probably means that the game was updated and the SDK requires changes.
+No SMF deployment found for Retail folder '\\?\C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail' (expected at 'C:\Users\superCookie\AppData\Local\Simple Mod Framework\deployments\7e553e88066b1f75f8b13a21ada6317a').
+Attempting to load mod 'recorder'.
+Mod recorder successfully loaded.
+Attempting to load mod 'aimassist'.
+[Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+[Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+[Spin] hooks created (disabled) in 41.4 ms, AimAssist.dll pinned
+Mod aimassist successfully loaded.
+Attempting to load mod 'glowprobe'.
+Mod glowprobe successfully loaded.
+Could not find pattern in call to PatchCode. Game might have been updated.
+Could not patch SetUnhandledExceptionFilter. Crash reporting will not work.
+Raised the resource package limit to 255.
+[DirectXTKRenderer] Renderer ready (hwnd=0xf07f4).
+[ImGuiRenderer] Renderer ready (hwnd=0xf07f4).
+[Recorder] ready, off. Game build 6B128685, rays: ok. F5 start/stop, F6 visible, F7 hidden, F8 partly visible
+[AimAssist] head bone: HITMAN3.exe PE timestamp 0x6B128685, the build the bone offsets are for
+[AimAssist] stored gain: loaded, yaw -0.0429637 pitch -0.0429736 deg per unit at render FOV 25 deg, names eIAKBMLookHorizontal / eIAKBMLookVertical
+[AimAssist] stored u_ref: loaded, 12 for eIAKBMLookHorizontal
+[Recoil] hooks on: bullet direction, trigger, burst
+[AimAssist] key bindings (hold right mouse, tap End for panic): added
+[GlowProbe] ready, chams are off. Glow calls and colours: ok, second drawing: ok. Num + or F2 switches chams on and off, Num - or Delete steps through the tests
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] Chams are on. Green: seen, red: blocked
+[GlowProbe] CHAMS: wanted 84, applied 4 (seen 2, blocked 2), refused 0, not tested 36, no mark left 44, drawn 0, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 52 m: 106: not tested yet
+[GlowProbe] CHAMS: wanted 82, applied 40 (seen 28, blocked 12), refused 0, not tested 0, no mark left 42, drawn 30, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 49 m: 177: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 90, applied 40 (seen 20, blocked 20), refused 0, not tested 0, no mark left 50, drawn 29, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 34 m: 156: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 91, applied 40 (seen 17, blocked 23), refused 0, not tested 0, no mark left 51, drawn 26, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 36 m: 156: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] Chams are off
+[GlowProbe] Chams are off, nothing of ours is left on an NPC
+[GlowProbe] our colours of type 24 are gone
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] our colours of type 23 are gone
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] Chams are on. Green: seen, red: blocked
+[GlowProbe] CHAMS: wanted 88, applied 4 (seen 3, blocked 1), refused 0, not tested 36, no mark left 48, drawn 0, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 38 m: 156: not tested yet
+[GlowProbe] Chams are off
+[GlowProbe] Chams are off, nothing of ours is left on an NPC
+[GlowProbe] our colours of type 24 are gone
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] our colours of type 23 are gone
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] Chams are on. Green: seen, red: blocked
+[GlowProbe] CHAMS: wanted 88, applied 4 (seen 3, blocked 1), refused 0, not tested 36, no mark left 48, drawn 0, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 39 m: 156: not tested yet
+[GlowProbe] Chams are off
+[GlowProbe] Chams are off, nothing of ours is left on an NPC
+[GlowProbe] our colours of type 24 are gone
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] our colours of type 23 are gone
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] Chams are on. Green: seen, red: blocked
+[GlowProbe] CHAMS: wanted 88, applied 4 (seen 3, blocked 1), refused 0, not tested 36, no mark left 48, drawn 0, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 39 m: 156: not tested yet
+[GlowProbe] CHAMS: wanted 86, applied 40 (seen 19, blocked 21), refused 0, not tested 0, no mark left 46, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 42 m: 156: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 85, applied 40 (seen 22, blocked 18), refused 0, not tested 0, no mark left 45, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 50 m: 163: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 85, applied 40 (seen 18, blocked 22), refused 0, not tested 0, no mark left 45, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 49 m: 37: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 100, applied 40 (seen 20, blocked 20), refused 0, not tested 0, no mark left 60, drawn 25, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 86 m: 166: no mark left
+[GlowProbe] CHAMS: wanted 116, applied 40 (seen 21, blocked 19), refused 0, not tested 0, no mark left 76, drawn 25, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 82 m: 81: no mark left
+[GlowProbe] CHAMS: wanted 131, applied 40 (seen 26, blocked 14), refused 0, not tested 0, no mark left 91, drawn 4, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 32 m: 118: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 104, applied 40 (seen 22, blocked 18), refused 0, not tested 0, no mark left 64, drawn 12, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 83 m: 132: no mark left
+[GlowProbe] CHAMS: wanted 103, applied 40 (seen 14, blocked 26), refused 0, not tested 0, no mark left 63, drawn 25, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 98 m: 22: no mark left
+[GlowProbe] CHAMS: wanted 103, applied 40 (seen 19, blocked 21), refused 0, not tested 0, no mark left 63, drawn 25, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 97 m: 144: no mark left
+[GlowProbe] CHAMS: wanted 104, applied 40 (seen 18, blocked 22), refused 0, not tested 0, no mark left 64, drawn 25, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 97 m: 144: no mark left
+[GlowProbe] CHAMS: wanted 103, applied 40 (seen 19, blocked 21), refused 0, not tested 0, no mark left 63, drawn 25, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 98 m: 144: no mark left
+[GlowProbe] CHAMS: wanted 95, applied 40 (seen 9, blocked 31), refused 0, not tested 0, no mark left 55, drawn 23, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 33 m: 100: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 103, applied 40 (seen 16, blocked 24), refused 0, not tested 0, no mark left 63, drawn 6, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 4 m: 203: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 102, applied 40 (seen 10, blocked 30), refused 0, not tested 0, no mark left 62, drawn 3, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 20 m: 118: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 99, applied 40 (seen 18, blocked 22), refused 0, not tested 0, no mark left 59, drawn 3, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 19 m: 118: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 98, applied 40 (seen 18, blocked 22), refused 0, not tested 0, no mark left 58, drawn 3, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 19 m: 118: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 93, applied 40 (seen 19, blocked 21), refused 0, not tested 0, no mark left 53, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 16 m: 118: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 88, applied 40 (seen 21, blocked 19), refused 0, not tested 0, no mark left 48, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] CHAMS: wanted 88, applied 40 (seen 16, blocked 24), refused 0, not tested 0, no mark left 48, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 17 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 88, applied 40 (seen 16, blocked 24), refused 0, not tested 0, no mark left 48, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 17 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 88, applied 40 (seen 15, blocked 25), refused 0, not tested 0, no mark left 48, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 17 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 88, applied 40 (seen 15, blocked 25), refused 0, not tested 0, no mark left 48, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 17 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 88, applied 40 (seen 15, blocked 25), refused 0, not tested 0, no mark left 48, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 17 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 86, applied 40 (seen 1, blocked 39), refused 0, not tested 0, no mark left 46, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 14 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 87, applied 40 (seen 19, blocked 21), refused 0, not tested 0, no mark left 47, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 16 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 84, applied 40 (seen 17, blocked 23), refused 0, not tested 0, no mark left 44, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 14 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 87, applied 40 (seen 18, blocked 22), refused 0, not tested 0, no mark left 47, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] CHAMS: wanted 84, applied 40 (seen 1, blocked 39), refused 0, not tested 0, no mark left 44, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] CHAMS: wanted 85, applied 40 (seen 6, blocked 34), refused 0, not tested 0, no mark left 45, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 15 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 85, applied 40 (seen 7, blocked 33), refused 0, not tested 0, no mark left 45, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 15 m: 41: 24 blocked, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 85, applied 40 (seen 11, blocked 29), refused 0, not tested 0, no mark left 45, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 15 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 84, applied 40 (seen 13, blocked 27), refused 0, not tested 0, no mark left 44, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 15 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] CHAMS: wanted 84, applied 40 (seen 14, blocked 26), refused 0, not tested 0, no mark left 44, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 15 m: 41: 23 seen, marked. Renderer: type 23, fade 255, hidden no

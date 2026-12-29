@@ -32,6 +32,7 @@ namespace Menu {
         constexpr float c_WallNear = 0.42f; // towards the viewer
         constexpr float c_WallFar = 0.30f;
 
+        constexpr float c_RingRadius = 0.50f;
         constexpr float c_NeckHeight = 1.50f; // the head bends around it
         constexpr float c_FringePixels = 1.1f;
         // The glow is a small picture of the body, blurred, stretched over the panel.
@@ -386,7 +387,6 @@ namespace Menu {
         void DrawGround(ImDrawList& p_List, const View& p_View, float p_Em) {
             constexpr int c_Segments = 40;
             constexpr float c_ShadowRadius = 0.40f;
-            constexpr float c_RingRadius = 0.50f;
             const ImVec2 s_Uv = ImGui::GetFontTexUvWhitePixel();
             const auto s_At = [&](float p_Radius, int p_Step) {
                 const float s_Angle = 6.2831853f * static_cast<float>(p_Step) / c_Segments;
@@ -455,9 +455,16 @@ namespace Menu {
             }
         }
 
-        void DrawAimPoint(ImDrawList& p_List, const View& p_View, const FigureLook& p_Look, float p_Em) {
-            const ImVec2 s_Point = p_View.Project(p_View.Turn({ 0.f, 0.f, p_Look.m_AimHeight }));
-            const ImVec2 s_Center(std::floor(s_Point.x) + 0.5f, std::floor(s_Point.y) + 0.5f);
+        // Goes with the head when it bends.
+        ImVec2 AimPoint(const View& p_View, const FigureLook& p_Look) {
+            Vec3 p { 0.f, 0.f, p_Look.m_AimHeight };
+            Vec3 s_Unused {};
+            Bend(p, s_Unused, p_Look.m_HeadBend);
+            return p_View.Project(p_View.Turn(p));
+        }
+
+        void DrawAimPoint(ImDrawList& p_List, const ImVec2& p_Point, const FigureLook& p_Look, float p_Em) {
+            const ImVec2 s_Center(std::floor(p_Point.x) + 0.5f, std::floor(p_Point.y) + 0.5f);
             const float s_Radius = p_Em * 0.42f;
             const ImVec4& a = p_Look.m_Accent;
             const ImU32 s_Accent = ImGui::GetColorU32(ImVec4(a.x, a.y, a.z, p_Look.m_AimPoint));
@@ -468,7 +475,7 @@ namespace Menu {
         }
     }
 
-    void DrawFigure(const ImVec2& p_Min, const ImVec2& p_Max, float p_Em, float p_Yaw, const FigureLook& p_Look) {
+    FigurePoints DrawFigure(const ImVec2& p_Min, const ImVec2& p_Max, float p_Em, float p_Yaw, const FigureLook& p_Look) {
         ImDrawList& s_List = *ImGui::GetWindowDrawList();
         const View s_View(p_Min, p_Max, p_Yaw);
         const ImVec2 s_Foot = s_View.Project({ 0.f, 0.f, 0.f });
@@ -507,17 +514,45 @@ namespace Menu {
             DrawSkeleton(s_List, s_View, p_Look);
         }
 
+        const ImVec2 s_Head = s_View.Project({ 0.f, 0.f, c_BoxHeight });
+        const float s_Half = (s_Foot.y - s_Head.y) * c_BoxWidthRatio * 0.5f;
+
+        if (p_Look.m_BoxGhost > 0.f) {
+            s_List.AddRect(
+                ImVec2(std::floor(s_Foot.x - s_Half), std::floor(s_Head.y)),
+                ImVec2(std::floor(s_Foot.x + s_Half), std::floor(s_Foot.y)),
+                ImGui::GetColorU32(ImVec4(0.f, 0.f, 0.f, p_Look.m_BoxGhost))
+            );
+        }
+
         if (p_Look.m_Box > 0.f) {
-            const ImVec2 s_Head = s_View.Project({ 0.f, 0.f, c_BoxHeight });
-            const float s_Half = (s_Foot.y - s_Head.y) * c_BoxWidthRatio * 0.5f;
             s_List.AddRect(
                 ImVec2(std::floor(s_Foot.x - s_Half), std::floor(s_Head.y)),
                 ImVec2(std::floor(s_Foot.x + s_Half), std::floor(s_Foot.y)), Colour(p_Look.m_BoxColour, p_Look.m_Box)
             );
         }
 
+        const ImVec2 s_Aim = AimPoint(s_View, p_Look);
+
         if (p_Look.m_AimPoint > 0.f) {
-            DrawAimPoint(s_List, s_View, p_Look, p_Em);
+            DrawAimPoint(s_List, s_Aim, p_Look, p_Em);
         }
+
+        const auto s_Joint = [&](Joint p_Joint) {
+            const int16_t* p = c_Joints[p_Joint];
+            return s_View.Project(s_View.Turn({ p[0] * 0.001f, p[1] * 0.001f, p[2] * 0.001f }));
+        };
+        const auto s_FurtherRight = [](const ImVec2& a, const ImVec2& b) { return a.x > b.x ? a : b; };
+        const ImVec2 s_LeftHand = s_Joint(LeftHand);
+        const ImVec2 s_RightHand = s_Joint(RightHand);
+
+        return {
+            s_Aim,
+            s_LeftHand.x < s_RightHand.x ? s_LeftHand : s_RightHand,
+            s_FurtherRight(s_Joint(LeftForearm), s_Joint(RightForearm)),
+            s_FurtherRight(s_Joint(LeftCalf), s_Joint(RightCalf)),
+            ImVec2(std::floor(s_Foot.x + s_Half), std::floor(s_Head.y)),
+            s_View.Project({ -c_RingRadius * 0.707f, c_RingRadius * 0.707f, 0.f }),
+        };
     }
 }

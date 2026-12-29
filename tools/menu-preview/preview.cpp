@@ -2,7 +2,7 @@
 // against the SDK's ImGui build and fonts, with fake game data.
 //   menu_preview.exe [background image]                    the window
 //   menu_preview.exe --shots <folder> [names starting with] [background image]   a PNG of every tab and state
-//   menu_preview.exe --test [one part, see menu_test.cpp]  scripted clicks and drags, no window
+//   menu_preview.exe --test [one part, see menu_test.cpp] [4 for that layout]   scripted clicks and drags, no window
 #include <Windows.h>
 
 #include <chrono>
@@ -25,7 +25,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
-int RunMenuTests(std::string_view p_Only);
+int RunMenuTests(std::string_view p_Only, int p_Layout);
 
 namespace {
     constexpr const char* c_MenuWindow = "HITMAN HACKS###AimAssistWindow";
@@ -188,6 +188,25 @@ namespace {
             s_Shot.m_Bright = p_Bright;
             return s_Shot;
         };
+        const auto s_Body = [&](const char* p_Name, Tab p_Tab, bool p_Visuals, bool p_Bright = false) {
+            Shot s_Shot = s_Draft(p_Name, Menu::Layout::Body, p_Tab, 0, p_Bright);
+            s_Shot.m_Setup = [=](FakeGame& p_Game) {
+                Menu::Model& m = p_Game.m_Model;
+                m.m_Tab = p_Tab;
+                m.m_Aimbot = true;
+                m.m_Esp = m.m_Skeleton = m.m_Chams = m.m_Tracers = p_Visuals;
+            };
+            return s_Shot;
+        };
+        Shot s_AllBroken = s_Body("draft-4-problems", Tab::Aimbot, true);
+        s_AllBroken.m_Setup = [](FakeGame& p_Game) {
+            Menu::Model& m = p_Game.m_Model;
+            m.m_Tab = Tab::Aimbot;
+            m.m_Aimbot = m.m_Esp = m.m_Skeleton = m.m_Spin = m.m_LookDown = true;
+            p_Game.m_Problem = 1;
+            p_Game.m_Spin = 2;
+            p_Game.m_RecoilSliderBroken = p_Game.m_RecoilModesBroken = true;
+        };
         Shot s_Gear = s_Draft("draft-2-gear", Menu::Layout::Gears, Tab::Aimbot);
         s_Gear.m_Mouse = ImVec2(24.6f, 13.f);
         s_Gear.m_Click = true;
@@ -203,6 +222,11 @@ namespace {
             s_Draft("draft-3-targeting", Menu::Layout::Pills, Tab::Aimbot),
             s_Draft("draft-3-chams", Menu::Layout::Pills, Tab::Esp, 2),
             s_Draft("draft-3-boxes", Menu::Layout::Pills, Tab::Esp, 0),
+            s_Body("draft-4-main", Tab::Aimbot, true),
+            s_Body("draft-4-calm", Tab::Aimbot, false),
+            s_Body("draft-4-menu", Tab::Misc, true),
+            s_Body("draft-4-bright", Tab::Aimbot, true, true),
+            s_AllBroken,
             { "aimbot", 2560, 1080, s_Tab(Tab::Aimbot, true) },
             { "esp", 2560, 1080, s_Tab(Tab::Esp, true) },
             { "misc", 2560, 1080, s_Tab(Tab::Misc, true) },
@@ -390,7 +414,7 @@ namespace {
         }
 
         int s_Layout = static_cast<int>(p_State.m_Layout);
-        StateCombo("Layout", s_Layout, { "1: two columns", "2: one page, gears", "3: compact, pills" });
+        StateCombo("Layout", s_Layout, { "1: two columns", "2: one page, gears", "3: compact, pills", "4: the figure in the middle" });
         p_State.m_Layout = static_cast<Menu::Layout>(s_Layout);
         ImGui::Checkbox("Background", &p_Settings.m_ShowBackground);
         ImGui::SameLine();
@@ -500,7 +524,8 @@ int wmain(int argc, wchar_t** argv) {
     const auto s_Arg = [&](int p_Index) { return p_Index < argc ? std::wstring(argv[p_Index]) : std::wstring(); };
 
     if (s_Arg(1) == L"--test") {
-        return RunMenuTests(std::filesystem::path(s_Arg(2)).string());
+        const std::wstring s_Layout = s_Arg(3);
+        return RunMenuTests(std::filesystem::path(s_Arg(2)).string(), s_Layout == L"4" ? 3 : 0);
     }
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

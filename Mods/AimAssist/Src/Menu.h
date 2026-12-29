@@ -131,6 +131,7 @@ namespace Menu {
         Columns, // every setting of a page in two columns
         Gears, // the main settings on one page, the rest behind gears
         Pills, // one short column at a time
+        Body, // the figure in the middle, every group of settings tied to the part it changes
     };
 
     // The parts of the figure that fade in and out.

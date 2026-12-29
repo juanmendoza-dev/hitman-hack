@@ -24,6 +24,7 @@ namespace {
     int g_Failures = 0;
     int g_Checks = 0;
     int g_Allocations = 0;
+    Menu::Layout g_Layout = Menu::Layout::Columns;
 
 #define CHECK(condition, ...)                                 \
     do {                                                      \
@@ -54,6 +55,7 @@ namespace {
             s_IO.DisplaySize = ImVec2(p_Width, p_Height);
             s_IO.DeltaTime = 1.f / 60.f;
             s_IO.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+            m_State.m_Layout = g_Layout;
             m_Game.m_Model.m_Fonts = SetupSdkFonts();
             SetupSdkStyle();
         }
@@ -141,7 +143,7 @@ namespace {
         }
 
         ImRect TabItem(const char* p_Label) {
-            return m_Items[ImHashStr(p_Label, 0, Root()->ID)];
+            return m_Items[ImHashStr(p_Label, 0, g_Layout == Menu::Layout::Body ? Child()->ID : Root()->ID)];
         }
 
         static ImGuiWindow* Root() { return ImGui::FindWindowByName("###AimAssistWindow"); }
@@ -353,7 +355,7 @@ namespace {
     void TestEspTab() {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
-        m.m_Esp = m.m_Skeleton = true;
+        m.m_Esp = m.m_Skeleton = m.m_Chams = true;
         s.Show(Tab::Esp);
         TestToggle(s, Control::Esp, "ESP", m.m_Esp);
         TestToggle(s, Control::Tracers, "Tracers", m.m_Tracers);
@@ -364,6 +366,15 @@ namespace {
 
         TestColour(s, Control::BoxColour, "Box colour", m.m_BoxColour);
         TestColour(s, Control::SkeletonColour, "Colour##skeleton", m.m_SkeletonColour);
+
+        TestToggle(s, Control::Chams, "Chams", m.m_Chams);
+        TestColour(s, Control::ChamsSeen, "Colour seen", m.m_ChamsSeen);
+        TestColour(s, Control::ChamsHidden, "Colour hidden", m.m_ChamsHidden);
+        const ImVec2 s_Seen = Center(s.ItemInId("Colour seen", "##ColorButton"));
+        m.m_Chams = false;
+        TestGreyed(s, s_Seen, "chams colour");
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "greyed chams colour opened its picker");
+        m.m_Chams = true;
 
         const ImVec2 s_Tracers = Center(s.Item("Tracers"));
         const ImVec2 s_Range = Center(s.Item("Range##skeleton", true));
@@ -377,15 +388,30 @@ namespace {
         TestGreyed(s, s_Range, "skeleton range under ESP off");
     }
 
-    void TestMiscTab() {
+    void TestAntiAim() {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
         m.m_Spin = m.m_LookDown = true;
-        s.Show(Tab::Misc);
+        s.Show(g_Layout == Menu::Layout::Body ? Tab::Aimbot : Tab::Misc);
         TestToggle(s, Control::Spin, "Spin", m.m_Spin);
         TestToggle(s, Control::LookDown, "Look down", m.m_LookDown);
         TestSlider(s, Control::SpinSpeed, "Spin speed", m.m_SpinSpeed);
         TestSlider(s, Control::LookDownAngle, "Look-down angle", m.m_LookDownAngle);
+
+        const ImVec2 s_Spin = Center(s.Item("Spin"));
+        m.m_Spin = false;
+        s.m_Game.m_Spin = 4;
+        TestGreyed(s, s_Spin, "spin on the wrong build");
+        s.m_Game.m_Spin = 3;
+        s.Frame(2);
+        s.Click(s_Spin);
+        CHECK(m.m_Spin, "a failed hook can be tried again");
+    }
+
+    void TestMiscTab() {
+        Session s;
+        Menu::Model& m = s.m_Game.m_Model;
+        s.Show(Tab::Misc);
         TestSlider(s, Control::Opacity, "Window opacity", m.m_Opacity);
 
         TestColour(s, Control::Accent, "Accent colour", m.m_Accent);
@@ -417,28 +443,21 @@ namespace {
         m.m_Opacity.m_Value = 0.6f;
         s.Click(Center(s.Item("Reset UI settings")));
         CHECK(m.m_Opacity.m_Value == 0.95f && !m.m_Tracers, "reset ui");
-
-        const ImVec2 s_Spin = Center(s.Item("Spin"));
-        m.m_Spin = false;
-        s.m_Game.m_Spin = 4;
-        TestGreyed(s, s_Spin, "spin on the wrong build");
-        s.m_Game.m_Spin = 3;
-        s.Frame(2);
-        s.Click(s_Spin);
-        CHECK(m.m_Spin, "a failed hook can be tried again");
     }
 
     void TestTabsAndKeyboard() {
         Session s;
         s.Show(Tab::Aimbot);
-        const ImVec2 s_Esp = Center(s.TabItem("Visuals"));
-        s.Click(s_Esp);
-        CHECK(s.m_Game.m_Model.m_Tab == Tab::Esp && s.m_Seen == Bit(Control::Tab), "tab click");
+        const bool s_Body = g_Layout == Menu::Layout::Body;
+        const ImVec2 s_Other = Center(s.TabItem(s_Body ? "Menu" : "Visuals"));
+        s.Click(s_Other);
+        CHECK(s.m_Game.m_Model.m_Tab == (s_Body ? Tab::Misc : Tab::Esp) && s.m_Seen == Bit(Control::Tab), "tab click");
         s.m_Seen = 0;
-        s.Click(s_Esp);
+        s.Click(s_Other);
         CHECK(s.m_Seen == 0, "the open tab again is no change");
 
         // Closed and opened again: starts its fade over, with the switches already where they belong.
+        s.m_Game.m_Model.m_Tab = Tab::Esp;
         s.m_Game.m_Model.m_Esp = true;
         s.Frame(30);
         CHECK(s.m_State.m_Open == 1.f, "fade finished");
@@ -466,7 +485,8 @@ namespace {
         s.Show(Tab::Aimbot);
         s.MoveMouse(ImVec2(5.f, 5.f));
 
-        for (int i = 0; i < 4; ++i) {
+        // The Body layout has no sidebar, only the figure comes first.
+        for (int i = 0; i < (g_Layout == Menu::Layout::Body ? 1 : 4); ++i) {
             s.Key(ImGuiKey_Tab);
         }
 
@@ -598,7 +618,8 @@ namespace {
     }
 }
 
-int RunMenuTests(std::string_view p_Only) {
+int RunMenuTests(std::string_view p_Only, int p_Layout) {
+    g_Layout = static_cast<Menu::Layout>(p_Layout);
     ImGui::SetAllocatorFunctions(
         [](size_t p_Size, void*) {
             ++g_Allocations;
@@ -610,7 +631,7 @@ int RunMenuTests(std::string_view p_Only) {
     constexpr std::pair<std::string_view, void (*)()> c_Tests[] = {
         { "layout", TestLayout }, { "position", TestPosition }, { "allocations", TestAllocations },
         { "accent", TestAccentLimit }, { "tabs", TestTabsAndKeyboard }, { "tabkey", TestTabKey },
-        { "aimbot", TestAimbotTab }, { "esp", TestEspTab }, { "misc", TestMiscTab },
+        { "aimbot", TestAimbotTab }, { "esp", TestEspTab }, { "misc", TestMiscTab }, { "antiaim", TestAntiAim },
     };
 
     for (const auto& [s_Name, s_Test] : c_Tests) {

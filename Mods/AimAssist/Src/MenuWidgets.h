@@ -43,6 +43,12 @@ namespace Menu {
         bool m_Pane = true; // a rounded dark strip behind it
         float m_Indent = 0.f; // of the label, for a button in front of it
 
+        // Plain rows, when above 0: nothing around the row, the tick or colour in a slot this wide in front of the label,
+        // and a slider as a line under its text.
+        float m_Slot = 0.f;
+
+        bool Plain() const { return m_Slot > 0.f; }
+        float LabelX() const { return Left() + m_Indent + m_Slot; }
         float Left() const { return m_Pos.x + m_Padding; }
         float Right() const { return m_Pos.x + m_Width - m_Padding; }
         float ControlX() const { return Left() + m_Control; }
@@ -83,6 +89,11 @@ namespace Menu {
         bool IconButton(const ImVec2& p_Pos, float p_Size, const char* p_Id, const char* p_Icon, bool p_On, ControlAnim& p_Anim) const;
         // A rounded tab as wide as its text; p_Width gets that width.
         bool Pill(
+            const ImVec2& p_Pos, float p_Height, const char* p_Label, bool p_Selected, ControlAnim& p_Anim, float& p_Width
+        ) const;
+
+        // A page's name as plain text, underlined when open; p_Width gets its width.
+        bool TextTab(
             const ImVec2& p_Pos, float p_Height, const char* p_Label, bool p_Selected, ControlAnim& p_Anim, float& p_Width
         ) const;
 

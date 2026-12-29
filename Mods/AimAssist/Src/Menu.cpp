@@ -32,6 +32,14 @@ namespace Menu {
         constexpr float c_LabelWidth = 8.6f;
         constexpr float c_ValueWidth = 4.9f;
         constexpr float c_SlideDistance = 0.5f;
+        constexpr float c_HeadingSize = 1.25f; // of a group in the Body layout
+        constexpr float c_LeaderDot = 0.3f;
+
+        // The Body layout: suit cloth on both sides, a photo studio's grey behind the figure. On a middle grey a dark suit,
+        // white lines and any chams colour all show.
+        constexpr ImVec4 c_Cloth(0.169f, 0.188f, 0.220f, 1.f);
+        constexpr ImVec4 c_StudioTop(0.655f, 0.675f, 0.700f, 1.f);
+        constexpr ImVec4 c_StudioBottom(0.505f, 0.527f, 0.555f, 1.f);
 
         // Per layout.
         struct Measures {
@@ -43,12 +51,14 @@ namespace Menu {
             float m_RowHeight;
             float m_RowGap;
             bool m_Sidebar;
+            float m_Slot = 0.f; // plain rows, see Row
         };
 
         constexpr Measures c_Measures[] = {
             { 68.f, 31.f, 16.5f, 0.7f, 0.9f, c_RowHeight, 0.32f, true },
             { 62.f, 31.5f, 16.5f, 0.7f, 2.4f, c_RowHeight, 0.f, false },
             { 47.f, 25.6f, 15.f, 0.f, 0.f, 2.4f, 0.36f, true },
+            { 59.f, 38.6f, 19.f, 0.f, 0.f, 1.6f, 0.15f, false, 1.75f },
         };
 
         constexpr float c_QuietAlpha = 0.66f; // white text that steps back
@@ -132,6 +142,25 @@ namespace Menu {
             void DrawFooter(const ImVec2& p_Min, const ImVec2& p_Max);
             void DrawFigurePanel(const ImVec2& p_Min, const ImVec2& p_Max);
 
+            // The figure's own button and everything it shows.
+            FigureLook UpdateFigure(const ImVec2& p_Min, const ImVec2& p_Max);
+
+            // One group of the Body layout, from its heading to its last row.
+            struct Group {
+                float m_Left; // of the heading, with its tick
+                float m_Right;
+                float m_Y;
+                float m_Bottom;
+                bool m_On;
+            };
+
+            void DrawBody(const ImVec2& p_Min, const ImVec2& p_Max);
+            Group BodyHeading(const char* p_Text); // a heading without a switch
+            // p_Switch draws the group's switch as its heading, p_Rows the rest.
+            template<typename Switch, typename Rows>
+            Group BodyGroup(bool p_On, const Switch& p_Switch, const Rows& p_Rows);
+            void DrawLeader(const Group& p_Group, float p_EdgeX, const ImVec2& p_Target, bool p_Dot);
+
             void DrawColumns();
             void DrawGears();
             void DrawPills();
@@ -174,6 +203,14 @@ namespace Menu {
             }
 
             Row MakeRow() const {
+                if (m_Size.m_Slot > 0.f) {
+                    Row s_Plain { ImVec2(m_X, m_Y), m_Width, std::floor(m_Em * m_Size.m_RowHeight) };
+                    s_Plain.m_Pane = false;
+                    s_Plain.m_Slot = m_Em * m_Size.m_Slot;
+                    s_Plain.m_Control = s_Plain.m_Slot;
+                    return s_Plain;
+                }
+
                 const bool s_Pane = m_Size.m_RowGap > 0.f && !m_InPopup;
                 return {
                     ImVec2(m_X, m_Y), m_Width, std::round(m_Em * m_Size.m_RowHeight), s_Pane ? m_Em * c_RowPadding : 0.f,
@@ -190,7 +227,19 @@ namespace Menu {
             }
 
             void Toggle(Control p_Control, const char* p_Label, bool& p_Value, const char* p_Tooltip) {
+                const bool s_Heading = std::exchange(m_Heading, false);
+
+                if (s_Heading) {
+                    ImGui::PushFont(m_Painter.m_Fonts.m_Medium, ImGui::GetStyle().FontSizeBase * c_HeadingSize);
+                    m_HeadingWidth = ImGui::CalcTextSize(p_Label, nullptr, true).x;
+                }
+
                 Report(p_Control, m_Painter.Toggle(NextRow(), p_Label, p_Value, Anim(p_Control)));
+
+                if (s_Heading) {
+                    ImGui::PopFont();
+                }
+
                 Tooltip(p_Tooltip);
             }
 
@@ -217,10 +266,12 @@ namespace Menu {
             // What is wrong with the row above.
             void Note(const char* p_Text) {
                 if (*p_Text) {
-                    const float s_X = MakeRow().Left();
+                    const float s_X = MakeRow().LabelX();
+                    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * (m_Size.m_Slot > 0.f ? 0.86f : 1.f));
                     m_Y += m_Painter.Note(
                         ImVec2(s_X, m_Y), m_X + m_Width - s_X, ImGui::GetColorU32(c_Amber), p_Text
                     ) + m_Em * 0.45f;
+                    ImGui::PopFont();
                     m_Bottom = std::max(m_Bottom, m_Y);
                 }
             }
@@ -228,7 +279,7 @@ namespace Menu {
             void KeyRow(const char* p_Key, const char* p_Text) {
                 const Row s_Row = NextRow();
                 m_Painter.RowPane(s_Row, 0.f);
-                m_Painter.Label(ImVec2(s_Row.Left(), s_Row.m_Pos.y), s_Row.m_Height, Painter::White(c_LabelAlpha), p_Text);
+                m_Painter.Label(ImVec2(s_Row.LabelX(), s_Row.m_Pos.y), s_Row.m_Height, Painter::White(c_LabelAlpha), p_Text);
                 m_Painter.Key(s_Row, s_Row.Right(), p_Key);
             }
 
@@ -246,9 +297,16 @@ namespace Menu {
             float m_Bottom = 0.f; // of the longest column
             float m_Indent = 0.f; // of the next row
             bool m_InPopup = false;
+            bool m_Heading = false; // the next switch is a group's heading
+            float m_HeadingWidth = 0.f; // of its text
         };
 
         void Frame::Draw(const ImVec2& p_Min, const ImVec2& p_Max) {
+            if (m_State.m_Layout == Layout::Body) {
+                DrawBody(p_Min, p_Max);
+                return;
+            }
+
             ImDrawList* s_List = ImGui::GetWindowDrawList();
             const float s_Rounding = ImGui::GetStyle().WindowRounding;
             const float s_Opacity = m_Model.m_Opacity.m_Value;
@@ -490,16 +548,12 @@ namespace Menu {
             s_List->PopClipRect();
         }
 
-        // The turning figure in its brackets. It wears what the visuals do; dragging turns it by hand.
-        void Frame::DrawFigurePanel(const ImVec2& p_Min, const ImVec2& p_Max) {
-            ImDrawList* s_List = ImGui::GetWindowDrawList();
+        FigureLook Frame::UpdateFigure(const ImVec2& p_Min, const ImVec2& p_Max) {
             Model& m = m_Model;
             const float s_Step = m_Painter.m_Step;
-            const ImVec2 s_FrameMin(std::round(p_Min.x + m_Em * 1.3f), std::round(p_Min.y + m_Em * 2.6f));
-            const ImVec2 s_FrameMax(std::round(p_Max.x - m_Em * 1.3f), std::round(p_Max.y - m_Em * 2.6f));
 
-            ImGui::SetCursorScreenPos(s_FrameMin);
-            ImGui::InvisibleButton("##figure", ImVec2(s_FrameMax.x - s_FrameMin.x, s_FrameMax.y - s_FrameMin.y));
+            ImGui::SetCursorScreenPos(p_Min);
+            ImGui::InvisibleButton("##figure", ImVec2(p_Max.x - p_Min.x, p_Max.y - p_Min.y));
 
             if (ImGui::IsItemActive()) {
                 m_State.m_Yaw += ImGui::GetIO().MouseDelta.x * c_TurnPerPixel;
@@ -532,9 +586,19 @@ namespace Menu {
             s_Look.m_SkeletonColour = m.m_SkeletonColour;
             s_Look.m_SkeletonThickness = static_cast<float>(m.m_SkeletonThickness.m_Value);
             s_Look.m_HeadBend = s_Show(Shown::HeadBend, m.m_LookDown) * m.m_LookDownAngle.m_Value * c_Pi / 180.f;
-            s_Look.m_AimPoint = s_Show(Shown::AimPoint, m.m_Aimbot && m.m_Tab == Tab::Aimbot);
+            s_Look.m_AimPoint = s_Show(Shown::AimPoint, m.m_Aimbot && (m.m_Tab == Tab::Aimbot || (m_State.m_Layout == Layout::Body && m.m_Tab != Tab::Misc)));
             s_Look.m_AimHeight = m.m_HeadBone ? c_HeadBoneHeight + m.m_BoneOffset.m_Value : m.m_HeadHeight.m_Value;
             s_Look.m_Accent = m_Painter.m_Theme.m_Accent;
+
+            return s_Look;
+        }
+
+        // The turning figure in its brackets. It wears what the visuals do; dragging turns it by hand.
+        void Frame::DrawFigurePanel(const ImVec2& p_Min, const ImVec2& p_Max) {
+            ImDrawList* s_List = ImGui::GetWindowDrawList();
+            const ImVec2 s_FrameMin(std::round(p_Min.x + m_Em * 1.3f), std::round(p_Min.y + m_Em * 2.6f));
+            const ImVec2 s_FrameMax(std::round(p_Max.x - m_Em * 1.3f), std::round(p_Max.y - m_Em * 2.6f));
+            const FigureLook s_Look = UpdateFigure(s_FrameMin, s_FrameMax);
 
             // Light behind the figure, so a dark suit stands out from the dark glass.
             constexpr int c_Segments = 32;
@@ -587,6 +651,203 @@ namespace Menu {
             s_Caption("Preview", p_Min.y, s_FrameMin.y - p_Min.y, 0.95f);
             ImGui::PopFont();
             s_Caption("drag to turn", s_FrameMax.y, p_Max.y - s_FrameMax.y, c_QuietAlpha);
+        }
+
+        // ---- The Body layout ----
+
+        Frame::Group Frame::BodyHeading(const char* p_Text) {
+            m_Y += m_Y > m_Origin.y ? std::round(m_Em * 0.55f) : 0.f;
+            const Row s_Row = NextRow();
+            ImGui::PushFont(m_Painter.m_Fonts.m_Medium, ImGui::GetStyle().FontSizeBase * c_HeadingSize);
+            m_Painter.Label(ImVec2(s_Row.LabelX(), s_Row.m_Pos.y), s_Row.m_Height, Painter::White(1.f), p_Text);
+            const float s_TextEnd = s_Row.LabelX() + ImGui::CalcTextSize(p_Text).x;
+            ImGui::PopFont();
+
+            return { s_Row.LabelX(), s_TextEnd, s_Row.m_Pos.y + s_Row.m_Height * 0.5f, 0.f, true };
+        }
+
+        template<typename Switch, typename Rows>
+        Frame::Group Frame::BodyGroup(bool p_On, const Switch& p_Switch, const Rows& p_Rows) {
+            m_Y += m_Y > m_Origin.y ? std::round(m_Em * 0.55f) : 0.f;
+            const Row s_Row = MakeRow();
+            m_Heading = true;
+            p_Switch();
+            p_Rows();
+
+            return { s_Row.Left(), s_Row.LabelX() + m_HeadingWidth, s_Row.m_Pos.y + s_Row.m_Height * 0.5f, m_Y, p_On };
+        }
+
+        // From a heading to the part of the figure its settings change. Follows the part as the figure turns, and stands out
+        // while the mouse is on the group.
+        void Frame::DrawLeader(const Group& p_Group, float p_EdgeX, const ImVec2& p_Target, bool p_Dot) {
+            ImDrawList* s_List = ImGui::GetWindowDrawList();
+            const bool s_FromLeft = m_X < p_EdgeX;
+            const bool s_Hovered = ImGui::IsMouseHoveringRect(
+                ImVec2(m_X, p_Group.m_Y - m_Em), ImVec2(m_X + m_Width, p_Group.m_Bottom), false
+            );
+            const float s_Side = s_FromLeft ? 1.f : -1.f;
+            const float s_Y = std::floor(p_Group.m_Y) + 0.5f;
+            const float s_Thickness = std::max(1.f, std::round(m_Em * (s_Hovered ? 0.13f : 0.07f)));
+            const float s_Radius = std::round(m_Em * (p_Dot ? c_LeaderDot : 0.52f));
+            const ImVec2 s_Start(s_FromLeft ? p_Group.m_Right + m_Em * 0.7f : p_Group.m_Left - m_Em * 0.45f, s_Y);
+            const ImVec2 s_Edge(p_EdgeX, s_Y);
+            const ImVec2 s_Bend(p_EdgeX + s_Side * m_Em * 1.1f, s_Y);
+            const ImVec2 s_Way(p_Target.x - s_Bend.x, p_Target.y - s_Bend.y);
+            const float s_Length = std::max(std::sqrt(s_Way.x * s_Way.x + s_Way.y * s_Way.y), 1.f);
+            const float s_Reach = std::max(s_Length - s_Radius, 0.f) / s_Length;
+            const ImU32 s_Ink = ImGui::GetColorU32(ImVec4(c_Cloth.x, c_Cloth.y, c_Cloth.z, s_Hovered ? 1.f : 0.75f));
+
+            s_List->AddLine(s_Start, s_Edge, Painter::White(s_Hovered ? 0.7f : 0.28f), s_Thickness);
+            const ImVec2 s_Path[] = { s_Edge, s_Bend, ImVec2(s_Bend.x + s_Way.x * s_Reach, s_Bend.y + s_Way.y * s_Reach) };
+            s_List->AddPolyline(s_Path, 3, s_Ink, 0, s_Thickness);
+
+            if (p_Dot) {
+                s_List->AddCircleFilled(p_Target, s_Radius, p_Group.m_On ? m_Painter.Accent(1.f) : Painter::White(0.35f));
+                s_List->AddCircle(p_Target, s_Radius, Painter::White(0.95f), 0, std::max(1.f, m_Em * 0.09f));
+            }
+        }
+
+        void Frame::DrawBody(const ImVec2& p_Min, const ImVec2& p_Max) {
+            constexpr float c_Side = 1.3f; // empty, on both sides of a column
+            constexpr float c_Top = 0.9f;
+            constexpr float c_Bottom = 2.7f;
+
+            // One child for everything, so the keyboard goes through it in order.
+            ImGui::SetCursorScreenPos(p_Min);
+            ImGui::BeginChild(
+                "##tab", ImVec2(p_Max.x - p_Min.x, p_Max.y - p_Min.y), ImGuiChildFlags_NavFlattened, ImGuiWindowFlags_NoBackground
+            );
+
+            ImDrawList* s_List = ImGui::GetWindowDrawList();
+            const float s_Studio = std::round(m_Em * m_Size.m_Figure);
+            const float s_StudioLeft = std::round((p_Min.x + p_Max.x - s_Studio) * 0.5f);
+            const float s_StudioRight = s_StudioLeft + s_Studio;
+            const float s_Rounding = ImGui::GetStyle().WindowRounding;
+            const float s_Opacity = m_Model.m_Opacity.m_Value;
+            const auto s_Fill = [&](const ImVec4& p_Color) {
+                return ImGui::GetColorU32(ImVec4(p_Color.x, p_Color.y, p_Color.z, s_Opacity));
+            };
+            s_List->AddRectFilled(p_Min, ImVec2(s_StudioLeft, p_Max.y), s_Fill(c_Cloth), s_Rounding, ImDrawFlags_RoundCornersLeft);
+            s_List->AddRectFilled(ImVec2(s_StudioRight, p_Min.y), p_Max, s_Fill(c_Cloth), s_Rounding, ImDrawFlags_RoundCornersRight);
+            s_List->AddRectFilledMultiColor(
+                ImVec2(s_StudioLeft, p_Min.y), ImVec2(s_StudioRight, p_Max.y), s_Fill(c_StudioTop), s_Fill(c_StudioTop),
+                s_Fill(c_StudioBottom), s_Fill(c_StudioBottom)
+            );
+
+            const ImVec2 s_FigureMin(s_StudioLeft, p_Min.y + m_Em * 0.8f);
+            const ImVec2 s_FigureMax(s_StudioRight, p_Max.y - m_Em * 0.8f);
+            FigureLook s_Look = UpdateFigure(s_FigureMin, s_FigureMax);
+            s_Look.m_BoxGhost = m_Model.m_Tab == Tab::Misc ? 0.f : 0.22f * (1.f - s_Look.m_Box);
+            Tooltip("Drag to turn.");
+            const FigurePoints s_Points = DrawFigure(s_FigureMin, s_FigureMax, m_Em, m_State.m_Yaw, s_Look);
+
+            const float s_Side = std::round(m_Em * c_Side);
+            const float s_Width = s_StudioLeft - p_Min.x - s_Side * 2.f;
+            const float s_Second = s_StudioRight + s_Side;
+            const bool s_MenuPage = m_Model.m_Tab == Tab::Misc;
+            m_Origin = ImVec2(p_Min.x + s_Side, std::round(p_Min.y + m_Em * c_Top) - ImGui::GetScrollY());
+            m_Bottom = m_Origin.y;
+
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * std::max(Ease(m_State.m_Content), c_MinAlpha));
+            BeginColumn(m_Origin.x, s_Width);
+
+            if (s_MenuPage) {
+                BodyHeading("Appearance");
+                AppearanceRows();
+                BeginColumn(s_Second, s_Width);
+                BodyHeading("Keys");
+                KeyRows();
+                BuildText();
+            }
+            else {
+                const Group s_Aimbot = BodyGroup(m_Model.m_Aimbot, [&] { AimbotToggle(); }, [&] {
+                    TargetRows();
+                    MovementRows();
+                    SwitchingRows();
+                    HeadRows();
+                });
+                Group s_Weapon = BodyHeading("Weapon");
+                WeaponRows();
+                s_Weapon.m_Bottom = m_Y;
+
+                // What keeps the aimbot from working, at a fixed place: it comes and goes, and the rows stay where they are.
+                if (*m_Model.m_Problem) {
+                    char s_Text[256];
+                    snprintf(
+                        s_Text, sizeof(s_Text), "%s%s%s", m_Model.m_Problem, *m_Model.m_ProblemDetail ? "\n" : "",
+                        m_Model.m_ProblemDetail
+                    );
+                    const float s_X = MakeRow().LabelX();
+                    const float s_TextWidth = m_X + m_Width - s_X;
+                    const ImU32 s_Amber = ImGui::GetColorU32(c_Amber);
+                    ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.86f);
+                    const float s_Height = ImGui::CalcTextSize(s_Text, nullptr, false, s_TextWidth).y;
+                    const float s_Y = p_Max.y - m_Em * c_Bottom - s_Height;
+                    m_Painter.Label(ImVec2(m_X, s_Y), ImGui::GetFontSize(), s_Amber, c_WarningIcon);
+                    m_Painter.Note(ImVec2(s_X, s_Y), s_TextWidth, s_Amber, s_Text);
+                    ImGui::PopFont();
+                    m_Bottom = std::max(m_Bottom, m_Y + s_Height);
+                }
+
+                DrawLeader(s_Aimbot, s_StudioLeft, s_Points.m_Aim, !m_Model.m_Aimbot);
+                DrawLeader(s_Weapon, s_StudioLeft, s_Points.m_Hand, true);
+
+                BeginColumn(s_Second, s_Width);
+                const Group s_Esp = BodyGroup(m_Model.m_Esp, [&] { EspToggle(); }, [&] {
+                    TracerRow();
+                    BoxRows();
+                });
+                const Group s_Skeleton = BodyGroup(
+                    m_Model.m_Esp && m_Model.m_Skeleton, [&] { SkeletonToggle(); }, [&] { SkeletonRows(); }
+                );
+                const Group s_Chams = BodyGroup(m_Model.m_Chams, [&] { ChamsToggle(); }, [&] { ChamsRows(); });
+                Group s_AntiAim = BodyHeading("Anti-aim");
+                SpinToggle();
+                SpinRows();
+                LookDownToggle();
+                LookDownRows();
+                s_AntiAim.m_Bottom = m_Y;
+                s_AntiAim.m_On = m_Model.m_Spin || m_Model.m_LookDown;
+                DrawLeader(s_Esp, s_StudioRight, s_Points.m_BoxCorner, true);
+                DrawLeader(s_Skeleton, s_StudioRight, s_Points.m_Elbow, true);
+                DrawLeader(s_Chams, s_StudioRight, s_Points.m_Knee, true);
+                DrawLeader(s_AntiAim, s_StudioRight, s_Points.m_Ring, true);
+            }
+
+            ImGui::PopStyleVar();
+
+            // Below the columns: the two pages at the left, the frame rate and the panic key at the right.
+            constexpr const char* c_Hint = "Stop aimbot";
+            constexpr std::pair<const char*, Tab> c_Pages[] = { { "Hacks", Tab::Aimbot }, { "Menu", Tab::Misc } };
+            const float s_BarHeight = std::round(m_Em * (c_Bottom - 0.5f));
+            const float s_BarY = std::round(p_Max.y - m_Em * 0.25f - s_BarHeight);
+            float s_X = p_Min.x + s_Side;
+
+            for (int i = 0; i < 2; ++i) {
+                const bool s_Open = s_MenuPage == (c_Pages[i].second == Tab::Misc);
+                float s_TabWidth;
+
+                if (m_Painter.TextTab(
+                        ImVec2(s_X, s_BarY), s_BarHeight, c_Pages[i].first, s_Open, m_State.m_Sections[i], s_TabWidth
+                    ) &&
+                    !s_Open) {
+                    m_Model.m_Tab = c_Pages[i].second;
+                    m_Model.MarkChanged(Control::Tab);
+                    m_State.m_Content = 0.f;
+                }
+
+                s_X += s_TabWidth + m_Em * 1.3f;
+            }
+
+            const float s_HintX = s_Second + s_Width - ImGui::CalcTextSize(c_Hint).x;
+            m_Painter.Label(ImVec2(s_Second, s_BarY), s_BarHeight, Painter::White(c_QuietAlpha), m_Model.m_Fps);
+            m_Painter.Label(ImVec2(s_HintX, s_BarY), s_BarHeight, Painter::White(c_QuietAlpha), c_Hint);
+            m_Painter.Key(Row { ImVec2(s_Second, s_BarY), s_Width, s_BarHeight }, s_HintX - m_Em * 0.5f, "End");
+
+            // For the scroll range.
+            ImGui::SetCursorScreenPos(ImVec2(p_Min.x, m_Bottom + m_Em * c_Bottom));
+            ImGui::Dummy(ImVec2(0.f, 0.f));
+            ImGui::EndChild();
         }
 
         // ---- The layouts ----
@@ -952,7 +1213,7 @@ namespace Menu {
             Report(Control::Accent, m_Painter.Colour(s_Accent, "Accent colour", m_Model.m_Accent, false));
             Tooltip("Marks what is on. Very light or dark colours are toned so the switches stay readable.");
             Report(Control::ResetAccent, m_Painter.Button(
-                s_Accent, s_Accent.Right() - m_Em * 1.9f, "Reset colour", Anim(Control::ResetAccent)
+                s_Accent, s_Accent.Right() - (s_Accent.Plain() ? 0.f : m_Em * 1.9f), "Reset colour", Anim(Control::ResetAccent)
             ));
             Slider(Control::Opacity, "Window opacity", m_Model.m_Opacity, "%.2f");
             Slider(Control::Scale, "UI scale", m_Model.m_Scale, "%.2f");
@@ -960,7 +1221,7 @@ namespace Menu {
             const Row s_Reset = NextRow();
             m_Painter.RowPane(s_Reset, 0.f);
             m_Painter.Label(
-                ImVec2(s_Reset.Left(), s_Reset.m_Pos.y), s_Reset.m_Height, Painter::White(c_LabelAlpha), "Defaults"
+                ImVec2(s_Reset.LabelX(), s_Reset.m_Pos.y), s_Reset.m_Height, Painter::White(c_LabelAlpha), "Defaults"
             );
             Report(Control::ResetUi, m_Painter.Button(s_Reset, s_Reset.Right(), "Reset UI settings", Anim(Control::ResetUi)));
             Tooltip("Colour, opacity, scale and tracers go back to their defaults.");
@@ -973,9 +1234,12 @@ namespace Menu {
         }
 
         void Frame::BuildText() {
+            const float s_X = m_Size.m_Slot > 0.f ? MakeRow().LabelX() : m_X;
             m_Y += m_Em * 0.4f;
             ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * 0.86f);
-            m_Y += m_Painter.Note(ImVec2(m_X, m_Y), m_Width, Painter::White(c_QuietAlpha), m_Model.m_Build);
+            m_Y += m_Painter.Note(
+                ImVec2(s_X, m_Y), m_X + m_Width - s_X, Painter::White(c_QuietAlpha), m_Model.m_Build
+            );
             ImGui::PopFont();
             m_Bottom = std::max(m_Bottom, m_Y);
         }
@@ -1010,9 +1274,11 @@ namespace Menu {
         const Theme& s_Theme = p_State.m_Theme;
 
         // The UI scale goes into the font size, which child windows, tooltips and the colour picker all follow.
-        // Never so large that the window is wider than the game: a big UI scale on a narrow screen.
+        // Never so large that the window is bigger than the game: a big UI scale on a small screen.
         ImGui::PushFont(s_Fonts.m_Regular, s_Fonts.m_Regular->LegacySize);
-        const float s_Fit = s_Viewport->WorkSize.x / (ImGui::GetFontSize() * s_Measures.m_Width);
+        const float s_Fit = std::min(
+            s_Viewport->WorkSize.x / s_Measures.m_Width, s_Viewport->WorkSize.y / s_Measures.m_Height
+        ) / ImGui::GetFontSize();
         ImGui::PopFont();
         ImGui::PushFont(s_Fonts.m_Regular, s_Fonts.m_Regular->LegacySize * std::min(p_State.m_AppliedScale, s_Fit));
         const float s_Em = ImGui::GetFontSize();
@@ -1043,7 +1309,7 @@ namespace Menu {
         }
 
         // A detached window is its own OS window without see-through corners.
-        const float s_Rounding = p_State.m_Detached ? 0.f : s_Em * c_Rounding;
+        const float s_Rounding = p_State.m_Detached ? 0.f : s_Em * (p_State.m_Layout == Layout::Body ? 0.35f : c_Rounding);
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(Ease(p_State.m_Open), c_MinAlpha));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, s_Rounding);
         ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, s_Em * c_PopupRounding);

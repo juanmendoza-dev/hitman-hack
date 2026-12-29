@@ -29,7 +29,7 @@ def main() -> int:
 
     sdk, exe = arguments.sdk.resolve(), arguments.exe.resolve()
     out = lab.fresh(HERE / "out")
-    lab.copy_source(sdk, out / "src")  # the bone reader is AimAssist's, the ray is the recorder's
+    lab.copy_source(sdk, out / "src")  # the stand-in for the SDK uses parts of AimAssist and the recorder
     lab.copy_recorder(Path(lab.RECORDER), out / "src/Recorder")
     lab.copy_glow(out / "src/GlowProbe")
     builder = Builder(sdk, out / "src", out, compiler_environment())

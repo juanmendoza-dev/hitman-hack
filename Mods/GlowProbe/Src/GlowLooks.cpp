@@ -56,9 +56,6 @@ namespace {
         { 24, 0x1F6F890, 0x1313D90, 0x7D8, { 0xF9F4ABF9, 0xDEF8D622, 0xE56C8D9E, 0x104324D8, 0x84464F68, 0x5F38A006 } }, // GlowVSOpponent
         { 23, 0x1F6F740, 0x1313CD0, 0x7A0, { 0x9B025367, 0xCE95DA42, 0x6264EF42, 0x031E76FA, 0xC9300B97, 0x1BD578FF } }, // GlowPlayerSeenInLVA
         { 29, 0x1F6FB30, 0x1313F10, 0x848, { 0xFDC6F20D, 0x31CBED66, 0x286CD606, 0x83FF13A4, 0x1E6BFAA8, 0x8BC0BACA } }, // security cameras
-        { 19, 0x1F6F200, 0x13139D0, 0x6C0, { 0x72BBA117, 0xCC07D6AC, 0x964A9B1E, 0xD058A198, 0xF41AB68B, 0x511E53AC } }, // things 47 can use
-        { 20, 0x1F6F350, 0x1313A90, 0x6F8, { 0xF072C64C, 0x5B71A019, 0x06B79C7D, 0x9D0ACF5B, 0xC4C5AAD6, 0x028A4EBD } }, // the one he has selected
-        { 21, 0x1F6F4A0, 0x1313B50, 0x730, { 0xB8DE9DB8, 0x467E44A2, 0x61DD20BF, 0x6DDED6A2, 0xE042905D, 0x98BA58D0 } }, // and no longer has
     } };
 
     // The reference type has two more colours, between the outline colour and the width.
@@ -217,22 +214,7 @@ const char* GlowLooks::Write(uint8_t p_Type, const GlowLook& p_Look) const {
 }
 
 const char* GlowLooks::Paint(uint8_t p_Type, const Color& p_Body, const Color& p_Edge) {
-    const auto s_Index = IndexOf(p_Type);
-    GlowLook s_Old, s_Reference;
-
-    if (!s_Index) {
-        return "this type can't be written";
-    }
-
-    if (IsPainted(p_Type)) {
-        if (const char* s_Problem = PutBack(p_Type)) {
-            return s_Problem;
-        }
-    }
-
-    if (const char* s_Problem = Read(p_Type, s_Old)) {
-        return s_Problem;
-    }
+    GlowLook s_Reference;
 
     if (const char* s_Problem = Read(c_ReferenceType, s_Reference)) {
         return s_Problem;
@@ -248,11 +230,35 @@ const char* GlowLooks::Paint(uint8_t p_Type, const Color& p_Body, const Color& p
     s_Ours.m_FadeSpeed = c_FadeSpeed;
     s_Ours.m_FadeNear = c_FadeNear;
     s_Ours.m_FadeFar = c_FadeFar;
+    return Change(p_Type, s_Ours);
+}
 
-    const char* s_Problem = Write(p_Type, s_Ours);
+const char* GlowLooks::Hide(uint8_t p_Type) {
+    GlowLook s_Ours;
+    s_Ours.m_FadeSpeed = c_FadeSpeed;
+    return Change(p_Type, s_Ours);
+}
+
+const char* GlowLooks::Change(uint8_t p_Type, const GlowLook& p_Look) {
+    const auto s_Index = IndexOf(p_Type);
+    GlowLook s_Old;
+
+    if (!s_Index) {
+        return "this type can't be written";
+    }
+
+    if (const char* s_Problem = PutBack(p_Type)) {
+        return s_Problem;
+    }
+
+    if (const char* s_Problem = Read(p_Type, s_Old)) {
+        return s_Problem;
+    }
+
+    const char* s_Problem = Write(p_Type, p_Look);
 
     if (!s_Problem) {
-        m_Changes[*s_Index] = { true, false, s_Old, s_Ours };
+        m_Painted[*s_Index] = { true, false, s_Old, p_Look };
     }
 
     return s_Problem;
@@ -263,7 +269,7 @@ const char* GlowLooks::PutBack(uint8_t p_Type) {
     const auto s_Index = IndexOf(p_Type);
     GlowLook s_Now;
 
-    if (!s_Index || !m_Changes[*s_Index].m_IsOn) {
+    if (!s_Index || !m_Painted[*s_Index].m_IsOn) {
         return nullptr;
     }
 
@@ -271,34 +277,36 @@ const char* GlowLooks::PutBack(uint8_t p_Type) {
         return s_Problem;
     }
 
-    Change& s_Change = m_Changes[*s_Index];
+    Painted& s_Painted = m_Painted[*s_Index];
     const char* s_Problem = nullptr;
 
     // Another look after a level change is the new level's own.
-    if (!s_Change.m_IsFromOldLevel || s_Now == s_Change.m_Ours) {
-        s_Problem = Write(p_Type, WithoutOurs(s_Now, s_Change.m_Ours, s_Change.m_Old));
+    if (!s_Painted.m_IsFromOldLevel || s_Now == s_Painted.m_Ours) {
+        s_Problem = Write(p_Type, WithoutOurs(s_Now, s_Painted.m_Ours, s_Painted.m_Old));
     }
 
-    s_Change.m_IsOn = s_Problem != nullptr;
+    s_Painted.m_IsOn = s_Problem != nullptr;
     return s_Problem;
 }
 
 bool GlowLooks::IsPainted(uint8_t p_Type) const {
     const auto s_Index = IndexOf(p_Type);
-    return s_Index && m_Changes[*s_Index].m_IsOn;
+    return s_Index && m_Painted[*s_Index].m_IsOn;
 }
 
 bool GlowLooks::IsAnyPainted() const {
-    return std::ranges::any_of(m_Changes, &Change::m_IsOn);
+    return std::ranges::any_of(m_Painted, &Painted::m_IsOn);
 }
 
-bool GlowLooks::HasGameChanged(uint8_t p_Type) const {
-    GlowLook s_Now;
-    return IsPainted(p_Type) && !Read(p_Type, s_Now) && s_Now != m_Changes[*IndexOf(p_Type)].m_Ours;
+bool GlowLooks::HasGameChangedAny() const {
+    return std::ranges::any_of(c_Types, [&](uint8_t p_Type) {
+        GlowLook s_Now;
+        return IsPainted(p_Type) && !Read(p_Type, s_Now) && s_Now != m_Painted[*IndexOf(p_Type)].m_Ours;
+    });
 }
 
 void GlowLooks::OnLevelCleared() {
-    for (Change& s_Change : m_Changes) {
-        s_Change.m_IsFromOldLevel = true;
+    for (Painted& s_Painted : m_Painted) {
+        s_Painted.m_IsFromOldLevel = true;
     }
 }

@@ -4,19 +4,20 @@
 #include <MinHook.h>
 
 #include <algorithm>
-#include <array>
 #include <atomic>
+#include <cmath>
 
 #include "GameMemory.h"
+#include "GlowBodies.h"
 #include "Logging.h"
 
 using namespace GameMemory;
+using namespace SplitDraw;
 
 namespace {
     // Offsets from the exe's base.
     constexpr uintptr_t c_Draw = 0x133FF40; // draws every glow of one view
     constexpr uintptr_t c_DrawCall = 0x11E6F1D; // the only call of it
-    constexpr uintptr_t c_NodeTablePointer = 0x3167370;
 
     using EntryBytes = std::array<uint8_t, 5>; // what a hook writes over
     constexpr EntryBytes c_Entry { 0x44, 0x88, 0x4C, 0x24, 0x20 };
@@ -25,15 +26,11 @@ namespace {
     };
     constexpr EntryBytes c_DrawCallBytes { 0xE8, 0x1E, 0x90, 0x15, 0x00 };
 
-    constexpr uintptr_t c_NodeStride = 0x40;
-    constexpr uintptr_t c_NodeType = 0x61;
-
     // The view's lists of what has a glow. The drawing reads no further than this.
     constexpr size_t c_ListsSize = 0x150;
     constexpr size_t c_NearList = 0xC0;
     constexpr size_t c_FarList = 0xD8;
     constexpr size_t c_InstinctList = 0xF0;
-    constexpr uint64_t c_IsInlineFlag = 1ull << 62; // the items are in the list itself, their number is the low byte
 
     struct List {
         uintptr_t m_Begin;
@@ -41,17 +38,13 @@ namespace {
         uint64_t m_Capacity;
     };
 
-    struct Item {
-        uint64_t m_Other;
-        int32_t m_Node; // place in the node table
-        uint32_t m_Rest;
-    };
+    static_assert(sizeof(List) == 0x18);
 
-    static_assert(sizeof(List) == 0x18 && sizeof(Item) == 0x10);
-
-    constexpr size_t c_ShapesPerDrawing = 31; // each takes 2 of the 63 marks a drawing has
-    constexpr size_t c_MostShapes = 4 * c_ShapesPerDrawing;
-    constexpr size_t c_MostItems = 4096; // more than this isn't a list
+    // For the log only.
+    constexpr uintptr_t c_ViewShift = 0x360; // in the view's projection matrix
+    constexpr uintptr_t c_Upscaler = 0x3166978;
+    constexpr uintptr_t c_UpscalerOff = 0x3166C2C;
+    constexpr uintptr_t c_DepthSize = 0x3C2BD24;
 
     using Draw_t = void (*)(
         uint32_t p_Width, uint32_t p_Height, float p_Instinct, uint8_t p_HasFarList, void* p_View, const void* p_Lists, void* p_7,
@@ -62,117 +55,149 @@ namespace {
     Draw_t g_Original = nullptr;
     EntryBytes g_HookedEntry {}; // with our hook in it
     std::atomic<bool> g_IsOn { false };
+    std::atomic<bool> g_IsPaused { false };
 
-    std::atomic<uint32_t> g_LastShapes { 0 };
-    std::atomic<uint32_t> g_LastDrawings { 0 };
+    // Of the last picture.
+    std::atomic<uint32_t> g_LastBodies { 0 }, g_LastDrawn { 0 }, g_LastShapes { 0 }, g_LastLoose { 0 }, g_LastDrawings { 0 };
     std::atomic<const char*> g_LastProblem { nullptr };
+    std::atomic<uint32_t> g_LastWidth { 0 }, g_LastHeight { 0 };
+
+    // The most since somebody asked.
+    std::atomic<int64_t> g_WorstTicks { 0 };
+    std::atomic<float> g_MostShiftX { 0.f }, g_MostShiftY { 0.f };
 
     // Of one drawing, for whoever has g_IsBusy.
     std::atomic<bool> g_IsBusy { false };
+    GlowBodies g_Bodies;
     std::array<uint8_t, c_ListsSize> g_Lists;
-    std::array<Item, c_MostShapes> g_Items;
-    std::array<uintptr_t, c_MostShapes> g_Nodes; // of g_Items
-    size_t g_ShapeCount = 0;
+    std::array<GlowItem, GlowBodies::c_MostInDrawing> g_Items;
 
-    List& ListAt(size_t p_Offset) {
-        return *reinterpret_cast<List*>(g_Lists.data() + p_Offset);
+    struct Call {
+        uint32_t m_Width, m_Height;
+        float m_Instinct;
+        uint8_t m_HasFarList;
+        void* m_View;
+        const void* m_Lists;
+        void* m_7;
+        const void* m_Target;
+        int32_t m_9;
+        void* m_Depth;
+        void* m_11;
+        void* m_DepthTexture;
+
+        void Run() const {
+            g_Original(m_Width, m_Height, m_Instinct, m_HasFarList, m_View, m_Lists, m_7, m_Target, m_9, m_Depth, m_11, m_DepthTexture);
+        }
+    };
+
+    int64_t Ticks() {
+        LARGE_INTEGER s_Now;
+        QueryPerformanceCounter(&s_Now);
+        return s_Now.QuadPart;
     }
 
-    // Adds the list's items that are our NPCs.
-    const char* CollectFrom(uintptr_t p_List, uintptr_t p_NodeTable) {
-        List s_List;
-
-        if (!TryRead(p_List, s_List)) {
-            return "a list can't be read";
+    template <class T>
+    void Raise(std::atomic<T>& p_Most, T p_Value) {
+        if (p_Value > p_Most.load()) {
+            p_Most = p_Value;
         }
-
-        const bool s_IsInline = (s_List.m_Capacity & c_IsInlineFlag) != 0;
-        const uintptr_t s_First = s_IsInline ? p_List : s_List.m_Begin;
-        const size_t s_Count = s_IsInline ? s_List.m_Capacity & 0xFF : (std::max(s_List.m_End, s_List.m_Begin) - s_List.m_Begin) / sizeof(Item);
-
-        if (s_Count > c_MostItems) {
-            return "a list is too long to be one";
-        }
-
-        for (size_t i = 0; i < s_Count; ++i) {
-            Item s_Item;
-            uintptr_t s_Node = 0;
-
-            if (!TryRead(s_First + i * sizeof(Item), s_Item)) {
-                return "a list's items can't be read";
-            }
-
-            if (s_Item.m_Node < 0 || !TryRead(p_NodeTable + s_Item.m_Node * c_NodeStride, s_Node) || s_Node == 0 ||
-                !Holds(s_Node + c_NodeType, SplitDraw::c_WholeType)) {
-                continue;
-            }
-
-            if (g_ShapeCount == c_MostShapes) {
-                return "too many shapes, some stay in one colour"; // the ones we have are drawn
-            }
-
-            g_Items[g_ShapeCount] = s_Item;
-            g_Nodes[g_ShapeCount++] = s_Node;
-        }
-
-        return nullptr;
     }
 
-    const char* Collect(uintptr_t p_Lists, bool p_HasFarList) {
-        uintptr_t s_NodeTable = 0;
-        g_ShapeCount = 0;
+    void NotePicture(const Call& p_Call) {
+        std::array<float, 2> s_Shift {};
+        g_LastWidth = p_Call.m_Width;
+        g_LastHeight = p_Call.m_Height;
 
-        if (!TryRead(p_Lists, g_Lists) || !TryRead(g_ModuleBase + c_NodeTablePointer, s_NodeTable) || s_NodeTable == 0) {
-            return "the view's lists can't be read";
-        }
-
-        const char* s_Problem = CollectFrom(p_Lists + c_NearList, s_NodeTable);
-        return s_Problem || !p_HasFarList ? s_Problem : CollectFrom(p_Lists + c_FarList, s_NodeTable);
-    }
-
-    // Only where the type is still the one we left there.
-    void ChangeTypes(uint8_t p_From, uint8_t p_To) {
-        for (size_t i = 0; i < g_ShapeCount; ++i) {
-            if (Holds(g_Nodes[i] + c_NodeType, p_From)) {
-                *reinterpret_cast<uint8_t*>(g_Nodes[i] + c_NodeType) = p_To;
-            }
+        if (TryRead(reinterpret_cast<uintptr_t>(p_Call.m_View) + c_ViewShift, s_Shift)) {
+            Raise(g_MostShiftX, std::abs(s_Shift[0]) * p_Call.m_Width / 2.f); // the picture is 2 wide in these units
+            Raise(g_MostShiftY, std::abs(s_Shift[1]) * p_Call.m_Height / 2.f);
         }
     }
 
     // Our copy of the lists gets these items and no others.
-    void PutInLists(size_t p_First, size_t p_Count) {
-        const auto s_Begin = reinterpret_cast<uintptr_t>(g_Items.data() + p_First);
-        ListAt(c_NearList) = { s_Begin, s_Begin + p_Count * sizeof(Item), 0 };
+    void PutInLists(size_t p_Count) {
+        const auto ListAt = [](size_t p_Offset) -> List& { return *reinterpret_cast<List*>(g_Lists.data() + p_Offset); };
+        const auto s_Begin = reinterpret_cast<uintptr_t>(g_Items.data());
+        ListAt(c_NearList) = { s_Begin, s_Begin + p_Count * sizeof(GlowItem), 0 };
         ListAt(c_FarList) = {};
         ListAt(c_InstinctList) = {};
+    }
+
+    // The nearest bodies, so many in each drawing. Returns how many drawings that took.
+    uint32_t DrawBodies(const Call& p_Call, size_t p_Bodies, size_t p_MostInOne) {
+        uint32_t s_Drawings = 0;
+
+        for (size_t s_First = 0; s_First < p_Bodies; ++s_Drawings) {
+            PutInLists(g_Bodies.Fill(s_First, std::min(s_First + p_MostInOne, p_Bodies), g_Items, s_First));
+            p_Call.Run();
+        }
+
+        return s_Drawings;
+    }
+
+    // Also when the drawing throws, every type is put back and the next picture can be split again. No objects with a
+    // destructor in here, the compiler doesn't allow them next to __finally.
+    void DrawSplit(const Call& p_Call, const Call& p_OurCall) {
+        const size_t s_Drawn = std::min(g_Bodies.Count(), c_MostDrawn);
+        uint32_t s_Drawings = 0;
+
+        __try {
+            const int64_t s_Start = Ticks();
+            g_Bodies.SetAll(c_CoveredType, c_SilentType);
+            const int64_t s_GameStart = Ticks();
+            p_Call.Run();
+            const int64_t s_GameEnd = Ticks();
+
+            g_Bodies.SetModels(s_Drawn, c_SilentType, c_CoveredType);
+            s_Drawings = DrawBodies(p_OurCall, s_Drawn, c_MostRed);
+            g_Bodies.SetModels(s_Drawn, c_CoveredType, c_VisibleType);
+            s_Drawings += DrawBodies(p_OurCall, s_Drawn, c_MostGreen);
+            Raise(g_WorstTicks, Ticks() - s_GameEnd + s_GameStart - s_Start);
+        }
+        __finally {
+            g_Bodies.SetAll(c_VisibleType, c_CoveredType);
+            g_Bodies.SetAll(c_SilentType, c_CoveredType);
+            g_LastDrawn = static_cast<uint32_t>(s_Drawn);
+            g_LastDrawings = s_Drawings;
+            g_IsBusy = false;
+        }
     }
 
     void OnDraw(
         uint32_t p_Width, uint32_t p_Height, float p_Instinct, uint8_t p_HasFarList, void* p_View, const void* p_Lists, void* p_7,
         const void* p_Target, int32_t p_9, void* p_Depth, void* p_11, void* p_DepthTexture
     ) {
-        g_Original(p_Width, p_Height, p_Instinct, p_HasFarList, p_View, p_Lists, p_7, p_Target, p_9, p_Depth, p_11, p_DepthTexture);
+        const Call s_Call { p_Width, p_Height, p_Instinct, p_HasFarList, p_View, p_Lists, p_7, p_Target, p_9, p_Depth, p_11, p_DepthTexture };
 
-        if (!g_IsOn.load() || g_IsBusy.exchange(true)) {
+        if (!g_IsOn.load() || g_IsPaused.load() || g_IsBusy.exchange(true)) {
+            s_Call.Run();
             return;
         }
 
-        const char* s_Problem = Collect(reinterpret_cast<uintptr_t>(p_Lists), p_HasFarList != 0);
-        uint32_t s_Drawings = 0;
-        ChangeTypes(SplitDraw::c_WholeType, SplitDraw::c_VisibleType);
+        NotePicture(s_Call);
+        const auto s_Lists = reinterpret_cast<uintptr_t>(p_Lists);
+        const char* s_Problem = g_Bodies.Read(g_ModuleBase, reinterpret_cast<uintptr_t>(p_View), s_Lists, p_HasFarList != 0, c_CoveredType);
 
-        for (size_t i = 0; i < g_ShapeCount; i += c_ShapesPerDrawing) {
-            PutInLists(i, std::min(c_ShapesPerDrawing, g_ShapeCount - i));
-            // Without Instinct: our type doesn't need it, and its other list is empty here.
-            g_Original(p_Width, p_Height, 0.f, p_HasFarList, p_View, g_Lists.data(), p_7, p_Target, p_9, p_Depth, p_11, p_DepthTexture);
-            ++s_Drawings;
+        if (!s_Problem && !TryRead(s_Lists, g_Lists)) {
+            s_Problem = "the view's lists can't be read";
         }
 
-        ChangeTypes(SplitDraw::c_VisibleType, SplitDraw::c_WholeType);
-        g_LastShapes = static_cast<uint32_t>(g_ShapeCount);
-        g_LastDrawings = s_Drawings;
         g_LastProblem = s_Problem;
-        g_IsBusy = false;
+        g_LastBodies = static_cast<uint32_t>(g_Bodies.Count());
+        g_LastShapes = static_cast<uint32_t>(g_Bodies.ShapeCount());
+        g_LastLoose = static_cast<uint32_t>(g_Bodies.LooseCount());
+
+        if (s_Problem || g_Bodies.ShapeCount() == 0) {
+            g_LastDrawn = g_LastDrawings = 0;
+            g_IsBusy = false;
+            s_Call.Run();
+            return;
+        }
+
+        Call s_OurCall = s_Call;
+        s_OurCall.m_Instinct = 0.f; // our types don't need it, and its list is empty in our copy
+        s_OurCall.m_Lists = g_Lists.data();
+        DrawSplit(s_Call, s_OurCall);
     }
 
     void* DrawAddress() {
@@ -225,10 +250,6 @@ const char* SplitDraw::Start() {
         return "there is no hook";
     }
 
-    if (g_IsOn.load()) {
-        return nullptr;
-    }
-
     // Ours can still be in there from the last time, see Stop.
     if (!Holds(g_ModuleBase + c_Draw, g_HookedEntry)) {
         if (!Holds(g_ModuleBase + c_Draw, c_Entry)) {
@@ -243,8 +264,8 @@ const char* SplitDraw::Start() {
         }
     }
 
-    g_LastShapes = g_LastDrawings = 0;
     g_LastProblem = nullptr;
+    g_IsPaused = false;
     g_IsOn = true;
     return nullptr;
 }
@@ -256,6 +277,29 @@ void SplitDraw::Stop() {
     }
 }
 
+void SplitDraw::Pause() {
+    g_IsPaused = true;
+}
+
+const char* SplitDraw::GetProblem() {
+    return g_LastProblem.load();
+}
+
 SplitDraw::Counts SplitDraw::GetCounts() {
-    return { g_LastShapes.load(), g_LastDrawings.load(), g_LastProblem.load() };
+    LARGE_INTEGER s_PerSecond;
+    QueryPerformanceFrequency(&s_PerSecond);
+
+    return {
+        g_LastBodies.load(), g_LastDrawn.load(), g_LastShapes.load(), g_LastLoose.load(), g_LastDrawings.load(),
+        static_cast<float>(g_WorstTicks.exchange(0) * 1000.0 / s_PerSecond.QuadPart)
+    };
+}
+
+SplitDraw::DepthFacts SplitDraw::GetDepthFacts() {
+    DepthFacts s_Facts { { g_LastWidth.load(), g_LastHeight.load() } };
+    TryRead(g_ModuleBase + c_DepthSize, s_Facts.m_DepthSize);
+    TryRead(g_ModuleBase + c_Upscaler, s_Facts.m_Upscaler[0]);
+    TryRead(g_ModuleBase + c_UpscalerOff, s_Facts.m_Upscaler[1]);
+    s_Facts.m_Shift = { g_MostShiftX.exchange(0.f), g_MostShiftY.exchange(0.f) };
+    return s_Facts;
 }

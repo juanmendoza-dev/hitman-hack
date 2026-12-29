@@ -1,10 +1,11 @@
 // The real GlowProbe.dll in a made-up level, on the game's own code: the copy of HITMAN3.exe is laid into the stand-in
 // process at its own addresses, so the mod checks the real vtables and property table, and its calls run the real
-// functions up to the renderer's lists of changed objects. The NPCs, their models, the settings object, the walls and the
-// ray are made up, with the fields that code uses.
+// functions up to the renderer's lists of changed objects. The NPCs, their models and the settings object are made up, with
+// the fields that code uses.
 //
 // What it can't show: that a real NPC's model looks like these, and what the renderer draws. Only the game can.
-// The drawing of the glows is a stand-in behind the real first instruction: it notes what the hook gives it.
+// The drawing of the glows is a stand-in behind the real first instruction: it notes what the hook gives it, and hands out
+// marks as the game does, with the game's own tables.
 //
 //     glow.exe <copy of HITMAN3.exe 3.300.1.0>
 //
@@ -13,6 +14,8 @@
 
 #include <fstream>
 #include <iterator>
+
+#include <spdlog/sinks/base_sink.h>
 
 namespace {
     using Bytes = std::vector<uint8_t>;
@@ -100,7 +103,7 @@ namespace {
 
     void PutLook(size_t p_Offset, const Look& p_Look) { std::memcpy(g_Settings + p_Offset, &p_Look, sizeof(Look)); }
     Look LookAt_(size_t p_Offset) { Look l; std::memcpy(&l, g_Settings + p_Offset, sizeof(l)); return l; }
-    constexpr size_t c_Look24 = 0x7D8, c_Look23 = 0x7A0, c_Look29 = 0x848, c_Look19 = 0x6C0, c_Look20 = 0x6F8, c_Look21 = 0x730;
+    constexpr size_t c_Look24 = 0x7D8, c_Look23 = 0x7A0, c_Look29 = 0x848;
     constexpr uint32_t c_SettingsIndex = 77;
 
     void MakeSettings() {
@@ -131,20 +134,28 @@ namespace {
     constexpr size_t c_ModelSize = 0x1000, c_NodeAt = 0x800; // its render node, for simplicity in the same page
     uint32_t g_NextIndex = 200;
 
+    void AddLink(uint32_t p_Part, int32_t p_Parent);
+
+    // Position in the node table, after the rotation.
+    float* PositionOf(uint32_t p_Index) { return reinterpret_cast<float*>(reinterpret_cast<uint8_t*>(&g_NodePlaces[p_Index]) + 0x18); }
+
     struct Model {
         uint8_t* m_Mem;
+        std::vector<uint32_t> m_Parts; // hair, clothes: nodes of their own that belong to this one
         uint8_t Type() const { return m_Mem[0x159]; }
         uint8_t Below() const { return m_Mem[0x158]; }
         bool IsOn() const { return m_Mem[0x161] & 1; }
         uint32_t Index() const { return At<uint32_t>(m_Mem, 0xC8); }
         uint8_t* Node() const { return m_Mem + c_NodeAt; }
         Bytes Copy() const { return Bytes(m_Mem, m_Mem + 0x200); }
+        std::vector<uint32_t> Nodes() const { auto s_All = m_Parts; s_All.insert(s_All.begin(), Index()); return s_All; }
         // The game's own calls: the override, its end, and the plain change of type.
         void GameSets(uint8_t p_Type) const { reinterpret_cast<void (*)(void*, uint8_t)>(Address(0x11C7A60))(m_Mem, p_Type); }
+        void GameClears() const { reinterpret_cast<void (*)(void*)>(Address(0x11C7AA0))(m_Mem); }
         void GameChangesPlainType(uint8_t p_Type) const { reinterpret_cast<void (*)(void*, uint8_t)>(Address(0x11C7B30))(m_Mem, p_Type); }
     };
 
-    Model MakeModel(uint8_t p_Type) {
+    Model MakeModel(uint8_t p_Type, int p_Parts = 0) {
         Model m { static_cast<uint8_t*>(VirtualAlloc(nullptr, c_ModelSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) };
         for (size_t i = 0; i < 0x200; ++i) m.m_Mem[i] = static_cast<uint8_t>(i * 5 + 1);
         At<uintptr_t>(m.m_Mem, 0) = Address(0x1F5DB58);
@@ -160,6 +171,14 @@ namespace {
         At<void*>(m.Node(), 8) = m.m_Mem;
         At<uint32_t>(m.Node(), 0x1C) = m.Index();
         g_NodePlaces[m.Index()][0] = m.Node();
+        for (int i = 0; i < p_Parts; ++i) {
+            auto* s_Part = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+            const uint32_t s_Index = g_NextIndex++;
+            At<uint32_t>(s_Part, 0x1C) = s_Index;
+            g_NodePlaces[s_Index][0] = s_Part;
+            AddLink(s_Index, static_cast<int32_t>(m.Index()));
+            m.m_Parts.push_back(s_Index);
+        }
         return m;
     }
 
@@ -171,18 +190,23 @@ namespace {
 
     std::vector<Model> g_Models; // of g_People, in the same order
 
-    Person& AddNpc(float p_Side, float p_Distance, uint8_t p_Type) {
+    Person& AddNpc(float p_Side, float p_Distance, uint8_t p_Type, int p_Parts = 3) {
         Person& s_Person = Add(p_Side, p_Distance);
-        g_Models.push_back(MakeModel(p_Type));
+        g_Models.push_back(MakeModel(p_Type, p_Parts));
         Wear(s_Person, g_Models.back().m_Mem);
         return s_Person;
     }
 
-    // What the renderer does after each frame. ForgetMarks: it has seen the changes. Draw: a glow it lets through comes up.
+    // What the renderer does after each frame. ForgetMarks: it has seen the changes. Draw: the nodes get the type, the
+    // parts that of their model, and a glow it lets through comes up.
     void Draw() {
-        for (const Model& m : g_Models) {
-            m.Node()[0x61] = m.Type();
+        for (size_t i = 0; i < g_Models.size(); ++i) {
+            const Model& m = g_Models[i];
+            for (const uint32_t n : m.Nodes()) static_cast<uint8_t*>(g_NodePlaces[n][0])[0x61] = m.Type();
             m.Node()[0x95] = (m.Type() >= 19 && m.Type() <= 24) || m.Type() == 29 ? 255 : 0;
+            const SVector3 s_Foot = g_People[i]->m_Npc.m_World.Trans;
+            const float s_Position[3] { s_Foot.x, s_Foot.y, s_Foot.z };
+            for (const uint32_t n : m.Nodes()) std::memcpy(PositionOf(n), s_Position, sizeof(s_Position));
         }
     }
     void ForgetMarks() {
@@ -209,15 +233,69 @@ namespace {
     }
     const std::pair<size_t, size_t> c_ChangedFlag { 0x6C, 0x6D }, c_DirtyFlags { 0xCD, 0xCE }; // the renderer's, cleared by it
 
+    // ---- Which parts belong to which model: the renderer's table, read back with the game's own two functions ----
+
+    struct Link { uint32_t m_Next, m_Part; int32_t m_Parent; };
+    std::array<uint64_t, c_MostObjects / 64> g_LinkBits;
+    std::array<uint64_t, 1> g_LinkGroups;
+    std::array<uint32_t, 61> g_LinkBuckets;
+    std::array<Link, c_MostObjects> g_Links;
+
+    uint8_t* LinkTable() { return g_Game + c_Manager + 0x4330; }
+    uint32_t& LinkCount() { return At<uint32_t>(LinkTable(), 0x20); }
+
+    uint32_t BucketOf(uint32_t p_Part) {
+        const auto Step = [](uint32_t h, int8_t b) { return (h ^ static_cast<uint32_t>(static_cast<int32_t>(b))) * 16777619u; };
+        uint32_t h = 2166136261u;
+        for (const int i : { 0, 8, 16, 24 }) h = Step(h, static_cast<int8_t>(p_Part >> i));
+        return h % g_LinkBuckets.size();
+    }
+
+    void MakeLinks() {
+        g_LinkBuckets.fill(~0u);
+        At<void*>(LinkTable(), 0) = g_LinkGroups.data();
+        At<void*>(LinkTable(), 8) = g_LinkBits.data();
+        LinkCount() = 0;
+        At<int32_t>(LinkTable(), 0x24) = -1;
+        At<uint32_t>(LinkTable(), 0x28) = static_cast<uint32_t>(g_LinkBuckets.size());
+        At<void*>(LinkTable(), 0x30) = g_LinkBuckets.data();
+        At<void*>(LinkTable(), 0x38) = g_Links.data();
+    }
+
+    void AddLink(uint32_t p_Part, int32_t p_Parent) {
+        uint32_t& s_First = g_LinkBuckets[BucketOf(p_Part)];
+        g_Links[LinkCount()] = { s_First, p_Part, p_Parent };
+        s_First = LinkCount()++;
+        g_LinkBits[p_Part / 64] |= 1ull << p_Part % 64;
+        g_LinkGroups[p_Part / 128 / 64] |= 1ull << p_Part / 128 % 64;
+    }
+    void HideLink(uint32_t p_Part) { g_LinkBits[p_Part / 64] &= ~(1ull << p_Part % 64); }
+
+    // -1: none.
+    int32_t GameFindsParent(uint32_t p_Index) {
+        if (!reinterpret_cast<bool (*)(void*, uint32_t)>(Address(0xE32060))(LinkTable(), p_Index)) return -1;
+        return *reinterpret_cast<int32_t* (*)(void*, const uint32_t*)>(Address(0x58E770))(LinkTable() + 0x20, &p_Index);
+    }
+
     // ---- The mod ----
 
-    constexpr int c_Key = VK_ADD, c_TestKey = VK_SUBTRACT;
+    constexpr int c_Key = VK_F2;
 
     int g_Allocations = 0;
     decltype(&HeapAlloc) g_RealHeapAlloc = &HeapAlloc;
     LPVOID WINAPI CountedHeapAlloc(HANDLE p_Heap, DWORD p_Flags, SIZE_T p_Size) { ++g_Allocations; return g_RealHeapAlloc(p_Heap, p_Flags, p_Size); }
 
+    std::vector<std::string> g_Log;
+    struct LogSink : spdlog::sinks::base_sink<spdlog::details::null_mutex> {
+        void sink_it_(const spdlog::details::log_msg& p_Message) override { g_Log.emplace_back(p_Message.payload.data(), p_Message.payload.size()); }
+        void flush_() override {}
+    };
+    bool IsLogged(const char* p_Text) {
+        return std::any_of(g_Log.begin(), g_Log.end(), [&](const std::string& s) { return s.find(p_Text) != std::string::npos; });
+    }
+
     bool StartMod_() {
+        (*GetLoggers().Loggers)->sinks().push_back(std::make_shared<LogSink>());
         HMODULE s_Mod = LoadLibraryA("GlowProbe.dll");
         if (!s_Mod) { printf("mod not loaded: %lu\n", GetLastError()); return false; }
         LARGE_INTEGER s_Frequency;
@@ -246,8 +324,7 @@ namespace {
 
     void Wait(double p_Seconds) { Run(static_cast<int>(p_Seconds * 60.) + 1); }
     size_t CountOn() { return std::count_if(g_Models.begin(), g_Models.end(), [](const Model& m) { return m.IsOn(); }); }
-    bool IsSeen(size_t p_Npc) { return g_Models[p_Npc].IsOn() && g_Models[p_Npc].Type() == 23; }
-    bool IsBlocked(size_t p_Npc) { return g_Models[p_Npc].IsOn() && g_Models[p_Npc].Type() == 24; }
+    bool IsMarked(size_t p_Npc) { return g_Models[p_Npc].IsOn() && g_Models[p_Npc].Type() == 24; }
 
     // Every model as before, but for the renderer's notes and the game's own note of the type below.
     bool AreModelsBack(const std::vector<Bytes>& p_Before) {
@@ -265,11 +342,8 @@ namespace {
         reinterpret_cast<ZSpatialEntity*>(s_Npc.m_Mem)->m_mTransform = s_Npc.m_World;
     }
 
-    // Everybody who can get a mark has had their turn.
-    constexpr double c_Settled = 0.5;
-
-    // On, the check, and off again. Each test starts and ends with chams off.
-    void On() { Press(c_Key); Wait(c_Settled); }
+    // On, and off again. Each test starts and ends with chams off.
+    void On() { Press(c_Key); }
     void Off() { Press(c_Key); }
 
     // ---- The renderer's drawing of glows ----
@@ -277,14 +351,29 @@ namespace {
     // One thing with a glow, as the view's lists have it.
     struct Shape { uint64_t m_Other; int32_t m_Node; uint32_t m_Rest; bool operator==(const Shape&) const = default; };
     using Shapes = std::vector<Shape>;
-    struct Drawing { bool m_IsGames; float m_Instinct; bool m_HasOtherArguments; Shapes m_Near, m_Far, m_Instincts, m_Players; std::vector<uint8_t> m_Types; };
+
+    // The things that share a mark, and with it a colour.
+    struct Group { const uint8_t* m_Node; uint8_t m_Type; int m_Order; float m_Distance; };
+
+    struct Drawing {
+        bool m_IsGames;
+        float m_Instinct;
+        bool m_HasOtherArguments;
+        Shapes m_Near, m_Far, m_Instincts, m_Players;
+        std::vector<Group> m_Groups; // that got marks
+        int m_Marks = 0;
+        std::vector<std::pair<int32_t, uint8_t>> m_Painted; // node, and the type whose colour it gets
+    };
 
     constexpr uintptr_t c_Draw = 0x133FF40;
+    constexpr size_t c_MostMarks = 63, c_MostGroups = 64, c_MostInDrawing = 1024;
     alignas(16) std::array<uint8_t, 0x150> g_Lists;
+    alignas(16) std::array<uint8_t, 0x700> g_View;
     Shapes g_Near, g_Far, g_Instincts;
     std::vector<Drawing> g_Drawings;
     void (*g_DuringOurs)() = nullptr;
-    int g_View, g_Seventh, g_Target, g_Depth, g_Eleventh, g_DepthTexture;
+    size_t g_ThrowIn = 0; // the number of the drawing, 0: none
+    int g_Seventh, g_Target, g_Depth, g_Eleventh, g_DepthTexture;
 
     using Draw_t = void (*)(uint32_t, uint32_t, float, uint8_t, void*, const void*, void*, const void*, int32_t, void*, void*, void*);
 
@@ -299,24 +388,77 @@ namespace {
         if (s_Capacity >> 62 & 1) return Shapes(reinterpret_cast<Shape*>(s_List), reinterpret_cast<Shape*>(s_List) + (s_Capacity & 0xFF));
         return Shapes(At<Shape*>(s_List, 0), At<Shape*>(s_List, 8));
     }
-    uint8_t& NodeType(int32_t p_Node) { return static_cast<uint8_t*>(g_NodePlaces[p_Node][0])[0x61]; }
+    uint8_t* NodeAt(int32_t p_Node) { return static_cast<uint8_t*>(g_NodePlaces[p_Node][0]); }
+    uint8_t& NodeType(int32_t p_Node) { return NodeAt(p_Node)[0x61]; }
 
-    // In the place of the game's function: notes what it is given. Its lists can be broken when the game's come from a test of that.
-    bool g_AreListsBroken = false;
+    // The drawing's own tables: which types go first, take two marks, and show without Instinct.
+    int OrderOf(uint8_t p_Type) {
+        const uint8_t* s_Code = g_Game + At<uint32_t>(g_Game, 0x13425A8 + p_Type * 4); // mov r8d, <number>, or a register that is 0
+        return s_Code[0] == 0x41 && s_Code[1] == 0xB8 ? *reinterpret_cast<const int32_t*>(s_Code + 2) : 0;
+    }
+    bool HasTwoMarks(uint8_t p_Type) { return At<uint32_t>(g_Game, 0x134264C + g_Game[0x1342654 + p_Type] * 4) == 0x1340B8A; }
+    bool NeedsInstinct(uint8_t p_Type) { return At<uint32_t>(g_Game, 0x1342580 + g_Game[0x1342588 + p_Type] * 4) == 0x13408D8; }
+    float FarOf(uint8_t p_Type) { return p_Type == 23 || p_Type == 24 || p_Type == 29 ? LookAt_(p_Type == 23 ? c_Look23 : p_Type == 24 ? c_Look24 : c_Look29).m_Far : 200.f; }
+
+    // Who gets a mark and what is drawn with it, step by step as the game's function does it (0x1340540 to 0x1340BC0).
+    void GiveMarks(Drawing& d) {
+        const auto IsIn = [&](uint8_t p_Type) { return d.m_Instinct != 0.f || !NeedsInstinct(p_Type); };
+        const float* c = reinterpret_cast<const float*>(g_View.data() + 0x5F0);
+        std::vector<Group> s_Groups;
+        for (const Shapes* s_List : { &d.m_Near, &d.m_Far }) {
+            for (size_t i = 0; i < s_List->size(); ++i) {
+                if (GameFindsParent(static_cast<uint32_t>(i)) != -1) continue; // its number in the list, not its node: the game's own slip
+                const int32_t s_Index = (*s_List)[i].m_Node;
+                const uint8_t* s_Node = NodeAt(s_Index);
+                const uint8_t s_Type = s_Node[0x61];
+                if (!IsIn(s_Type) || std::any_of(s_Groups.begin(), s_Groups.end(), [&](const Group& g) { return g.m_Node == s_Node; })) continue;
+                const float* p = PositionOf(s_Index);
+                const Group g { s_Node, s_Type, OrderOf(s_Type), std::hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) };
+                if (g.m_Distance >= FarOf(s_Type)) continue;
+                const auto s_Place = std::find_if(s_Groups.begin(), s_Groups.end(), [&](const Group& o) { return g.m_Order < o.m_Order || (g.m_Order == o.m_Order && g.m_Distance < o.m_Distance); });
+                s_Groups.insert(s_Place, g);
+                if (s_Groups.size() > c_MostGroups) s_Groups.pop_back();
+            }
+        }
+        size_t s_Left = c_MostMarks, s_Count = 0;
+        for (const Group& g : s_Groups) {
+            const size_t s_Needed = HasTwoMarks(g.m_Type) ? 2 : 1;
+            if (s_Needed <= s_Left) { s_Left -= s_Needed; ++s_Count; }
+        }
+        s_Groups.resize(s_Count);
+        for (const Group& g : s_Groups) d.m_Marks += HasTwoMarks(g.m_Type) ? 2 : 1;
+
+        size_t s_Items = 0;
+        for (const Shapes* s_List : { &d.m_Near, &d.m_Far }) {
+            for (const Shape& s : *s_List) {
+                if (s_Items == c_MostInDrawing || !IsIn(NodeType(s.m_Node))) continue;
+                const uint8_t* s_Owner = NodeAt(s.m_Node);
+                const int32_t s_Parent = GameFindsParent(At<uint32_t>(const_cast<uint8_t*>(s_Owner), 0x1C));
+                if (s_Parent >= 0 && NodeAt(s_Parent) && NodeAt(s_Parent)[0x28] <= 1) s_Owner = NodeAt(s_Parent);
+                for (const Group& g : s_Groups) if (g.m_Node == s_Owner) { d.m_Painted.emplace_back(s.m_Node, g.m_Type); ++s_Items; }
+            }
+        }
+        d.m_Groups = s_Groups;
+    }
+
+    // In the place of the game's function: notes what it is given and what the game would draw. Its lists can be broken when
+    // the game's come from a test of that.
+    bool g_AreListsBroken = false, g_IsWithoutMarks = false;
     void FakeDraw(uint32_t p_Width, uint32_t p_Height, float p_Instinct, uint8_t p_HasFar, void* p_View, const void* p_Lists, void* p_7, const void* p_Target,
         int32_t p_9, void* p_Depth, void* p_11, void* p_DepthTexture) {
         Drawing d { p_Lists == g_Lists.data(), p_Instinct };
-        d.m_HasOtherArguments = p_Width == 1920 && p_Height == 1080 && p_HasFar == 1 && p_View == &g_View && p_7 == &g_Seventh && p_Target == &g_Target &&
+        d.m_HasOtherArguments = p_Width == 1920 && p_Height == 1080 && p_HasFar == 1 && p_View == g_View.data() && p_7 == &g_Seventh && p_Target == &g_Target &&
             p_9 == 1 && p_Depth == &g_Depth && p_11 == &g_Eleventh && p_DepthTexture == &g_DepthTexture;
         if (!(d.m_IsGames && g_AreListsBroken)) {
             d.m_Near = ReadList(p_Lists, 0xC0);
             d.m_Far = ReadList(p_Lists, 0xD8);
             d.m_Instincts = ReadList(p_Lists, 0xF0);
             d.m_Players = ReadList(p_Lists, 0x138);
-            for (const Shape& s : d.m_Near) d.m_Types.push_back(NodeType(s.m_Node));
+            if (!g_IsWithoutMarks) GiveMarks(d);
         }
         g_Drawings.push_back(d);
         if (!d.m_IsGames && g_DuringOurs) g_DuringOurs();
+        if (g_Drawings.size() == g_ThrowIn) RaiseException(0xE0000001, 0, 0, nullptr);
     }
 
     // The hook takes the first instruction, the rest of the function is ours.
@@ -331,45 +473,88 @@ namespace {
 
     void CallDraw() {
         g_Drawings.clear();
-        reinterpret_cast<Draw_t>(Address(c_Draw))(1920, 1080, 0.75f, 1, &g_View, g_Lists.data(), &g_Seventh, &g_Target, 1, &g_Depth, &g_Eleventh, &g_DepthTexture);
+        reinterpret_cast<Draw_t>(Address(c_Draw))(1920, 1080, 0.75f, 1, g_View.data(), g_Lists.data(), &g_Seventh, &g_Target, 1, &g_Depth, &g_Eleventh, &g_DepthTexture);
     }
 
-    // One picture: every NPC is in the near list, and with them two glows of the game's own.
+    // False when the drawing throws.
+    bool TryDraw() {
+        __try { CallDraw(); return true; }
+        __except (GetExceptionCode() == 0xE0000001 ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { return false; }
+    }
+
+    // One picture: every NPC is in the near list, some with a part before the model, and with them two glows of the game's own.
     Model g_Own[2];
-    void DrawPicture() {
+    void PutPicture() {
         static Shape s_Player { 1, 7, 2 };
         Draw();
         g_Near.clear();
-        for (const Model& m : g_Models) g_Near.push_back({ 0x1111111111111111ull * (m.Index() % 7), static_cast<int32_t>(m.Index()), m.Index() * 3 });
+        for (const Model& m : g_Models) {
+            auto s_Nodes = m.Nodes();
+            if (m.Index() % 2) std::reverse(s_Nodes.begin(), s_Nodes.end());
+            for (const uint32_t n : s_Nodes) g_Near.push_back({ 0x1111111111111111ull * (n % 7), static_cast<int32_t>(n), n * 3 });
+        }
         for (int i = 0; i < 2; ++i) {
             if (!g_Own[i].m_Mem) g_Own[i] = MakeModel(i ? 29 : 28);
             g_Own[i].Node()[0x61] = i ? 29 : 28;
+            PositionOf(g_Own[i].Index())[0] = 90.f; // far away, so they are the last to get a mark
             g_Near.insert(g_Near.begin() + i * 3, { 5, static_cast<int32_t>(g_Own[i].Index()), 9 });
         }
-        g_Instincts = { { 6, static_cast<int32_t>(g_Models[0].Index()), 6 } };
+        g_Instincts = { { 6, 7, 6 } };
         PutList(0xC0, g_Near);
         PutList(0xD8, g_Far);
         PutList(0xF0, g_Instincts);
         At<Shape>(g_Lists.data(), 0x138) = s_Player;
         At<uint64_t>(g_Lists.data(), 0x148) = 1ull << 62 | 1; // in place
-        CallDraw();
+        const float s_Camera[3] { c_CameraPosition.x, c_CameraPosition.y, c_CameraPosition.z };
+        std::memcpy(g_View.data() + 0x5F0, s_Camera, sizeof(s_Camera));
     }
+    void DrawPicture() { PutPicture(); CallDraw(); }
+
+    // The types whose colours end up on a node, one over the other. p_IsOurs: in our drawings, or in the game's own.
+    std::vector<uint8_t> ColorsOf(uint32_t p_Node, bool p_IsOurs) {
+        std::vector<uint8_t> s_Types;
+        for (const Drawing& d : g_Drawings) {
+            for (const auto& [n, t] : d.m_Painted) if (d.m_IsGames != p_IsOurs && n == static_cast<int32_t>(p_Node)) s_Types.push_back(t);
+        }
+        return s_Types;
+    }
+    // Red over the whole body, then green over the whole body, and nothing from the game.
+    bool IsSplit(size_t p_Npc) {
+        for (const uint32_t n : g_Models[p_Npc].Nodes()) if (ColorsOf(n, true) != std::vector<uint8_t> { 24, 29 } || !ColorsOf(n, false).empty()) return false;
+        return true;
+    }
+    bool IsBare(size_t p_Npc) {
+        for (const uint32_t n : g_Models[p_Npc].Nodes()) if (!ColorsOf(n, true).empty() || !ColorsOf(n, false).empty()) return false;
+        return true;
+    }
+    size_t CountSplit() { size_t c = 0; for (size_t i = 0; i < g_Models.size(); ++i) c += IsSplit(i); return c; }
+    bool HasRoom() { return std::all_of(g_Drawings.begin(), g_Drawings.end(), [](const Drawing& d) { return d.m_IsGames || (d.m_Marks <= 63 && d.m_Near.size() <= c_MostInDrawing); }); }
+    bool AreOwnDrawn() { return ColorsOf(g_Own[0].Index(), false) == std::vector<uint8_t> { 28 } && ColorsOf(g_Own[1].Index(), false) == std::vector<uint8_t> { 29 } &&
+        ColorsOf(g_Own[0].Index(), true).empty() && ColorsOf(g_Own[1].Index(), true).empty(); }
 
     bool AreNodesBack() {
-        return NodeType(g_Own[0].Index()) == 28 && NodeType(g_Own[1].Index()) == 29 &&
-            std::all_of(g_Models.begin(), g_Models.end(), [](const Model& m) { return m.Node()[0x61] == m.Type(); });
+        return NodeType(g_Own[0].Index()) == 28 && NodeType(g_Own[1].Index()) == 29 && std::all_of(g_Models.begin(), g_Models.end(), [](const Model& m) {
+            const auto s_Nodes = m.Nodes();
+            return std::all_of(s_Nodes.begin(), s_Nodes.end(), [&](uint32_t n) { return NodeType(n) == m.Type(); });
+        });
     }
+
+    bool IsColor(const float* c, float r, float g, float b, float a) { return c[0] == r && c[1] == g && c[2] == b && c[3] == a; }
+
+    // ---- The tests ----
 
     void TestOffUntilKey() {
         const auto s_Models = CopyModels();
         const Bytes s_Settings = CopySettings();
-        g_CameraCalls = g_Rays = 0;
+        g_CameraCalls = 0;
         Run(60);
         g_IsInFront = false;
         Press(c_Key);
         g_IsInFront = true;
-        Expect(g_CameraCalls == 0 && g_Rays == 0 && g_Texts.empty(), "off until the key: nothing read, no ray, no sign, no key from another window");
-        Expect(CopyModels() == s_Models && CopySettings() == s_Settings, "and not a byte changed");
+        Expect(g_CameraCalls == 0 && g_Texts.empty(), "off until the key: nothing read, no sign, no key from another window");
+        for (const int s_Old : { VK_SUBTRACT, VK_DELETE }) Press(s_Old);
+        Expect(g_CameraCalls == 0 && g_Texts.empty(), "the keys of the old tests do nothing");
+        Expect(CopyModels() == s_Models && CopySettings() == s_Settings && !IsHooked(), "and not a byte changed");
     }
 
     void TestEveryone() {
@@ -378,28 +563,24 @@ namespace {
         ForgetMarks();
         LookAt(0.f);
         Press(c_Key);
-        Wait(c_Settled);
-        Expect(IsSeen(0), "one key: an NPC in the open gets type 23, seen");
-        Expect(IsBlocked(1), "one behind a wall gets type 24, blocked");
-        Expect(IsSeen(2), "one behind glass counts as seen");
-        Expect(!g_Models[3].IsOn() && !g_Models[4].IsOn(), "a dead one and one at 120 m are left alone");
-        Expect(CountOn() == 23, "everybody else is marked, more than the old 16");
+        Expect(IsMarked(0) && IsMarked(1) && IsMarked(2) && IsHooked(), "one key: the NPCs get type 24, in the open or behind a wall, and the drawing is hooked");
+        Expect(!g_Models[3].IsOn() && !g_Models[4].IsOn() && CountOn() == 23, "a dead one and one at 120 m are left alone, everybody else is marked");
         Expect(g_Models[0].Below() == 5 && IsMarkedChanged(g_Models[0].Index()), "the game keeps the old type and told the renderer");
         Expect(OnlyDiffer(s_Models[0], g_Models[0].Copy(), { c_ChangedFlag, c_DirtyFlags, { 0x158, 0x15A }, { 0x161, 0x162 } }), "no other byte of the model changed");
 
-        const Look s_Seen = LookAt_(c_Look23), s_Blocked = LookAt_(c_Look24);
-        const auto Is = [](const float* c, float r, float g, float b) { return c[0] == r && c[1] == g && c[2] == b && c[3] == 1.f; };
-        Expect(Is(s_Seen.m_Color, 0, 1, 0) && Is(s_Seen.m_Outline, 0, 1, 0), "type 23 is green, body and edge");
-        Expect(Is(s_Blocked.m_Color, 1, 0, 0) && Is(s_Blocked.m_Outline, 1, 0, 0), "type 24 is red, body and edge");
+        const Look s_Red = LookAt_(c_Look24), s_Green = LookAt_(c_Look29), s_Silent = LookAt_(c_Look23);
+        Expect(IsColor(s_Red.m_Color, 1, 0, 0, 1) && IsColor(s_Red.m_Outline, 1, 0, 0, 1), "type 24 is red, body and edge");
+        Expect(IsColor(s_Green.m_Color, 0, 1, 0, 1) && IsColor(s_Green.m_Outline, 0, 1, 0, 1), "type 29 is green, body and edge");
         bool s_IsSame = true;
-        for (const Look& l : { s_Seen, s_Blocked }) s_IsSame = s_IsSame && l.m_Near == 150.f && l.m_Far == 200.f && l.m_Speed == 255 && l.m_Width == 1.25f && l.m_Vignette[0] == 0.6f && l.m_Vignette[1] == 0.8f;
+        for (const Look& l : { s_Red, s_Green }) s_IsSame = s_IsSame && l.m_Near == 150.f && l.m_Far == 200.f && l.m_Speed == 255 && l.m_Width == 1.25f && l.m_Vignette[0] == 0.6f && l.m_Vignette[1] == 0.8f;
         Expect(s_IsSame, "both reach over the range, come up at once, and have the width of the target's glow");
-        Expect(OnlyDiffer(s_Settings, CopySettings(), { c_DirtyFlags, { c_Look23, c_Look23 + 0x70 } }) && IsMarkedChanged(c_SettingsIndex), "no other setting changed, and the renderer was told");
+        Expect(IsColor(s_Silent.m_Color, 0, 0, 0, 0) && IsColor(s_Silent.m_Outline, 0, 0, 0, 0) && s_Silent.m_Near == 0.f && s_Silent.m_Far == 0.f, "type 23 has no colour and reaches nowhere, so it takes no mark");
+        Expect(OnlyDiffer(s_Settings, CopySettings(), { c_DirtyFlags, { c_Look23, c_Look24 + 0x38 }, { c_Look29, c_Look29 + 0x38 } }) && IsMarkedChanged(c_SettingsIndex), "no other setting changed, and the renderer was told");
 
-        Expect(Shows("CHAMS ON: 23 in range, 23 marked (22 seen, 1 blocked), 0 refused"), "the sign has the numbers");
-        Expect(Shows("1000: 23 seen, marked") && Shows("1001: 24 blocked, marked"), "every NPC wears number, type, seen or blocked, and that it is marked");
-        Expect(Shows("1004: out of range, 120 m") && !Shows("1003:"), "one too far away says so, a dead one has no label");
-        Expect(Shows("At the crosshair, 8 m: 1000: 23 seen"), "the NPC at the crosshair is on the sign too");
+        Expect(g_Texts.size() == 1 && Shows("Chams on"), "the sign says so, in one line, and nobody wears a label");
+        Expect(IsLogged("NPCs: 23 in range, 23 marked, 0 refused"), "the log has the numbers");
+        Wait(5.);
+        Expect(g_Texts.empty() && CountOn() == 23, "after that there is no text on the screen");
 
         ForgetMarks();
         Run(300);
@@ -407,89 +588,46 @@ namespace {
         Expect(s_IsQuiet, "while nobody's state changes, the game isn't called");
 
         AddNpc(-60.f, 14.f, 3);
-        Wait(c_Settled);
-        Expect(IsSeen(g_Models.size() - 1), "an NPC that appears later is marked too");
+        Run(1);
+        Expect(IsMarked(g_Models.size() - 1), "an NPC that appears later is marked in the next update");
 
-        Press(VK_F2);
-        Expect(CountOn() == 0 && AreModelsBack(s_Models) && g_Models.back().Type() == 3, "the other key switches off: every NPC as before");
-        Expect(AreSettingsBack(s_Settings), "and both types' settings, byte for byte");
+        Press(VK_ADD);
+        Expect(CountOn() == 0 && AreModelsBack(s_Models) && g_Models.back().Type() == 3 && !IsHooked(), "the other key switches off: every NPC as before, the hook is out");
+        Expect(AreSettingsBack(s_Settings), "and the settings, byte for byte");
         Expect(IsMarkedChanged(g_Models[0].Index()) && IsMarkedChanged(c_SettingsIndex), "the renderer is told");
-        Expect(Shows("CHAMS OFF") && Shows("nothing of ours is left on an NPC") && !Shows("1000:"), "the sign says so, the labels are gone");
-        g_Ticks += g_TicksPerSecond * 9;
-        g_CameraCalls = g_Rays = 0;
+        Expect(Shows("Chams off") && IsLogged("nothing of ours is left on an NPC"), "the sign and the log say so");
+        g_Ticks += g_TicksPerSecond * 5;
+        g_CameraCalls = 0;
         Run(30);
-        Expect(g_Texts.empty() && g_CameraCalls == 0 && g_Rays == 0, "after that it is off again, nothing is read");
+        Expect(g_Texts.empty() && g_CameraCalls == 0, "after that nothing is read");
     }
 
-    // ---- The second key ----
-
-    bool IsColor(const float* c, float r, float g, float b) { return c[0] == r && c[1] == g && c[2] == b && c[3] == 1.f; }
-    bool IsLook(size_t p_Offset, bool p_IsRed, bool p_HasBlueEdge) {
-        const Look l = LookAt_(p_Offset);
-        const bool s_IsBody = p_IsRed ? IsColor(l.m_Color, 1, 0, 0) : IsColor(l.m_Color, 0, 1, 0);
-        const bool s_IsEdge = p_HasBlueEdge ? IsColor(l.m_Outline, 0, 0.2f, 1) : std::memcmp(l.m_Color, l.m_Outline, sizeof(l.m_Color)) == 0;
-        return s_IsBody && s_IsEdge && l.m_Near == 150.f && l.m_Far == 200.f && l.m_Speed == 255;
-    }
-    size_t CountType(uint8_t p_Type) { return std::count_if(g_Models.begin(), g_Models.end(), [&](const Model& m) { return m.IsOn() && m.Type() == p_Type; }); }
-    void PressTests(int p_Times) { for (int i = 0; i < p_Times; ++i) { Press(c_TestKey); Run(2); } }
-
-    void TestVisibleOnlyTypes() {
-        const auto s_Models = CopyModels();
-        const Bytes s_Settings = CopySettings();
-        LookAt(0.f);
-        g_Rays = 0;
-        PressTests(1);
-        Expect(CountType(29) == CountOn() && CountOn() == 24 && g_Models[1].Type() == 29, "test 1: type 29 for every NPC, behind a wall or not");
-        Expect(g_Rays == 0, "without a ray");
-        Expect(IsLook(c_Look29, false, true), "green with a blue edge");
-        Expect(OnlyDiffer(s_Settings, CopySettings(), { c_DirtyFlags, { c_Look29, c_Look29 + 0x38 } }), "no other setting changed");
-        Expect(Shows("TEST 1 of 5, type 29: 24 in range, 24 marked, 0 refused") && Shows("1001: 29 test, marked") && !Shows("CHAMS O"), "the sign says which test it is");
-        DrawPicture();
-        Expect(!IsHooked() && g_Drawings.size() == 1 && g_Drawings[0].m_IsGames, "the game's drawing isn't hooked for this");
-
-        PressTests(1); // the split has its own test
-        for (const auto& [s_Type, s_Offset, s_Name] : { std::tuple { 19, c_Look19, "TEST 3 of 5, type 19" }, { 20, c_Look20, "TEST 4 of 5, type 20" }, { 21, c_Look21, "TEST 5 of 5, type 21" } }) {
-            PressTests(1);
-            Expect(CountType(s_Type) == 24 && IsLook(s_Offset, false, true) && Shows(s_Name) && !IsHooked(), s_Name);
-            Expect(OnlyDiffer(s_Settings, CopySettings(), { c_DirtyFlags, { s_Offset, s_Offset + 0x38 } }), "and the colours of the one before are gone");
-        }
-        PressTests(1);
-        Expect(CountOn() == 0 && AreModelsBack(s_Models) && AreSettingsBack(s_Settings) && Shows("CHAMS OFF"), "one more press: off, everything as before");
-
-        PressTests(1);
-        Press(c_Key);
-        Expect(CountOn() == 0 && AreModelsBack(s_Models) && AreSettingsBack(s_Settings), "the first key ends a test");
-        PressTests(1);
-        Expect(CountType(29) == 24, "after that the tests start at 1");
-        Off();
-        On();
-        Expect(IsSeen(0) && IsBlocked(1) && IsLook(c_Look23, false, false) && IsLook(c_Look24, true, false), "chams are as they were");
-        PressTests(1);
-        Expect(CountType(29) == 24 && OnlyDiffer(s_Settings, CopySettings(), { c_DirtyFlags, { c_Look29, c_Look29 + 0x38 } }), "a test can follow chams directly");
-        Off();
-        Expect(AreModelsBack(s_Models) && AreSettingsBack(s_Settings), "and all is put back after it");
+    void TestLinksAreReal() {
+        bool s_IsSame = true;
+        for (const Model& m : g_Models) for (const uint32_t n : m.m_Parts) s_IsSame = s_IsSame && GameFindsParent(n) == static_cast<int32_t>(m.Index());
+        Expect(s_IsSame && GameFindsParent(g_Models[0].Index()) == -1, "the made-up table of parts is one that the game's own code can read");
+        Expect(OrderOf(8) == 0 && OrderOf(24) == 1 && OrderOf(29) == 5 && HasTwoMarks(29) && !HasTwoMarks(24) && !HasTwoMarks(23) && NeedsInstinct(8) && !NeedsInstinct(23), "and the drawing's own tables are");
     }
 
     void TestSplit() {
         const auto s_Models = CopyModels();
         const Bytes s_Settings = CopySettings();
-        PressTests(2);
-        Expect(CountType(24) == 24 && IsLook(c_Look24, true, false) && IsLook(c_Look29, false, false) && IsHooked(), "test 2: every NPC is type 24, red. Type 29 is green. The drawing is hooked");
+        DrawPicture();
+        Expect(g_Drawings.size() == 1 && AreOwnDrawn(), "chams off: one drawing, the game's");
+        On();
         DrawPicture();
         const auto s_Lists = g_Lists;
         const auto s_Near = g_Near;
-        Expect(g_Drawings.size() == 2, "the glows are drawn twice");
-        const Drawing& a = g_Drawings.front();
-        const Drawing& b = g_Drawings.back();
-        Expect(a.m_IsGames && a.m_Instinct == 0.75f && a.m_HasOtherArguments && a.m_Near == g_Near && a.m_Types[1] == 24 && a.m_Instincts == g_Instincts, "first the game's own drawing, with nothing changed");
-        Shapes s_Ours;
-        std::copy_if(g_Near.begin(), g_Near.end(), std::back_inserter(s_Ours), [](const Shape& s) { return s.m_Node != static_cast<int32_t>(g_Own[0].Index()) && s.m_Node != static_cast<int32_t>(g_Own[1].Index()) && NodeType(s.m_Node) == 24; });
-        Expect(!b.m_IsGames && s_Ours.size() == 24 && b.m_Near == s_Ours && b.m_Far.empty() && b.m_Instincts.empty(), "then ours: only the marked NPCs, not the game's own glows");
-        Expect(std::all_of(b.m_Types.begin(), b.m_Types.end(), [](uint8_t t) { return t == 29; }), "all of them as type 29");
-        Expect(b.m_Instinct == 0.f && b.m_HasOtherArguments && b.m_Players == a.m_Players && b.m_Players.size() == 1, "without Instinct, the other arguments are the same");
+        Expect(CountOn() == 24 && CountSplit() == 24, "all 24 NPCs are red and over that green, with all their parts");
+        Expect(ColorsOf(g_Models[3].Index(), true).empty() && ColorsOf(g_Models[4].Index(), true).empty(), "the dead one and the one too far away aren't in it");
+        Expect(g_Drawings.size() == 3 && HasRoom() && g_Drawings[1].m_Marks == 24 && g_Drawings[2].m_Marks == 48, "in two drawings: one mark for an NPC in red, two in green, none for its parts");
+        const Drawing &a = g_Drawings[0], &b = g_Drawings[1], &c = g_Drawings[2];
+        Expect(a.m_IsGames && a.m_Instinct == 0.75f && a.m_HasOtherArguments && a.m_Near == g_Near && a.m_Instincts == g_Instincts, "first the game's own drawing, with nothing changed");
+        Expect(AreOwnDrawn(), "with the game's own glows in it, and none of our NPCs");
+        Expect(!b.m_IsGames && !c.m_IsGames && b.m_Near.size() == 24 * 4 && b.m_Far.empty() && b.m_Instincts.empty() && c.m_Near == b.m_Near, "then ours: only the marked NPCs");
+        Expect(std::all_of(b.m_Near.begin(), b.m_Near.end(), [&](const Shape& s) { return std::find(s_Near.begin(), s_Near.end(), s) != s_Near.end(); }), "each item is the game's, unchanged");
+        Expect(b.m_Instinct == 0.f && b.m_HasOtherArguments && c.m_HasOtherArguments && b.m_Players == a.m_Players && b.m_Players.size() == 1, "without Instinct, the other arguments are the same");
         Expect(AreNodesBack() && g_Lists == s_Lists && g_Near == s_Near, "after it every type is back, and the game's lists were never written");
-        Run(1);
-        Expect(Shows("TEST 2 of 5, SPLIT: 24 in range, 24 marked, 0 refused") && Shows("Second drawing: 24 shapes in 1 drawings"), "the sign has the numbers");
 
         g_Allocations = 0;
         for (int i = 0; i < 100; ++i) CallDraw();
@@ -498,34 +636,102 @@ namespace {
         // The far list, and a list that is kept in place.
         g_Far = { { 3, static_cast<int32_t>(g_Models[2].Index()), 4 } };
         DrawPicture();
-        Expect(g_Drawings.size() == 2 && g_Drawings[1].m_Near.size() == 25 && g_Drawings[1].m_Near.back() == g_Far[0] && g_Drawings[1].m_Far.empty() && AreNodesBack(), "NPCs in the far list are in it too, one listed twice does no harm");
+        Expect(g_Drawings.size() == 3 && g_Drawings[1].m_Near.size() == 97 && std::count(g_Drawings[1].m_Near.begin(), g_Drawings[1].m_Near.end(), g_Far[0]) == 1 && g_Drawings[1].m_Marks == 24 && AreNodesBack(), "the far list is in it too, an NPC in both takes one mark");
         At<Shape>(g_Lists.data(), 0xD8) = g_Far[0];
         At<uint64_t>(g_Lists.data(), 0xE8) = 1ull << 62 | 1;
         CallDraw();
-        Expect(g_Drawings.size() == 2 && g_Drawings[1].m_Near.size() == 25 && g_Drawings[1].m_Near.back() == g_Far[0] && AreNodesBack(), "and with the list in its other form");
+        Expect(g_Drawings.size() == 3 && g_Drawings[1].m_Near.size() == 97 && AreNodesBack(), "and with the list in its other form");
         g_Far.clear();
 
-        // What others do meanwhile.
+        // The table of parts can say no, or name a node that takes no parts.
+        const uint32_t s_Part = g_Models[0].m_Parts[0];
+        HideLink(s_Part);
+        DrawPicture();
+        Expect(IsSplit(0) && g_Drawings[1].m_Marks == 25, "a part that belongs to nobody gets its own marks");
+        g_LinkBits[s_Part / 64] |= 1ull << s_Part % 64;
+        g_Models[0].Node()[0x28] = 2;
+        DrawPicture();
+        Expect(IsSplit(0) && g_Drawings[1].m_Marks == 27, "and so do the parts of a model that is of a kind without");
+        g_Models[0].Node()[0x28] = 0;
+
+        // The model itself isn't in the view's lists: the game draws no parts then.
+        PutPicture();
+        std::erase_if(g_Near, [](const Shape& s) { return s.m_Node == static_cast<int32_t>(g_Models[0].Index()); });
+        PutList(0xC0, g_Near);
+        g_Ticks += g_TicksPerSecond * 3;
+        g_Log.clear();
+        CallDraw();
+        Run(1);
+        Expect(IsBare(0) && IsSplit(1) && IsLogged("(3 loose)") && AreNodesBack(), "parts without their model aren't drawn, and the log counts them");
+        Off();
+        Expect(!IsHooked() && AreModelsBack(s_Models) && AreSettingsBack(s_Settings), "off: every NPC and all colours as before, the hook is out");
+    }
+
+    // The game gives no mark to the item whose number in the list is, by chance, the index of a part.
+    void TestUnluckyNumbers() {
+        On();
+        for (uint32_t i = 0; i < 50; i += 1 + i % 3) AddLink(i, static_cast<int32_t>(g_Own[0].Index()));
+        DrawPicture();
+        Expect(CountSplit() == 24 && HasRoom(), "every NPC is drawn, whatever numbers the game leaves out");
+        for (uint32_t i = 0; i < 50; ++i) HideLink(i);
+        Off();
+    }
+
+    void TestThrow() {
+        On();
+        for (const size_t s_Number : { 1, 2, 3 }) {
+            PutPicture();
+            g_ThrowIn = s_Number;
+            const bool s_IsThrough = TryDraw();
+            g_ThrowIn = 0;
+            const bool s_AreBack = AreNodesBack();
+            DrawPicture();
+            Expect(!s_IsThrough && s_AreBack && CountSplit() == 24 && AreNodesBack(), "a drawing that throws: the types are put back, and the next picture is split again");
+        }
+        Off();
+    }
+
+    void TestMeanwhile() {
+        On();
         g_DuringOurs = [] { NodeType(g_Models[0].Index()) = 5; };
         DrawPicture();
         Expect(NodeType(g_Models[0].Index()) == 5 && NodeType(g_Models[1].Index()) == 24, "a type that the game changes meanwhile isn't written over");
         g_DuringOurs = [] { g_DuringOurs = nullptr; const auto d = g_Drawings; CallDraw(); const size_t s_Count = g_Drawings.size(); g_Drawings = d; g_Drawings.resize(d.size() + s_Count); };
         DrawPicture();
-        Expect(g_Drawings.size() == 3 && AreNodesBack(), "a drawing within ours is only passed on");
+        Expect(g_Drawings.size() == 4 && AreNodesBack(), "a drawing within ours is only passed on");
 
-        // Lists that make no sense: the game's drawing goes on, ours is left out.
+        // A node that can be read and not written.
+        DWORD s_Access;
+        uint8_t* s_Part = NodeAt(g_Models[1].m_Parts[0]);
+        PutPicture();
+        VirtualProtect(s_Part, 0x1000, PAGE_READONLY, &s_Access);
+        const bool s_IsThrough = TryDraw();
+        VirtualProtect(s_Part, 0x1000, PAGE_READWRITE, &s_Access);
+        Expect(s_IsThrough && IsSplit(0) && IsSplit(2) && AreNodesBack(), "a type that can't be written is no crash, the others go on");
+        Off();
+    }
+
+    void TestBrokenLists() {
+        On();
+        // The game's drawing goes on, ours is left out.
         const auto IsLeftOut = [](const char* p_What) {
             g_AreListsBroken = true;
             CallDraw();
             g_AreListsBroken = false;
             Expect(g_Drawings.size() == 1 && g_Drawings[0].m_IsGames && AreNodesBack(), p_What);
         };
-        DrawPicture();
+        const auto IsInLog = [](const char* p_Text, const char* p_What) {
+            g_Log.clear();
+            g_Ticks += g_TicksPerSecond * 3;
+            Run(1);
+            Expect(IsLogged(p_Text), p_What);
+        };
+        PutPicture();
         At<uint64_t>(g_Lists.data(), 0xC0) = 0x10;
         At<uint64_t>(g_Lists.data(), 0xC8) = 0x10 + 5 * 16;
         IsLeftOut("a list that can't be read: only the game's drawing");
-        Run(1);
-        Expect(Shows("a list's items can't be read"), "and the sign says so");
+        IsInLog("a list's items can't be read", "and the log says so");
+        Expect(Shows("Chams: a list's items can't be read"), "and the sign, for as long as it lasts");
         At<uint64_t>(g_Lists.data(), 0xC8) = 0x7FFF00000000;
         IsLeftOut("a list without an end");
         At<uint64_t>(g_Lists.data(), 0xC8) = 0;
@@ -533,42 +739,63 @@ namespace {
         g_Near.assign(5000, { 0, static_cast<int32_t>(g_Models[1].Index()), 0 });
         PutList(0xC0, g_Near);
         IsLeftOut("a list that is too long to be one");
+        g_Near.resize(4000);
+        PutList(0xC0, g_Near);
+        g_Far.assign(200, { 0, static_cast<int32_t>(g_Models[1].Index()), 0 });
+        PutList(0xD8, g_Far);
+        IsLeftOut("more shapes than there is room for");
+        IsInLog("too many shapes", "and the log says that too");
+        g_Far.clear();
+        PutList(0xD8, g_Far);
         g_Near = { { 0, -1, 0 }, { 0, 4000, 0 } };
         PutList(0xC0, g_Near);
         IsLeftOut("things without a node");
-        const auto s_Table = At<void*>(g_Game, c_NodeTable);
-        At<void*>(g_Game, c_NodeTable) = nullptr;
-        IsLeftOut("no node table");
-        At<void*>(g_Game, c_NodeTable) = s_Table;
-
-        PressTests(1);
+        PutPicture();
+        for (const uintptr_t s_Pointer : { c_NodeTable, c_ManagerPointer }) {
+            const auto s_Table = At<void*>(g_Game, s_Pointer);
+            At<void*>(g_Game, s_Pointer) = nullptr;
+            IsLeftOut("one of the renderer's tables is missing");
+            At<void*>(g_Game, s_Pointer) = s_Table;
+        }
+        // The table of parts. The game's own code would hang or crash on these, so the marks aren't worked out.
+        g_IsWithoutMarks = true;
+        const auto GoesOn = [](const char* p_What) {
+            CallDraw();
+            Expect(g_Drawings.size() >= 3 && g_Drawings[1].m_Near.size() == 62 && AreNodesBack(), p_What);
+        };
+        const auto s_Table = At<std::array<uint8_t, 0x40>>(LinkTable(), 0);
+        At<uint32_t>(LinkTable(), 0x28) = 0;
+        GoesOn("a table of parts without buckets: every shape counts as an NPC of its own");
+        At<std::array<uint8_t, 0x40>>(LinkTable(), 0) = s_Table;
+        for (const size_t s_Offset : { 0, 8, 0x30, 0x38 }) {
+            At<uintptr_t>(LinkTable(), s_Offset) = 0x10;
+            GoesOn("or with a pointer that can't be read");
+            At<std::array<uint8_t, 0x40>>(LinkTable(), 0) = s_Table;
+        }
+        for (uint32_t i = 0; i < LinkCount(); ++i) g_Links[i] = { i, ~0u, 0 };
+        GoesOn("or with chains that go round");
+        g_IsWithoutMarks = false;
+        MakeLinks();
+        g_LinkBits = {};
+        g_LinkGroups = {};
+        for (const Model& m : g_Models) for (const uint32_t n : m.m_Parts) AddLink(n, static_cast<int32_t>(m.Index()));
         DrawPicture();
-        Expect(!IsHooked() && g_Drawings.size() == 1 && CountType(19) == 24, "the next test: the hook is out, one drawing");
+        Run(1);
+        Expect(CountSplit() == 24 && !Shows("Chams:"), "and with everything right again the NPCs are split again, and the warning goes");
         Off();
-        Expect(AreModelsBack(s_Models) && AreSettingsBack(s_Settings), "off: every NPC and all colours as before");
-
-        PressTests(2);
-        Off();
-        Expect(!IsHooked() && AreModelsBack(s_Models) && AreSettingsBack(s_Settings), "switched off in the split: all back, the hook is out");
     }
 
     void TestOtherHooks() {
         uint8_t* s_Entry = g_Game + c_Draw;
         const auto s_Models = CopyModels();
         const Bytes s_Settings = CopySettings();
-        PressTests(1);
         s_Entry[0] = 0xE9;
-        PressTests(1);
-        Expect(s_Entry[0] == 0xE9 && Shows("something else has hooked the glow drawing") && AreModelsBack(s_Models) && AreSettingsBack(s_Settings), "somebody else's hook is left alone, the split stays off");
+        Press(c_Key);
+        Expect(s_Entry[0] == 0xE9 && Shows("Chams stay off: something else has hooked the glow drawing") && AreModelsBack(s_Models) && AreSettingsBack(s_Settings), "somebody else's hook is left alone, chams stay off");
         s_Entry[0] = c_EntryBytes[0];
-        PressTests(1);
-        Expect(CountType(19) == 24, "the next press goes on with test 3");
-        Off();
 
         // One that is put over ours: a jump to where ours went, so that it still works.
-        PressTests(2);
-        std::array<uint8_t, 5> s_Hooked;
-        std::memcpy(s_Hooked.data(), s_Entry, 5);
+        On();
         s_Entry[4] ^= 1;
         const uint8_t s_Theirs = s_Entry[4];
         Off();
@@ -576,120 +803,100 @@ namespace {
         s_Entry[4] ^= 1;
         DrawPicture();
         Expect(g_Drawings.size() == 1, "ours then only passes the call on");
-        PressTests(2);
+        On();
         DrawPicture();
-        Expect(g_Drawings.size() == 2, "and is used again by the next split");
+        Expect(CountSplit() == 24, "and is used again by the next switch on");
         Off();
         Expect(!IsHooked(), "and taken out after it");
     }
 
-    void TestSight() {
-        const auto s_Models = CopyModels();
+    void TestLog() {
+        const float s_Shift[2] { 0.001f, -0.002f };
+        std::memcpy(g_View.data() + 0x360, s_Shift, sizeof(s_Shift));
+        At<int32_t>(g_Game, 0x3166978) = 2;
+        At<int32_t>(g_Game, 0x3166C2C) = 0;
+        At<std::array<uint32_t, 2>>(g_Game, 0x3C2BD24) = { 960, 540 };
+        LookAt(0.f);
         On();
-        Expect(IsBlocked(1) && IsSeen(0), "a wall in between: blocked");
-        const auto s_Walls = g_Solids;
-        g_Solids.clear();
-        Run(8);
-        Expect(IsBlocked(1), "the wall goes: not at once");
-        Run(35);
-        Expect(IsSeen(1), "but soon: seen");
-        g_Solids = s_Walls;
-        Run(43);
-        Expect(IsBlocked(1), "and blocked again");
-
-        // At an edge the answer changes all the time.
-        bool s_IsSteady = true;
-        for (int i = 0; i < 600; ++i) {
-            g_Solids = i / 5 % 2 ? std::vector<Solid>() : s_Walls;
-            Frame();
-            s_IsSteady = s_IsSteady && IsBlocked(1);
-        }
-        g_Solids = s_Walls;
-        Expect(s_IsSteady, "an answer that keeps changing doesn't change the colour");
-
-        // Only the head over a low wall.
-        const SVector3 f = g_People[0]->m_Npc.m_World.Trans;
-        g_Solids.push_back({ { f.x - 0.8f, f.y - 2.f, 0.f }, { f.x - 0.7f, f.y + 2.f, 1.3f }, 1, g_Wall.Ref() });
-        Wait(1.);
-        Expect(IsSeen(0), "a head over a low wall is enough to be seen");
-        g_Solids.back().m_High.z = 3.f;
-        Wait(1.);
-        Expect(IsBlocked(0), "a high wall isn't");
-        g_Solids = s_Walls;
-
-        // Bones that can't be read.
-        *reinterpret_cast<int32_t*>(g_People[1]->m_Npc.X() + 0x10C) = 1;
-        *reinterpret_cast<int32_t*>(g_People[0]->m_Npc.X() + 0x10C) = 1;
-        Wait(1.);
-        Expect(IsSeen(0) && IsBlocked(1), "without bones, two points over the feet do");
-        *reinterpret_cast<int32_t*>(g_People[1]->m_Npc.X() + 0x10C) = 0;
-        *reinterpret_cast<int32_t*>(g_People[0]->m_Npc.X() + 0x10C) = 0;
-
-        g_People[5]->m_IsAlive = false; // 23 of them, 4 a frame: everybody is the last of a frame at some time
-        int s_Most = 0;
-        bool s_IsReleased = true;
-        for (int i = 0; i < 60; ++i) {
-            g_Rays = 0;
-            Frame();
-            s_Most = std::max(s_Most, g_Rays);
-            s_IsReleased = s_IsReleased && g_Held == 0;
-        }
-        Expect(s_Most > 0 && s_Most <= 28, "at most 28 rays a frame");
-        Expect(s_IsReleased && g_BadInputs == 0, "every ray had clean input, and no hit's reference was kept over a frame");
-        g_People[5]->m_IsAlive = true;
-        Off();
-        Expect(AreModelsBack(s_Models), "after all these switches every NPC has its own type back");
-    }
-
-    void TestAllocations() {
-        On();
+        DrawPicture();
+        g_Log.clear();
         g_Ticks += g_TicksPerSecond * 3;
-        Run(2); // the line in the log
-        const auto s_Walls = g_Solids;
-        g_Solids.clear(); // and with marks changing
+        Run(1);
+        Expect(IsLogged("drawing: 24 NPCs in view, 24 split, 96 shapes (0 loose) in 2 drawings"), "the log has what was drawn");
+        Expect(IsLogged("picture 1920 x 1080, depth 960 x 540 before upscaling, upscaler 2 (0), shifted up to 0.96 x 1.08 pixels"), "and what the green is cut with");
+        Expect(IsLogged("at the crosshair: 1000, 8 m, marked, ok. Renderer: has it, type 24, fade 255, hidden false"), "and what the renderer keeps for the NPC at the crosshair");
+        At<uint32_t>(g_Models[0].Node(), 0x10) = 0x1000000;
+        g_Models[0].Node()[0x95] = 0;
+        g_Log.clear();
+        g_Ticks += g_TicksPerSecond * 3;
+        Run(1);
+        Expect(IsLogged("Renderer: has it, type 24, fade 0, hidden true") && IsLogged("24 marked, 0 refused, 23 up in the renderer"), "also when the game hides the model");
+        At<uint32_t>(g_Models[0].Node(), 0x10) = 0;
+        At<void*>(g_Models[0].m_Mem, 0xB8) = nullptr;
+        At<void*>(g_Models[2].m_Mem, 0xB8) = reinterpret_cast<void*>(0x10);
+        g_Log.clear();
+        g_Ticks += g_TicksPerSecond * 3;
+        Run(1);
+        Expect(IsLogged("Renderer: nothing") && IsLogged("22 up in the renderer"), "a node that is missing or can't be read says nothing");
+        for (const size_t i : { 0, 2 }) At<void*>(g_Models[i].m_Mem, 0xB8) = g_Models[i].Node();
+
+        g_Ticks += g_TicksPerSecond * 3;
+        Run(2); // the lines in the log
         g_Allocations = 0;
         Run(60);
-        Expect(IsSeen(1) && g_Allocations == 0, "no memory is allocated in an update or for the sign");
-        g_Solids = s_Walls;
+        Expect(g_Allocations == 0, "no memory is allocated in an update or for the sign");
         Off();
     }
 
-    void TestLimit() {
+    void TestCrowd() {
         const size_t s_First = g_Models.size();
         const auto s_Before = CopyModels();
-        for (int i = 0; i < 30; ++i) AddNpc(60.f + 2.f * i, 30.f + i, 1);
+        for (int i = 0; i < 70; ++i) AddNpc(2.f * i, 20.f + i, 1, 8); // 20 to 89 m
         On();
-        Expect(CountOn() == 40, "with 54 in range, 40 are marked");
+        Expect(CountOn() == 94, "with 94 in range, all 94 are marked");
+        DrawPicture();
+        Expect(CountSplit() == 62 && HasRoom() && AreNodesBack(), "62 are drawn in both colours, with no more marks than there are");
         bool s_IsNearest = true;
-        for (int i = 0; i < 30; ++i) s_IsNearest = s_IsNearest && g_Models[s_First + i].IsOn() == (i < 16);
-        Expect(s_IsNearest, "the nearest ones");
-        LookAt(100.f);
-        Expect(Shows("CHAMS ON: 54 in range, 40 marked") && Shows(": no mark left"), "the sign has both numbers, the others say there is no mark left");
-        LookAt(0.f);
-        PressTests(1);
-        Expect(CountType(29) == 31, "of a type that takes two marks, 31");
-        PressTests(1);
-        DrawPicture();
-        Expect(CountType(24) == 40 && g_Drawings.size() == 3 && g_Drawings[1].m_Near.size() == 31 && g_Drawings[2].m_Near.size() == 9 && AreNodesBack(), "the split has 40 again: its second drawing is done in parts of 31");
-        for (int i = 0; i < 100; ++i) g_Far.push_back({ 0, static_cast<int32_t>(g_Models[0].Index()), 0 });
-        DrawPicture();
-        Run(1);
-        Expect(g_Drawings.size() == 5 && Shows("too many shapes"), "and in 4 parts at most");
-        g_Far.clear();
-        Off();
-        On();
+        for (int i = 0; i < 70; ++i) s_IsNearest = s_IsNearest && (i < 38 ? IsSplit(s_First + i) : IsBare(s_First + i));
+        Expect(s_IsNearest, "the nearest ones. The others have neither colour, not red alone");
+        Expect(g_Drawings.size() == 4 && g_Drawings[1].m_Marks == 62 && g_Drawings[2].m_Marks == 62 && g_Drawings[3].m_Marks == 62, "in three drawings, one red and two green");
+        Expect(AreOwnDrawn(), "and the game's own glows still get their marks");
+        g_Allocations = 0;
+        for (int i = 0; i < 100; ++i) CallDraw();
+        Expect(g_Allocations == 0, "no memory is allocated for a crowd either");
 
-        const size_t s_Last = s_First + 15, s_Next = s_First + 16; // 45 and 46 m
-        Place(s_Next, 92.f, 44.f);
-        Wait(c_Settled);
-        Expect(g_Models[s_Last].IsOn() && !g_Models[s_Next].IsOn(), "one that is a little nearer doesn't take the last mark");
-        Place(s_Next, 92.f, 20.f);
-        Wait(c_Settled);
-        Expect(!g_Models[s_Last].IsOn() && g_Models[s_Next].IsOn() && CountOn() == 40, "one that is much nearer does");
+        // What it costs, with next to nothing done in the drawings themselves.
+        const auto TimeOf = [] {
+            LARGE_INTEGER a, b, f;
+            QueryPerformanceFrequency(&f);
+            QueryPerformanceCounter(&a);
+            for (int i = 0; i < 200; ++i) CallDraw();
+            QueryPerformanceCounter(&b);
+            return (b.QuadPart - a.QuadPart) * 1000. / f.QuadPart / 200;
+        };
+        g_IsWithoutMarks = true;
+        const double s_Time = TimeOf();
+        g_IsWithoutMarks = false;
+        printf("  %zu shapes, %.3f ms a picture\n", g_Near.size(), s_Time);
+        Expect(s_Time < 2., "a picture of the crowd takes under 2 ms of the drawing thread");
 
+        // Only those in the view count.
+        PutPicture();
+        std::erase_if(g_Near, [&](const Shape& s) { return s.m_Node < static_cast<int32_t>(g_Models[s_First + 20].Index()) && s.m_Node >= static_cast<int32_t>(g_Models[0].Index()); });
+        PutList(0xC0, g_Near);
+        CallDraw();
+        Expect(IsSplit(s_First + 69) && IsSplit(s_First + 38) && CountSplit() == 50, "with fewer in the view, the farthest are drawn as well");
         Off();
         Expect(CountOn() == 0 && AreModelsBack(s_Before), "all put back at once");
-        for (int i = 0; i < 30; ++i) Place(s_First + i, 180.f, 300.f);
+        for (int i = 0; i < 70; ++i) Place(s_First + i, 180.f, 300.f);
+
+        // More shapes than the game takes in one drawing.
+        for (int i = 0; i < 38; ++i) AddNpc(3.f * i, 4.f, 1, 30);
+        On();
+        DrawPicture();
+        Expect(CountSplit() == 62 && HasRoom() && g_Drawings.size() == 5, "NPCs of 31 shapes: red takes a second drawing, and nobody loses a part");
+        Off();
+        for (size_t i = s_First + 70; i < g_Models.size(); ++i) Place(i, 180.f, 300.f);
     }
 
     void TestRange() {
@@ -699,13 +906,13 @@ namespace {
         Expect(g_Models[0].IsOn(), "a marked one keeps it just over the range");
         Place(0, 0.f, 107.f);
         Run(5);
-        Expect(!g_Models[0].IsOn() && g_Models[0].Type() == 5 && Shows("1000: out of range"), "and loses it further out");
+        Expect(!g_Models[0].IsOn() && g_Models[0].Type() == 5, "and loses it further out");
         Place(0, 0.f, 101.f);
-        Wait(c_Settled);
+        Run(5);
         Expect(!g_Models[0].IsOn(), "it comes back inside the range only");
         Place(0, 0.f, 99.f);
-        Wait(c_Settled);
-        Expect(IsSeen(0), "at 99 m it does");
+        Run(5);
+        Expect(IsMarked(0), "at 99 m it does");
         Place(0, 0.f, std::numeric_limits<float>::quiet_NaN());
         Run(5);
         Expect(!g_Models[0].IsOn(), "one that is nowhere is put back");
@@ -716,31 +923,31 @@ namespace {
     void TestLeavesAlone() {
         LookAt(0.f);
         const Model& m = g_Models[0];
-        const auto GameClears = [&] { reinterpret_cast<void (*)(void*)>(Address(0x11C7AA0))(m.m_Mem); };
         m.GameSets(28);
         const auto s_Before = m.Copy();
+        g_Log.clear();
         On();
-        Expect(m.Copy() == s_Before && Shows("1000: 23 seen, refused: the game has type 28 on it"), "an NPC with the game's own override is left alone, the label says why");
-        GameClears();
+        Expect(m.Copy() == s_Before && IsLogged("NPC 1000 left alone: the game has its own type on it. Type 28"), "an NPC with the game's own override is left alone, the log says why");
+        m.GameClears();
         Run(3);
-        Expect(IsSeen(0), "when the game is done with it, it is marked");
+        Expect(IsMarked(0), "when the game is done with it, it is marked");
 
         Wait(1.5);
         m.GameSets(28);
         Run(3);
-        Expect(m.Type() == 28 && Shows("the game has type 28 on it"), "the game's type over ours stays");
+        Expect(m.Type() == 28, "the game's type over ours stays");
         Off();
         Expect(m.IsOn() && m.Type() == 28, "and isn't taken off with ours");
-        GameClears();
+        m.GameClears();
 
         On();
         Wait(1.5);
         int s_Marks = 0;
-        for (int i = 0; i < 120; ++i) { GameClears(); Frame(); s_Marks += m.IsOn(); }
-        Expect(s_Marks >= 1 && s_Marks <= 3 && Shows("the game took it off"), "when the game keeps taking ours off, we try once a second");
+        for (int i = 0; i < 120; ++i) { m.GameClears(); Frame(); s_Marks += m.IsOn(); }
+        Expect(s_Marks >= 1 && s_Marks <= 3, "when the game keeps taking ours off, we try once a second");
         Wait(1.5);
         m.GameChangesPlainType(9);
-        Expect(m.Type() == 23, "a plain change by the game waits below ours");
+        Expect(m.Type() == 24, "a plain change by the game waits below ours");
         Off();
         Expect(!m.IsOn() && m.Type() == 9, "and is what comes back");
         m.GameChangesPlainType(5);
@@ -748,11 +955,12 @@ namespace {
         const uintptr_t s_Vtable = At<uintptr_t>(m.m_Mem, 0);
         At<uintptr_t>(m.m_Mem, 0) = Address(0x1F5FD48); // a ZGeomEntity
         const auto s_Other = m.Copy();
+        g_Log.clear();
         On();
-        Expect(m.Copy() == s_Other && Shows("refused: its model is of an unknown kind") && Shows("1 refused"), "a model of another kind is left alone");
+        Expect(m.Copy() == s_Other && IsLogged("NPC 1000 left alone: its model is of an unknown kind") && IsLogged("1 refused"), "a model of another kind is left alone");
         At<uintptr_t>(m.m_Mem, 0) = s_Vtable;
         Run(3);
-        Expect(IsSeen(0), "the others go on, and it is marked when it is the right kind");
+        Expect(IsMarked(0), "the others go on, and it is marked when it is the right kind");
         Off();
 
         On();
@@ -760,15 +968,16 @@ namespace {
             Wear(*g_People[0], s_Bad);
             Run(10);
         }
-        Expect(Shows("1000: 23 seen, refused: ") && CountOn() > 20, "no model, or one that can't be read: left alone, no crash");
+        Expect(CountOn() > 20, "no model, or one that can't be read: left alone, no crash");
         Wear(*g_People[0], m.m_Mem);
         Off();
-        GameClears(); // its model came back after others, so ours on it was given up
+        m.GameClears(); // its model came back after others, so ours on it was given up
 
         At<void*>(g_People[0]->m_Npc.m_Mem, 0xC8) = g_Models[1].m_Mem + 8;
         const auto s_Mixed = m.Copy();
+        g_Log.clear();
         On();
-        Expect(m.Copy() == s_Mixed && Shows("refused: it has no model"), "a reference and a pointer that disagree: left alone");
+        Expect(m.Copy() == s_Mixed && IsLogged("NPC 1000 left alone: it has no model"), "a reference and a pointer that disagree: left alone");
         Off();
         Wear(*g_People[0], m.m_Mem);
 
@@ -777,68 +986,58 @@ namespace {
         Run(5);
         Wear(*g_People[0], m.m_Mem);
         Run(5);
-        Expect(IsSeen(0), "a model that is away for a moment is still known as ours");
+        Expect(IsMarked(0), "a model that is away for a moment is still known as ours");
         uintptr_t& s_Slot = At<uintptr_t>(g_Game, 0x1F5DB58 + 75 * 8);
         s_Slot += 16;
         const auto s_All = CopyModels();
-        const auto s_Walls = g_Solids;
-        g_Solids.clear();
-        Wait(1.);
-        Expect(CopyModels() == s_All && Shows("the glow calls are not the known ones"), "a changed slot is seen before the call");
+        g_Log.clear();
         Press(c_Key);
-        Expect(CopyModels() == s_All, "switching off doesn't call it either");
+        Expect(CopyModels() == s_All && IsLogged("the glow calls are not the known ones"), "a changed slot is seen before the call, also when switching off");
         s_Slot -= 16;
-        g_Solids = s_Walls;
         Run(3);
         Expect(CountOn() == 0, "and all are put back once it is right again");
     }
 
-    void TestDrawn() {
-        LookAt(0.f);
+    // The game's call runs and does nothing.
+    void TestStaysOn() {
+        const auto s_Before = CopyModels();
         On();
-        Draw();
-        Run(1);
-        Expect(!Shows("not drawn") && Shows("Renderer: type 23, fade 255, hidden no"), "the sign has what the renderer keeps for the NPC at the crosshair");
-        g_Models[1].Node()[0x95] = 0;
-        Run(1);
-        Expect(Shows("1001: 24 blocked, marked, not drawn"), "marked, but the renderer never brought it up: the label says so");
-        At<uint32_t>(g_Models[1].Node(), 0x10) = 0x1000000;
-        Run(1);
-        Expect(Shows("1001: 24 blocked, marked, hidden by the game, not drawn"), "and so when the game hides the model");
-        At<uint32_t>(g_Models[1].Node(), 0x10) = 0;
-        At<void*>(g_Models[1].Node(), 8) = g_Models[0].m_Mem;
-        At<void*>(g_Models[2].m_Mem, 0xB8) = reinterpret_cast<void*>(0x10);
-        At<void*>(g_Models[0].m_Mem, 0xB8) = nullptr;
-        Run(3);
-        Expect(Shows("1001: 24 blocked, marked") && !Shows("not drawn") && !Shows("Renderer:"), "a node that isn't theirs, or can't be read, says nothing");
-        for (size_t i = 0; i < 3; ++i) { At<void*>(g_Models[i].Node(), 8) = g_Models[i].m_Mem; At<void*>(g_Models[i].m_Mem, 0xB8) = g_Models[i].Node(); }
+        uint8_t& s_Clear = g_Game[0x11C7AA0];
+        const uint8_t s_Byte = s_Clear;
+        s_Clear = 0xC3;
+        g_Log.clear();
         Off();
+        Run(5);
+        Expect(CountOn() == 24 && IsLogged("ours didn't come off"), "ours that doesn't come off is noticed");
+        s_Clear = s_Byte;
+        Run(1);
+        Expect(CountOn() == 0 && AreModelsBack(s_Before), "it is still known as ours, and comes off as soon as it can");
     }
 
     void TestModelGone() {
         On();
         const Model s_Old = g_Models[0];
-        Expect(IsSeen(0), "an NPC is marked");
+        Expect(IsMarked(0), "an NPC is marked");
         g_Models[0] = MakeModel(3);
         Wear(*g_People[0], g_Models[0].m_Mem);
         DWORD s_Access;
         VirtualProtect(s_Old.m_Mem, c_ModelSize, PAGE_NOACCESS, &s_Access);
         Run(5);
-        Expect(IsSeen(0) && g_Models[0].Below() == 3, "it changes its clothes: the new model is marked, the old one never touched again");
+        Expect(IsMarked(0) && g_Models[0].Below() == 3, "it changes its clothes: the new model is marked, the old one never touched again");
         Off();
         Expect(!g_Models[0].IsOn() && g_Models[0].Type() == 3, "and put back");
 
         On();
         const Model s_Marked = g_Models[0];
         g_Models[0] = MakeModel(3);
-        g_Models[0].GameSets(23);
+        g_Models[0].GameSets(24);
         const auto s_New = g_Models[0].Copy();
         Wear(*g_People[0], g_Models[0].m_Mem);
         Run(5);
         Off();
-        Expect(g_Models[0].Copy() == s_New && s_Marked.IsOn(), "a new model that comes with the game's own 23 isn't taken for ours");
+        Expect(g_Models[0].Copy() == s_New && s_Marked.IsOn(), "a new model that comes with the game's own 24 isn't taken for ours");
         g_Models[0] = s_Marked;
-        reinterpret_cast<void (*)(void*)>(Address(0x11C7AA0))(s_Marked.m_Mem);
+        s_Marked.GameClears();
         Wear(*g_People[0], s_Marked.m_Mem);
     }
 
@@ -852,8 +1051,9 @@ namespace {
         --s_Active.m_nSize;
         VirtualProtect(m.m_Mem, c_ModelSize, PAGE_NOACCESS, &s_Access);
         Run(30);
+        g_Log.clear();
         Off();
-        Expect(Shows("1 NPCs get their own glow back when"), "switched off while the game has put a marked NPC away: the sign says one is left");
+        Expect(!IsLogged("nothing of ours is left"), "switched off while the game has put a marked NPC away: one is left");
         g_Ticks += g_TicksPerSecond * 20;
         Run(30);
         VirtualProtect(m.m_Mem, c_ModelSize, PAGE_READWRITE, &s_Access);
@@ -861,9 +1061,7 @@ namespace {
         ++s_Active.m_nSize;
         SwapOut();
         Run(3);
-        Expect(!m.IsOn() && m.Type() == 3, "when it returns it is put back");
-        Wait(3.);
-        Expect(Shows("nothing of ours is left"), "and the sign says so long enough to read it");
+        Expect(!m.IsOn() && m.Type() == 3 && IsLogged("nothing of ours is left"), "when it returns it is put back");
 
         On();
         SwapOut();
@@ -873,12 +1071,13 @@ namespace {
         On();
         ++s_Active.m_nSize;
         SwapOut();
-        Wait(c_Settled);
-        Expect(IsSeen(0) && !Shows("1000: 23 seen, refused"), "switched off and on in between: it is still known as ours");
+        g_Log.clear();
+        Run(5);
+        Expect(IsMarked(0) && !IsLogged("NPC 1000 left alone"), "switched off and on in between: it is still known as ours");
 
         g_People[0]->m_IsAlive = false;
         Run(2);
-        Expect(!m.IsOn() && m.Type() == 3 && !Shows("1000:"), "an NPC that dies gets its own glow back");
+        Expect(!m.IsOn() && m.Type() == 3, "an NPC that dies gets its own glow back");
         g_People[0]->m_IsAlive = true;
         Off();
     }
@@ -888,10 +1087,9 @@ namespace {
             const Bytes s_Before = CopySettings();
             const auto s_Models = CopyModels();
             Press(c_Key);
-            Wait(c_Settled);
-            const bool s_IsSame = AreSettingsBack(s_Before) && CopyModels() == s_Models;
+            const bool s_IsSame = AreSettingsBack(s_Before) && CopyModels() == s_Models && !IsHooked();
             if (!s_IsSame || !Shows(p_Reason)) for (const auto& s : g_Texts) printf("  sign: %s\n", s.c_str());
-            Expect(s_IsSame && Shows("CHAMS OFF") && Shows(p_Reason), p_What);
+            Expect(s_IsSame && Shows("Chams stay off") && Shows(p_Reason), p_What);
         };
         At<float>(g_Settings, 0x364) = std::numeric_limits<float>::quiet_NaN();
         Refuses("no usable width", "a target glow with a broken width isn't copied, chams stay off");
@@ -919,18 +1117,18 @@ namespace {
         At<void*>(g_Game, c_Manager + 0x448) = &s_Element + 1;
         At<uint64_t>(g_Game, c_Manager + 0x450) = reinterpret_cast<uint64_t>(&s_Element + 1);
         On();
-        Expect(LookAt_(c_Look24).m_Far == 200.f && LookAt_(c_Look23).m_Far == 200.f, "the settings are found with either form of the game's list");
+        Expect(LookAt_(c_Look24).m_Far == 200.f && LookAt_(c_Look29).m_Far == 200.f, "the settings are found with either form of the game's list");
         Off();
         At<void*>(g_Game, c_Manager + 0x440) = g_Node;
         At<uint64_t>(g_Game, c_Manager + 0x450) = 1ull << 62 | 1;
 
         const Bytes s_Before = CopySettings();
         On();
-        At<float>(g_Settings, c_Look23 + 0x34) = 55.f;
-        Wait(2.1);
-        Expect(Shows("Colours: the game has changed them"), "colours the game changes meanwhile are on the sign");
+        At<float>(g_Settings, c_Look24 + 0x34) = 55.f;
+        Run(1);
+        Expect(Shows("Chams: the game has changed the colours"), "colours the game changes meanwhile are on the sign");
         Off();
-        Expect(OnlyDiffer(s_Before, CopySettings(), { c_DirtyFlags, { c_Look23 + 0x30, c_Look23 + 0x38 } }) && At<float>(g_Settings, c_Look23 + 0x34) == 55.f,
+        Expect(OnlyDiffer(s_Before, CopySettings(), { c_DirtyFlags, { c_Look24 + 0x30, c_Look24 + 0x38 } }) && At<float>(g_Settings, c_Look24 + 0x34) == 55.f,
             "switched off, its change stays and all of ours goes");
         std::memcpy(g_Settings, s_Before.data(), s_Before.size());
 
@@ -938,44 +1136,32 @@ namespace {
         On();
         At<uint64_t>(g_Game, c_Manager + 0x450) = 1ull << 62;
         Off();
-        Expect(CountOn() == 0 && Shows("Colours: the level has no glow settings"), "colours that can't be put back are on the sign");
+        Expect(CountOn() == 0 && Shows("Chams: the level has no glow settings"), "colours that can't be put back are on the sign");
         At<uint64_t>(g_Game, c_Manager + 0x450) = 1ull << 62 | 1;
         Wait(2.1);
         Expect(AreSettingsBack(s_Before), "and put back as soon as they can");
     }
 
-    void TestRays() {
-        auto** s_Slot = *reinterpret_cast<uint8_t***>(g_Collision) + 20;
-        *s_Slot += 16;
-        g_Rays = 0;
-        const auto s_Models = CopyModels();
-        const Bytes s_Settings = CopySettings();
-        Press(c_Key);
-        Wait(c_Settled);
-        Expect(CopyModels() == s_Models && CopySettings() == s_Settings && g_Rays == 0 && Shows("Chams stay off: unknown ray function"), "an unknown ray function is never called, chams stay off");
-        *s_Slot -= 16;
-        On();
-        g_CollisionPointer = nullptr;
-        Wait(2.1);
-        Expect(IsSeen(0) && IsBlocked(1) && Shows("Seen or blocked isn't up to date: no collision manager"), "rays that go away: the marks stay, the sign warns");
-        g_CollisionPointer = reinterpret_cast<ZCollisionManager*>(g_Collision);
-        Off();
-    }
+    // The game makes everything new: no NPC has our type any more.
+    void ResetModels() { for (const Model& m : g_Models) { m.m_Mem[0x159] = 5; m.m_Mem[0x161] = 0x24; } }
 
     void TestLevelChange() {
         On();
-        Expect(IsSeen(0) && LookAt_(c_Look24).m_Far == 200.f, "NPCs and the colours are changed");
+        Expect(IsMarked(0) && LookAt_(c_Look24).m_Far == 200.f, "NPCs and the colours are changed");
 
         // Cleared, while the stage goes on saying "playing", with nonsense in the list.
         auto& s_Active = Globals::ActorManager->m_activatedActors;
         const auto s_Entries = std::vector(s_Active.data(), s_Active.data() + 3);
+        PutPicture();
         Hooks::ZEntitySceneContext_ClearScene->Call(g_SceneContext, true);
+        CallDraw();
+        Expect(g_Drawings.size() == 1 && g_Drawings[0].m_IsGames && !IsBare(0) && AreNodesBack(), "from the clear on the drawing is the game's alone, also before the next update");
         for (int i = 0; i < 3; ++i) s_Active.data()[i].m_pInterfaceRef = reinterpret_cast<ZActor*>(0x10);
-        g_CameraCalls = g_Rays = 0;
+        g_CameraCalls = 0;
         Frame();
-        Expect(Shows("The level was cleared, chams are off"), "a cleared level switches chams off");
+        Expect(Shows("The level was cleared, chams are off") && !IsHooked(), "a cleared level switches chams off, and the hook goes with the next update");
         Press(c_Key);
-        Expect(g_CameraCalls == 0 && g_Rays == 0 && Shows("The level isn't ready yet"), "nothing is read, the key says to wait");
+        Expect(g_CameraCalls == 0 && Shows("The level isn't ready yet"), "nothing is read, the key says to wait");
         for (int s_Stage = 1; s_Stage < 8; ++s_Stage) { SetStage(static_cast<ESceneLoadingStage>(s_Stage)); Run(4, s_Stage > 5); }
 
         // The new level has the same NPCs at the same addresses, and its own settings.
@@ -984,35 +1170,36 @@ namespace {
         MakeSettings();
         At<float>(g_Settings, c_Look24 + 0x20) = 1.25f; // like ours by chance
         const Bytes s_NewSettings = CopySettings();
-        for (const Model& m : g_Models) { m.m_Mem[0x159] = 5; m.m_Mem[0x161] = 0x24; }
+        ResetModels();
         g_Models[1].GameSets(24); // the game's own this time, on an NPC that had ours
         const auto s_Fresh = CopyModels();
         SetStage(ESceneLoadingStage::eLoading_ScenePlaying);
         Wait(3.);
         Expect(CopyModels() == s_Fresh && CopySettings() == s_NewSettings, "in the new level nothing is changed: what we did went with the old one");
+        g_Log.clear();
         On();
-        Expect(g_Models[1].Copy() == s_Fresh[1] && Shows("1001: 24 blocked, refused: the game has type 24 on it") && IsSeen(0), "on again: the game's own 24 is not taken for ours");
+        Expect(g_Models[1].Copy() == s_Fresh[1] && IsLogged("NPC 1001 left alone: the game has its own type on it. Type 24") && IsMarked(0), "on again: the game's own 24 is not taken for ours");
+        DrawPicture();
+        Expect(IsSplit(0), "and the drawing is split again");
         Off();
-        Expect(CopySettings() != s_NewSettings ? AreSettingsBack(s_NewSettings) : true, "off again: the new level's own colours");
-        reinterpret_cast<void (*)(void*)>(Address(0x11C7AA0))(g_Models[1].m_Mem);
+        Expect(AreSettingsBack(s_NewSettings), "off again: the new level's own colours");
+        g_Models[1].GameClears();
         std::free(s_OldSettings);
 
         // The same settings object over a restart: still ours to put back.
         On();
         Hooks::ZEntitySceneContext_ClearScene->Call(g_SceneContext, false);
-        for (const Model& m : g_Models) { m.m_Mem[0x159] = 5; m.m_Mem[0x161] = 0x24; }
+        ResetModels();
         const auto s_Restarted = CopyModels();
-        Wait(3.);
-        Expect(AreSettingsBack(s_NewSettings), "settings that stay over a restart are put back by themselves");
-        Expect(CopyModels() == s_Restarted, "and no NPC is touched");
-
-        PressTests(2);
-        Hooks::ZEntitySceneContext_ClearScene->Call(g_SceneContext, false);
-        for (const Model& m : g_Models) { m.m_Mem[0x159] = 5; m.m_Mem[0x161] = 0x24; }
         DrawPicture();
-        Expect(g_Drawings.size() == 1, "a level cleared in the split: with none of our NPCs left there is no second drawing");
+        Expect(g_Drawings.size() == 1, "a restart: the drawing is the game's alone at once");
         Wait(3.);
-        Expect(!IsHooked() && AreSettingsBack(s_NewSettings) && CopyModels() == s_Restarted, "and the hook and the colours go by themselves");
+        Expect(AreSettingsBack(s_NewSettings) && !IsHooked(), "settings that stay over a restart are put back by themselves, the hook is out");
+        Expect(CopyModels() == s_Restarted, "and no NPC is touched");
+        On();
+        DrawPicture();
+        Expect(IsSplit(0), "after the restart the key works as before");
+        Off();
     }
 
     void TestThingsMissing() {
@@ -1024,12 +1211,11 @@ namespace {
         s_Active.m_nSize = 0x7FFFFFFF; Run(5); s_Active.m_nSize = 0; Run(5); s_Active.m_nSize = s_Size;
         Globals::Hitman5Module->m_pEntitySceneContext = nullptr; Run(5);
         Globals::Hitman5Module->m_pEntitySceneContext = g_SceneContext; Run(20);
-        Wait(c_Settled);
-        Expect(IsSeen(0) && IsBlocked(1), "no camera, no player, a broken list and no scene are survived");
+        Expect(IsMarked(0) && IsMarked(1), "no camera, no player, a broken list and no scene are survived");
         std::swap(s_Active.data()[0], s_Active.data()[5]);
         s_Active.data()[6] = s_Active.data()[7]; // the same NPC twice
-        Wait(c_Settled);
-        Expect(IsSeen(0) && IsBlocked(1), "another order, or an NPC that is listed twice, too");
+        Run(5);
+        Expect(IsMarked(0) && IsMarked(1), "another order, or an NPC that is listed twice, too");
         s_Active.data()[6].m_entityRef = RefOf(g_People[6]->m_Npc);
         s_Active.data()[6].m_pInterfaceRef = reinterpret_cast<ZActor*>(g_People[6]->m_Npc.m_Mem);
         std::swap(s_Active.data()[0], s_Active.data()[5]);
@@ -1039,26 +1225,25 @@ namespace {
     }
 
     void TestUnknownGame() {
-        const auto Off = [](const char* p_Reason, const char* p_What) {
+        const auto StaysOff = [](const char* p_Reason, const char* p_What) {
             StartAgain();
             Run(20);
             const auto s_Models = CopyModels();
             const Bytes s_Settings = CopySettings();
-            g_CameraCalls = g_Rays = 0;
+            g_CameraCalls = 0;
             Press(c_Key);
             Press(c_Key);
-            PressTests(2);
-            Expect(!IsHooked() && CopyModels() == s_Models && CopySettings() == s_Settings && g_CameraCalls == 0 && g_Rays == 0 && Shows("CHAMS CAN'T RUN") && Shows(p_Reason), p_What);
+            Expect(!IsHooked() && CopyModels() == s_Models && CopySettings() == s_Settings && g_CameraCalls == 0 && Shows("Chams can't run") && Shows(p_Reason), p_What);
         };
         const int32_t s_Header = At<int32_t>(g_Game, 0x3C);
         DWORD s_Old;
         VirtualProtect(g_Game, 0x1000, PAGE_READWRITE, &s_Old);
         At<uint32_t>(g_Game, s_Header + 8) = 0x6B128686;
-        Off("another game build", "another game build: off, with the reason on the screen");
+        StaysOff("another game build", "another game build: off, with the reason on the screen");
         At<uint32_t>(g_Game, s_Header + 8) = 0x6B128685;
         for (const size_t s_Slot : { 75, 76 }) {
             At<uintptr_t>(g_Game, 0x1F5DB58 + s_Slot * 8) += 16;
-            Off("the glow calls are not the known ones", "an unknown function in a slot: off");
+            StaysOff("the glow calls are not the known ones", "an unknown function in a slot: off");
             At<uintptr_t>(g_Game, 0x1F5DB58 + s_Slot * 8) -= 16;
         }
         StartAgain();
@@ -1067,8 +1252,8 @@ namespace {
     }
 
     void TestUnload() {
-        PressTests(2);
-        Expect(IsHooked(), "the split is on");
+        On();
+        Expect(IsHooked(), "chams are on");
         const auto s_Models = CopyModels();
         const Bytes s_Settings = CopySettings();
         g_Removed = 0;
@@ -1088,6 +1273,7 @@ extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
     if (argc < 2 || !LayIn(argv[1])) return 1;
     MakeGame();
     MakeRenderer();
+    MakeLinks();
     MakeSettings();
     if (!StartMod_()) return 1;
     Expect(!IsHooked(), "the game's code isn't changed by the start");
@@ -1095,26 +1281,28 @@ extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
 
     AddNpc(0.f, 8.f, 5);                                  // 1000, in the open
     PutBetween(AddNpc(20.f, 12.f, 1), 1, g_Wall);         // 1001
-    PutBetween(AddNpc(-20.f, 12.f, 7), 7, g_Glass);       // 1002
+    AddNpc(-20.f, 12.f, 7);                               // 1002
     AddNpc(-40.f, 30.f, 0).m_IsAlive = false;             // 1003
     AddNpc(5.f, 120.f, 2);                                // 1004, too far
     for (int i = 0; i < 20; ++i) AddNpc(60.f + 5.f * i, 15.f, 1);
 
     TestOffUntilKey();
     TestEveryone();
-    TestVisibleOnlyTypes();
+    TestLinksAreReal();
     TestSplit();
+    TestUnluckyNumbers();
+    TestThrow();
+    TestMeanwhile();
+    TestBrokenLists();
     TestOtherHooks();
-    TestSight();
-    TestAllocations();
-    TestLimit();
+    TestLog();
+    TestCrowd();
     TestRange();
     TestLeavesAlone();
-    TestDrawn();
+    TestStaysOn();
     TestModelGone();
     TestAway();
     TestLooks();
-    TestRays();
     TestLevelChange();
     TestThingsMissing();
     TestUnknownGame();

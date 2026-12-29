@@ -154,6 +154,11 @@ in the master.
 
 ## How to write a handoff prompt for Agent 1 or Agent 2
 
+**Always paste the prompt into the chat.** The user is often on their iPhone over remote control and can't open files
+on the PC. Give the whole prompt in one code block they can copy (use four backticks, so code blocks inside it don't
+break it), with no "open this file" or "paste that path" in its place. Still save and push the file. Keep the text
+around the block to a line or two.
+
 Save each to `docs/handoff-prompts/` (`agent-1-<feature>.md`, `agent-2-<feature>.md`) so the user can paste it into
 a fresh session. A good prompt is self-contained, specific and checkable. Include, in this order:
 

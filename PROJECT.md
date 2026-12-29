@@ -337,3 +337,5 @@ clone on the PC. No license file yet.
 95. 2026-12-29: menu look approved by the user (`docs/reviews/menu-design-impl.md`). Preview only.
 96. 2026-12-29: user wants the new menu in the game. Prompt `docs/handoff-prompts/agent-1-menu-wire.md`: wire it into AimAssist, chams rows left out until chams move into AimAssist (separate task). Agent 2 skipped: menu code only, hooks unchanged.
 97. 2026-12-29: new menu wired into AimAssist (notes `docs/reviews/menu-wire-impl.md`). The old tabs are gone, hooks unchanged, chams rows left out with `m_HasChams`. New lab suite `mod-menu` uses every control in the real DLL. Build `daf52e51` in `projects\hitman-aim\menu-builds`, not installed. Next: the user installs it and does the 5 minute test in the notes, with old against new menu timing. Then chams move into AimAssist.
+
+98. 2026-12-29: new menu installed on the user's word. `AimAssist.dll` `DAF52E51...0783`, backups `Retail\mods\AimAssist.dll.bak-oldmenu` (`40F40BE2`) and `aimassist.ini.bak-oldmenu`. SDK, GlowProbe and Recorder unchanged. Not run in the game yet. The old-menu timing baseline was not taken.

@@ -1,6 +1,6 @@
 # Spec: modern menu with animations, previewed off game
 
-Status: approved 2026-12-23. Split and preview built (steps 1 and 2 of the workflow), look not approved yet, not wired into the mod.
+Status: spec approved 2026-12-23, look approved 2026-12-29 (`docs/reviews/menu-design-impl.md`). Preview only, not wired into the mod.
 
 ## Intent
 
@@ -17,28 +17,35 @@ They want to see and change it on the desktop before it goes into the game.
 
 ## Goals
 
-- A modern dark menu: left sidebar with icons, flat sections (see Direction), on/off switches, custom sliders, a
+- A modern dark menu: left sidebar with icons, two columns (see The look), on/off switches, custom sliders, a
   segmented Always hit / Wait picker, one accent colour.
 - Animations: fade and small content slide on open, gliding tab highlight, content fade on tab change, sliding switch
   knobs, controls brighten on hover. Short (about 0.1 to 0.2 s), driven by frame time.
 - A desktop preview the user can click through.
 
-## Direction
+## The look
 
-Second round, 2026-12-23: must not look like a generic generated UI. Checked against the rules of
-github.com/miqdadbadjuber/anti-slop (read, not installed). Replaces the rounded cards and hover glow of the first round.
+Settled 2026-12-29, from two inspiration pictures of the user and four layouts built in the preview. Replaces the
+one-column direction of 2026-12-23.
 
-- What it is: a settings sheet opened for a few seconds over a running game. Calm, uniform, little motion.
-- One column of rows. Section, label, control and number each have a fixed x, so the eye runs down one line.
-- The accent means "on" and nothing else. Solid white means "selected". The rest is shades of white.
-- Dark: it sits over the game. Red: the default accent the mod already had. Roboto: no new fonts allowed.
-- Icons show what the tab does: crosshair, eye, sliders.
-- Small corners on controls, slightly larger on the window. No card boxes, no glow, no pills.
-- No text or keyboard outline in the accent: a dark accent would hide it.
+- Two columns of rows on dark glass, in groups with a bold title. Every setting of a page shows at once.
+- Pages in a capsule of icons at the left: Aimbot, Visuals, Misc. The page's name is the heading.
+- A second glass panel at the right with 47's figure between corner brackets.
+- Rows are dark strips with rounded corners: name at the left, control in the middle or at the right, number at the right.
+- The accent marks what is on or set: switches, slider fills, the open page, the chosen half of a picker. A switch that is
+  on has a soft glow. Everything else is a shade of white. Default red.
+- Footer: aimbot and ESP on or off, frame rate, what is wrong with the aimbot, the panic key.
+- The glass is faked: a see-through gradient, a streak of light and a bright edge. Nothing is blurred.
+- Roboto and the Material icons the SDK already loads.
+
+**The figure:** a mannequin in 47's style (bald, dark suit, white shirt, tie, no real face). Our own model, made by
+`tools/menu-preview/make_figure.py`, nothing from the game. It turns by itself and by dragging, and shows box, tracer,
+skeleton, chams, look down, spin and the aim point as they are set.
 
 ## Not goals
 
-- No new features, settings or tabs. No change to what any control does, its range, default or whether it is saved.
+- No new features or settings, except a place for chams: on/off, colour seen, colour hidden. No change to what any other
+  control does, its range, default or whether it is saved.
 - No change to ESP boxes, skeletons, tracers or anything drawn outside the menu window.
 - No close animation (the menu draws nothing once closed, and that stays).
 - No new font files or libraries. No `ZHMModSDK.dll` change.
@@ -48,7 +55,7 @@ use for the sake of looks.
 
 ## What stays the same
 
-- Tabs Aimbot, ESP, Misc, and every control in them today (`Ui.cpp`, `DrawAimbotControls`, `DrawEspControls`,
+- Three tabs (ESP is now called Visuals), and every control in them today (`Ui.cpp`, `DrawAimbotControls`, `DrawEspControls`,
   `DrawSkeletonControls`, `Spin::DrawCheckbox`, `Spin::DrawLookDownCheckbox`).
 - Tooltips, disabled states, problem messages, the status line, keys (Insert, F11, End).
 - Slider clamping and Ctrl+click typing, the accent brightness limit, UI scale, window opacity, saved window position
@@ -88,17 +95,17 @@ These replace the "no animations, stock widgets only" lines in `custom-ui.md`. T
 
 ## Workflow
 
-1. Branch `menu` off `recoil`, worktree `ZHMModSDK-headbone`.
-2. Agent 1 builds the split and the preview, then iterates with the user in that session until they like the look.
-3. Only then: wire it into the mod and build. Install needs the user's word, with a backup.
+1. Done: the split and the preview.
+2. Done 2026-12-29: the look, changed with the user until they approved it.
+3. Next: wire it into the mod and build (steps in the notes). Install needs the user's word, with a backup.
 4. Agent 2: skipped while the change stays in menu code. Needed if the SDK, a hook or game memory access changes.
 
 ## Done
 
-1. The user approves the look in the preview.
+1. The user approves the look in the preview. Done 2026-12-29.
 2. In game: every control does what it did before, settings still save, Insert and F11 behave the same, the menu looks
    like the preview, and no noticeable frame rate change with it closed or open.
 
 ## Left to the builder
 
-Exact colours, sizes, spacing, timing curves and widget drawing. All of it gets judged in the preview.
+Nothing about the look. How the mod fills the model and applies the changes.

@@ -24,7 +24,7 @@ static_assert(sizeof(GlowLook) == 0x38);
 // The object is looked up for every use and never kept. Functions return null when it worked, otherwise why not.
 class GlowLooks {
 public:
-    static constexpr std::array<uint8_t, 6> c_Types { 24, 23, 29, 19, 20, 21 }; // the ones that can be written
+    static constexpr std::array<uint8_t, 3> c_Types { 24, 23, 29 }; // the ones that can be written
     static constexpr uint8_t c_ReferenceType = 8;               // contract target, which the game shows in Instinct
     static constexpr float c_FadeNear = 150.f;                  // up to here a painted type has its full colour
 
@@ -34,17 +34,18 @@ public:
 
     const char* Read(uint8_t p_Type, GlowLook& p_Look) const;
     const char* Paint(uint8_t p_Type, const Color& p_Body, const Color& p_Edge);
+    const char* Hide(uint8_t p_Type); // everything is too far away for it, so the game gives it no mark and draws nothing
     const char* PutBack(uint8_t p_Type);
 
     bool IsPainted(uint8_t p_Type) const;
     bool IsAnyPainted() const;
-    bool HasGameChanged(uint8_t p_Type) const; // since it was painted
+    bool HasGameChangedAny() const; // since they were painted
 
     // The settings object may go with the level or stay. PutBack finds out which.
     void OnLevelCleared();
 
 private:
-    struct Change {
+    struct Painted {
         bool m_IsOn = false;
         bool m_IsFromOldLevel = false;
         GlowLook m_Old;
@@ -52,8 +53,9 @@ private:
     };
 
     const char* FindSettings(uintptr_t& p_Settings) const;
+    const char* Change(uint8_t p_Type, const GlowLook& p_Look);
     const char* Write(uint8_t p_Type, const GlowLook& p_Look) const;
 
     uintptr_t m_ModuleBase = 0; // stays 0 when the setters are not the known ones
-    std::array<Change, c_Types.size()> m_Changes {};
+    std::array<Painted, c_Types.size()> m_Painted {};
 };

@@ -160,8 +160,6 @@ SCORES = {
     "fast-turn": (CLIP_1, ["--from", "2600", "--to", "3400", "--presses", "25", "--faults"], 14),
     "own-presses": (CLIP_2, ["--from", "19300", "--to", "20260", "--presses", "2", "--own", "2", "--deaths", "1"], 5),
 }
-# sight_test.py: name -> recording, checks
-SIGHTS = {"1": (CLIP_1, 14), "2": (CLIP_2, 28), "3": (CLIP_3, 7)}
 WHOLE_CLIPS = {"whole-1": (CLIP_1, 37), "whole-2": (CLIP_2, 37), "whole-3": (CLIP_3, 40)}
 
 # Patterns that are known not to match 3.300.1.0 as they should, see docs/version-check.md. The mod uses none of them.
@@ -214,7 +212,5 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               PassLines("ALL PASSED"), 120),
         *replay_suites(python, tools, clips, whole_clips),
         *score_suites(python, tools, clips),
-        Suite("glow", "glow", ["glow.exe", exe], 163, PassLines("ALL PASSED"), 120, needs_exe=True),
-        *[Suite(f"sight-{name}", "sight", [python, "-I", str(tools / "glow/sight_test.py"), "test.exe", str(clips / clip)], checks,
-                PassLines("ALL PASSED"), clip=clips / clip) for name, (clip, checks) in SIGHTS.items()],
+        Suite("glow", "glow", ["glow.exe", exe], 155, PassLines("ALL PASSED"), 120, needs_exe=True),
     ]

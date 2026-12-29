@@ -20,6 +20,9 @@ namespace GameMemory {
         return TryRead(p_From, s_Value) && s_Value == p_Expected;
     }
 
+    // Writes one byte, but only over the value it should have. False when it has another, or can't be written.
+    bool TryReplace(uintptr_t p_At, uint8_t p_Expected, uint8_t p_New);
+
     // Everything this mod knows about addresses was read in HITMAN3.exe 3.300.1.0.
     bool IsKnownBuild(uintptr_t p_ModuleBase);
 }

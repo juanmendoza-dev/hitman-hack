@@ -166,20 +166,16 @@ class Builder:
                          [source, self.source], self.changed_files(folder, [*sorted(source.glob("*.cpp")), self.source / "BoneRead.cpp"]))
         self.link_mod(folder, "Recorder.dll", plain(link_with["LINK_FLAGS"], "link"), link_with["LINK_LIBRARIES"].split())
 
-    def glow_source(self) -> Path:
-        folder = self.source / "GlowProbe"
-        if not folder.exists():
-            raise Missing("no chams source (Mods/GlowProbe)")
-        return folder
-
     def build_glow_mod(self, folder: Path):
-        """GlowProbe.dll, like the recorder. Its rays are the recorder's."""
+        """GlowProbe.dll, like the recorder."""
         compile_with, link_with = self.ninja_block()
         shipped = REPO / "Mods/AimAssist/CMakeLists.txt"
         plain = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)]
-        source, recorder = self.glow_source(), self.recorder_source()
+        source = self.source / "GlowProbe"
+        if not source.exists():
+            raise Missing("no chams source (Mods/GlowProbe)")
         self.compile_mod(folder, [d.replace("AimAssist", "GlowProbe") for d in compile_with["DEFINES"].split()], plain(compile_with["FLAGS"], "compile"),
-                         [source, self.source, recorder], [*sorted(source.glob("*.cpp")), self.source / "BoneRead.cpp", recorder / "RayCaster.cpp"])
+                         [source], sorted(source.glob("*.cpp")))
         self.link_mod(folder, "GlowProbe.dll", plain(link_with["LINK_FLAGS"], "link"), link_with["LINK_LIBRARIES"].split())
 
     # ---- Programs that run the DLL, over the stand-in ZHMModSDK.dll ----
@@ -275,9 +271,6 @@ class Builder:
 
     def build_tracers(self, folder: Path):
         self.build_test(folder, "c++20", [TOOLS / "tracers/tracer_test.cpp"], [self.source])
-
-    def build_sight(self, folder: Path):
-        self.build_test(folder, "c++latest", [TOOLS / "glow/sight_test.cpp"], [self.glow_source()])
 
     def recorder_source(self) -> Path:
         folder = self.source / "Recorder"

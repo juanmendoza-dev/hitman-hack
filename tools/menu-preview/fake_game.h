@@ -42,6 +42,7 @@ struct FakeGame {
         m.m_EspDistance = { 60.f, 10.f, 200.f };
         m.m_SkeletonThickness = { 1, 1, 4 };
         m.m_SkeletonRange = { 40.f, 5.f, 100.f };
+        m.m_HasChams = true;
         m.m_SpinSpeed = { 720.f, 90.f, 1800.f };
         m.m_LookDownAngle = { 60.f, 0.f, 80.f };
         m.m_Build = "AimAssist built " __DATE__ " " __TIME__ ", for HITMAN 3 3.300.1.0";

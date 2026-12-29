@@ -415,7 +415,7 @@ namespace Menu {
             };
 
             FigureLook s_Look;
-            s_Look.m_Chams = s_Show(Shown::Chams, m.m_Chams);
+            s_Look.m_Chams = s_Show(Shown::Chams, m.m_HasChams && m.m_Chams);
             s_Look.m_Seen = m.m_ChamsSeen;
             s_Look.m_Hidden = m.m_ChamsHidden;
             s_Look.m_Box = s_Show(Shown::Box, m.m_Esp);
@@ -532,8 +532,12 @@ namespace Menu {
                     BeginColumn(s_Second, s_Width);
                     Title("Skeleton");
                     SkeletonRows();
-                    Title("Chams");
-                    ChamsRows();
+
+                    if (m_Model.m_HasChams) {
+                        Title("Chams");
+                        ChamsRows();
+                    }
+
                     break;
                 default:
                     Title("Anti-aim");

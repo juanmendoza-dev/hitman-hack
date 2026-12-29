@@ -5,11 +5,12 @@
 // The menu's own drawn controls. Only imgui.h, so tools/menu-preview compiles the same file. Every control sits on a real
 // ImGui item: IDs, active state, keyboard navigation, BeginDisabled and item tooltips work as with the stock widgets.
 //
-// Two colours carry meaning: the accent is "on", solid white is "selected". Everything else is a shade of white.
+// The accent marks what is on or set: switches, slider fills, the open page. Everything else is a shade of white on glass.
 namespace Menu {
     // In font sizes, like every other size here.
-    constexpr float c_RowHeight = 1.75f;
-    constexpr float c_ControlRounding = 0.16f;
+    constexpr float c_RowHeight = 2.1f;
+    constexpr float c_RowRounding = 0.5f;
+    constexpr float c_RowPadding = 0.8f; // left and right, inside a row
     constexpr float c_LabelAlpha = 0.86f; // white
 
     struct Fonts {
@@ -36,12 +37,13 @@ namespace Menu {
         ImVec2 m_Pos;
         float m_Width = 0.f;
         float m_Height = 0.f;
-        float m_Control = 0.f; // from m_Pos.x
+        float m_Padding = 0.f; // left and right
+        float m_Control = 0.f; // from the label's left edge
         float m_Value = 0.f; // width kept free for the number
-        float m_LabelAlpha = c_LabelAlpha;
-
-        float ControlX() const { return m_Pos.x + m_Control; }
-        float ControlWidth() const { return m_Width - m_Control - m_Value; }
+        float Left() const { return m_Pos.x + m_Padding; }
+        float Right() const { return m_Pos.x + m_Width - m_Padding; }
+        float ControlX() const { return Left() + m_Control; }
+        float ControlWidth() const { return Right() - m_Value - ControlX(); }
     };
 
     // What every control needs, set up once per frame.
@@ -53,13 +55,11 @@ namespace Menu {
 
         // p_Alpha multiplies the colour's own. Goes through GetColorU32, so fades and BeginDisabled apply.
         static ImU32 White(float p_Alpha);
-        // Text that a white block slides under: white at p_Alpha without it, near-black when fully covered.
-        static ImU32 TextOnBlock(float p_Covered, float p_Alpha);
+        ImU32 Accent(float p_Alpha) const;
 
         void Animate(ControlAnim& p_Anim, float p_Target, bool p_Hovered) const;
 
         // Each returns whether the user changed the value (or pressed it) this frame. Labels are ImGui labels ("Range##x").
-        // The label is drawn in the current font.
         bool Toggle(const Row& p_Row, const char* p_Label, bool& p_Value, ControlAnim& p_Anim) const;
         bool Slider(
             const Row& p_Row, const char* p_Label, float& p_Value, float p_Min, float p_Max, const char* p_Format,
@@ -73,9 +73,13 @@ namespace Menu {
             int& p_Selected, ControlAnim& p_Anim
         ) const;
         bool Colour(const Row& p_Row, const char* p_Label, float* p_Rgba, bool p_HasAlpha) const;
-        bool Button(const ImVec2& p_Pos, const char* p_Label, ControlAnim& p_Anim) const;
-
-        void Key(const ImVec2& p_Pos, const char* p_Key) const;
+        // p_Right is the button's right edge.
+        bool Button(const Row& p_Row, float p_Right, const char* p_Label, ControlAnim& p_Anim) const;
+        // Faked glass: a see-through dark gradient, a soft streak of light and a thin bright edge. Nothing is blurred.
+        void Glass(const ImVec2& p_Min, const ImVec2& p_Max, float p_Rounding, float p_Opacity) const;
+        void RowPane(const Row& p_Row, float p_Hover) const;
+        // Its right edge is at p_Right.
+        void Key(const Row& p_Row, float p_Right, const char* p_Key) const;
         // Text centred on one row's height.
         void Label(const ImVec2& p_Pos, float p_RowHeight, ImU32 p_Color, const char* p_Text) const;
         // Wrapped text; returns its height.

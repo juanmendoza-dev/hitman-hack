@@ -1,8 +1,8 @@
 // Desktop preview of the mod's menu (docs/specs/menu-redesign.md). Compiles the mod's own Menu.cpp and MenuWidgets.cpp
 // against the SDK's ImGui build and fonts, with fake game data.
 //   menu_preview.exe [background image]                    the window
-//   menu_preview.exe --shots <folder> [background image]   a PNG of every tab and state
-//   menu_preview.exe --test                                scripted clicks and drags, no window
+//   menu_preview.exe --shots <folder> [names starting with] [background image]   a PNG of every tab and state
+//   menu_preview.exe --test [one part, see menu_test.cpp]                    scripted clicks and drags, no window
 #include <Windows.h>
 
 #include <chrono>
@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <imgui.h>
@@ -24,7 +25,7 @@
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
-int RunMenuTests();
+int RunMenuTests(std::string_view p_Only);
 
 namespace {
     constexpr const char* c_MenuWindow = "HITMAN HACKS###AimAssistWindow";
@@ -46,7 +47,7 @@ namespace {
     }
 
     // The picture, cropped to fill the screen. Without one, a rough room with bright and dark parts to judge opacity on.
-    void DrawBackground(const Background& p_Background, bool p_Show) {
+    void DrawBackground(const Background& p_Background, bool p_Show, bool p_Bright = false) {
         const ImGuiViewport* s_Viewport = ImGui::GetMainViewport();
         ImDrawList* s_List = ImGui::GetBackgroundDrawList();
         const ImVec2 s_Pos = s_Viewport->Pos;
@@ -55,6 +56,15 @@ namespace {
 
         if (!p_Show) {
             s_List->AddRectFilled(s_At(0.f, 0.f), s_At(1.f, 1.f), IM_COL32(20, 20, 20, 255));
+            return;
+        }
+
+        if (p_Bright) {
+            // Snow in the sun: the worst case for white text.
+            s_List->AddRectFilledMultiColor(
+                s_At(0.f, 0.f), s_At(1.f, 1.f), IM_COL32(214, 232, 250, 255), IM_COL32(255, 255, 255, 255),
+                IM_COL32(255, 255, 255, 255), IM_COL32(236, 240, 246, 255)
+            );
             return;
         }
 
@@ -114,6 +124,7 @@ namespace {
         bool m_Click = false;
         ImGuiKey m_Modifier = ImGuiKey_None; // held during the click
         int m_TabPresses = 0; // moves the keyboard focus this many controls on
+        bool m_Bright = false;
     };
 
     void TurnEverythingOn(FakeGame& p_Game) {
@@ -158,7 +169,28 @@ namespace {
             };
         };
 
+        // What a player would have on, for looking at the design.
+        const auto s_Look = [](const char* p_Name, Tab p_Tab, bool p_Bright = false) {
+            Shot s_Shot { p_Name, 1920, 1080, [=](FakeGame& p_Game) {
+                Menu::Model& m = p_Game.m_Model;
+                m.m_Tab = p_Tab;
+                m.m_Aimbot = true;
+                m.m_Opacity.m_Value = 0.86f;
+
+                if (p_Tab != Tab::Aimbot) {
+                    m.m_Esp = m.m_Skeleton = m.m_Chams = m.m_Tracers = true;
+                    m.m_BoxColour[1] = m.m_BoxColour[2] = 0.25f;
+                }
+            } };
+            s_Shot.m_Bright = p_Bright;
+            return s_Shot;
+        };
+
         return {
+            s_Look("look-aimbot", Tab::Aimbot),
+            s_Look("look-visuals", Tab::Esp),
+            s_Look("look-misc", Tab::Misc),
+            s_Look("look-bright", Tab::Esp, true),
             { "aimbot", 2560, 1080, s_Tab(Tab::Aimbot, true) },
             { "esp", 2560, 1080, s_Tab(Tab::Esp, true) },
             { "misc", 2560, 1080, s_Tab(Tab::Misc, true) },
@@ -180,19 +212,23 @@ namespace {
             { "aimbot-black-accent", 2560, 1080, s_Accent(0.f, 0.f, 0.f, 0.95f) },
             { "aimbot-blue-opacity-50", 2560, 1080, s_Accent(0.2f, 0.45f, 1.f, 0.5f) },
             { "aimbot-opening", 2560, 1080, s_Tab(Tab::Aimbot, true), 6 },
-            { "aimbot-tooltip", 2560, 1080, s_Tab(Tab::Aimbot, true), 120, ImVec2(32.f, 7.9f) },
-            { "aimbot-typing", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, ImVec2(32.f, 7.9f), true, ImGuiMod_Ctrl },
-            { "misc-picker", 2560, 1080, s_Tab(Tab::Misc, true), 60, ImVec2(26.4f, 9.9f), true },
+            { "aimbot-tooltip", 2560, 1080, s_Tab(Tab::Aimbot, true), 120, ImVec2(17.f, 9.1f) },
+            { "aimbot-typing", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, ImVec2(17.f, 9.1f), true, ImGuiMod_Ctrl },
+            { "misc-picker", 2560, 1080, s_Tab(Tab::Misc, true), 60, ImVec2(48.1f, 6.6f), true },
             { "aimbot-focus-tab", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 1 },
             { "aimbot-focus-switch", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 4 },
             { "aimbot-focus-slider", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 5 },
         };
     }
 
-    int SaveShots(const std::filesystem::path& p_Folder, const std::wstring& p_Background) {
+    int SaveShots(const std::filesystem::path& p_Folder, const std::string& p_Only, const std::wstring& p_Background) {
         std::filesystem::create_directories(p_Folder);
 
         for (const Shot& s_Shot : MakeShots()) {
+            if (!std::string_view(s_Shot.m_Name).starts_with(p_Only)) {
+                continue;
+            }
+
             ImGui::CreateContext();
             ImGuiIO& s_IO = ImGui::GetIO();
             s_IO.IniFilename = nullptr;
@@ -236,7 +272,7 @@ namespace {
                 ImGui_ImplDX12_NewFrame();
                 SetSdkFontScale(s_IO.DisplaySize.y);
                 ImGui::NewFrame();
-                DrawBackground(s_Background, true);
+                DrawBackground(s_Background, true, s_Shot.m_Bright);
                 DrawMenu(s_Game, s_State);
                 ImGui::Render();
                 s_Gpu.Render(ImGui::GetDrawData());
@@ -299,6 +335,7 @@ namespace {
 
     struct PreviewSettings {
         bool m_ShowBackground = true;
+        bool m_Bright = false;
         float m_Speed = 1.f;
         bool m_Quit = false;
         float m_DrawMicroseconds = 0.f;
@@ -339,6 +376,8 @@ namespace {
         }
 
         ImGui::Checkbox("Background", &p_Settings.m_ShowBackground);
+        ImGui::SameLine();
+        ImGui::Checkbox("Bright", &p_Settings.m_Bright);
         ImGui::SliderFloat("Animation speed", &p_Settings.m_Speed, 0.1f, 1.f, "%.1fx");
         ImGui::SeparatorText("What the game reports");
         ImGui::Checkbox("Aim key works", &p_Game.m_AimKeyBound);
@@ -405,7 +444,7 @@ namespace {
             SetSdkFontScale(s_IO.DisplaySize.y);
             s_IO.DeltaTime *= s_Settings.m_Speed;
             ImGui::NewFrame();
-            DrawBackground(s_Background, s_Settings.m_ShowBackground);
+            DrawBackground(s_Background, s_Settings.m_ShowBackground, s_Settings.m_Bright);
 
             if (g_MenuOpen) {
                 const auto s_Start = Clock::now();
@@ -444,13 +483,13 @@ int wmain(int argc, wchar_t** argv) {
     const auto s_Arg = [&](int p_Index) { return p_Index < argc ? std::wstring(argv[p_Index]) : std::wstring(); };
 
     if (s_Arg(1) == L"--test") {
-        return RunMenuTests();
+        return RunMenuTests(std::filesystem::path(s_Arg(2)).string());
     }
 
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     if (s_Arg(1) == L"--shots") {
-        return SaveShots(s_Arg(2), s_Arg(3));
+        return SaveShots(s_Arg(2), std::filesystem::path(s_Arg(3)).string(), s_Arg(4));
     }
 
     // The game window is per-pixel too: no blurry scaling by Windows.

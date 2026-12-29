@@ -2,10 +2,13 @@
 // active item until release (saving waits for that), limits hold, greyed controls do nothing, no tab scrolls at UI scale 1,
 // and an open menu allocates nothing per frame.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include <imgui.h>
@@ -42,6 +45,7 @@ namespace {
         FakeGame m_Game;
         Menu::State m_State;
         uint64_t m_Seen = 0; // changes since the last Clear
+        float m_Microseconds = 0.f; // spent in Menu::Draw
 
         explicit Session(float p_Width = 2560.f, float p_Height = 1080.f) {
             ImGui::CreateContext();
@@ -69,7 +73,10 @@ namespace {
 
                 if (p_Open) {
                     m_Game.Update();
+                    const auto s_Start = std::chrono::steady_clock::now();
                     Menu::Draw(m_Game.m_Model, m_State);
+                    m_Microseconds +=
+                        std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - s_Start).count();
                     m_Game.Apply();
                     m_Seen |= m_Game.m_Model.m_Changes;
                 }
@@ -346,7 +353,7 @@ namespace {
     void TestEspTab() {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
-        m.m_Esp = m.m_Skeleton = true;
+        m.m_Esp = m.m_Skeleton = m.m_Chams = true;
         s.Show(Tab::Esp);
         TestToggle(s, Control::Esp, "ESP", m.m_Esp);
         TestToggle(s, Control::Tracers, "Tracers", m.m_Tracers);
@@ -357,6 +364,15 @@ namespace {
 
         TestColour(s, Control::BoxColour, "Box colour", m.m_BoxColour);
         TestColour(s, Control::SkeletonColour, "Colour##skeleton", m.m_SkeletonColour);
+
+        TestToggle(s, Control::Chams, "Chams", m.m_Chams);
+        TestColour(s, Control::ChamsSeen, "Colour seen", m.m_ChamsSeen);
+        TestColour(s, Control::ChamsHidden, "Colour hidden", m.m_ChamsHidden);
+        const ImVec2 s_Seen = Center(s.ItemInId("Colour seen", "##ColorButton"));
+        m.m_Chams = false;
+        TestGreyed(s, s_Seen, "chams colour");
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "greyed chams colour opened its picker");
+        m.m_Chams = true;
 
         const ImVec2 s_Tracers = Center(s.Item("Tracers"));
         const ImVec2 s_Range = Center(s.Item("Range##skeleton", true));
@@ -370,7 +386,7 @@ namespace {
         TestGreyed(s, s_Range, "skeleton range under ESP off");
     }
 
-    void TestMiscTab() {
+    void TestAntiAim() {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
         m.m_Spin = m.m_LookDown = true;
@@ -379,6 +395,21 @@ namespace {
         TestToggle(s, Control::LookDown, "Look down", m.m_LookDown);
         TestSlider(s, Control::SpinSpeed, "Spin speed", m.m_SpinSpeed);
         TestSlider(s, Control::LookDownAngle, "Look-down angle", m.m_LookDownAngle);
+
+        const ImVec2 s_Spin = Center(s.Item("Spin"));
+        m.m_Spin = false;
+        s.m_Game.m_Spin = 4;
+        TestGreyed(s, s_Spin, "spin on the wrong build");
+        s.m_Game.m_Spin = 3;
+        s.Frame(2);
+        s.Click(s_Spin);
+        CHECK(m.m_Spin, "a failed hook can be tried again");
+    }
+
+    void TestMiscTab() {
+        Session s;
+        Menu::Model& m = s.m_Game.m_Model;
+        s.Show(Tab::Misc);
         TestSlider(s, Control::Opacity, "Window opacity", m.m_Opacity);
 
         TestColour(s, Control::Accent, "Accent colour", m.m_Accent);
@@ -410,28 +441,20 @@ namespace {
         m.m_Opacity.m_Value = 0.6f;
         s.Click(Center(s.Item("Reset UI settings")));
         CHECK(m.m_Opacity.m_Value == 0.95f && !m.m_Tracers, "reset ui");
-
-        const ImVec2 s_Spin = Center(s.Item("Spin"));
-        m.m_Spin = false;
-        s.m_Game.m_Spin = 4;
-        TestGreyed(s, s_Spin, "spin on the wrong build");
-        s.m_Game.m_Spin = 3;
-        s.Frame(2);
-        s.Click(s_Spin);
-        CHECK(m.m_Spin, "a failed hook can be tried again");
     }
 
     void TestTabsAndKeyboard() {
         Session s;
         s.Show(Tab::Aimbot);
-        const ImVec2 s_Esp = Center(s.TabItem("ESP"));
-        s.Click(s_Esp);
+        const ImVec2 s_Other = Center(s.TabItem("Visuals"));
+        s.Click(s_Other);
         CHECK(s.m_Game.m_Model.m_Tab == Tab::Esp && s.m_Seen == Bit(Control::Tab), "tab click");
         s.m_Seen = 0;
-        s.Click(s_Esp);
+        s.Click(s_Other);
         CHECK(s.m_Seen == 0, "the open tab again is no change");
 
         // Closed and opened again: starts its fade over, with the switches already where they belong.
+        s.m_Game.m_Model.m_Tab = Tab::Esp;
         s.m_Game.m_Model.m_Esp = true;
         s.Frame(30);
         CHECK(s.m_State.m_Open == 1.f, "fade finished");
@@ -488,7 +511,11 @@ namespace {
             }
 
             s.Show(Tab::Misc);
-            CHECK(!s_Saved || Session::Root()->Pos.x == 1669.f, "saved position used, x is %.0f", Session::Root()->Pos.x);
+            // Too far right for this window, so it is moved to the edge, at the saved height.
+            CHECK(
+                !s_Saved || (Session::Root()->Pos.y == 129.f && Session::Root()->Rect().Max.x == 2560.f),
+                "saved position used, at %.0f, %.0f", Session::Root()->Pos.x, Session::Root()->Pos.y
+            );
             CheckOnScreen("start");
 
             const ImRect s_Scale = s.Item("UI scale", true);
@@ -548,7 +575,9 @@ namespace {
 
     void TestAllocations() {
         Session s;
-        s.m_Game.m_Model.m_Aimbot = true;
+        Menu::Model& m = s.m_Game.m_Model;
+        // Everything the figure can show.
+        m.m_Aimbot = m.m_Esp = m.m_Tracers = m.m_Skeleton = m.m_Chams = m.m_LookDown = true;
         s.m_Game.m_Problem = 1;
 
         // Buffers grow while everything is seen for the first time.
@@ -563,7 +592,9 @@ namespace {
             s.m_Game.m_Model.m_Tab = s_Tab;
             s.Frame(2);
             g_Allocations = 0;
+            s.m_Microseconds = 0.f;
             s.Frame(200);
+            printf("tab %d: %.0f us per frame\n", static_cast<int>(s_Tab), s.m_Microseconds / 200.f);
             CHECK(g_Allocations == 0, "%d allocations in 200 frames of tab %d", g_Allocations, static_cast<int>(s_Tab));
         }
     }
@@ -583,7 +614,7 @@ namespace {
     }
 }
 
-int RunMenuTests() {
+int RunMenuTests(std::string_view p_Only) {
     ImGui::SetAllocatorFunctions(
         [](size_t p_Size, void*) {
             ++g_Allocations;
@@ -592,15 +623,18 @@ int RunMenuTests() {
         [](void* p_Pointer, void*) { free(p_Pointer); }
     );
 
-    TestLayout();
-    TestPosition();
-    TestAllocations();
-    TestAccentLimit();
-    TestTabsAndKeyboard();
-    TestTabKey();
-    TestAimbotTab();
-    TestEspTab();
-    TestMiscTab();
+    constexpr std::pair<std::string_view, void (*)()> c_Tests[] = {
+        { "layout", TestLayout }, { "position", TestPosition }, { "allocations", TestAllocations },
+        { "accent", TestAccentLimit }, { "tabs", TestTabsAndKeyboard }, { "tabkey", TestTabKey },
+        { "aimbot", TestAimbotTab }, { "esp", TestEspTab }, { "misc", TestMiscTab }, { "antiaim", TestAntiAim },
+    };
+
+    for (const auto& [s_Name, s_Test] : c_Tests) {
+        if (p_Only.empty() || p_Only == s_Name) {
+            s_Test();
+        }
+    }
+
     printf("%d checks, %d failed\n", g_Checks, g_Failures);
     return g_Failures == 0 ? 0 : 1;
 }

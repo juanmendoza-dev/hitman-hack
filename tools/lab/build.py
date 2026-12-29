@@ -292,6 +292,7 @@ class Builder:
                  "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/DIMGUI_EXPORTS", f"/I{self.source}", f"/I{renderers}",
                  f"/I{self.sdk / 'External/IconFontCppHeaders'}", f"/external:I{self.vcpkg / 'include'}", "/external:W0",
                  here / "preview.cpp", here / "menu_test.cpp", here / "gpu.cpp", self.source / "Menu.cpp", self.source / "MenuWidgets.cpp",
+                 self.source / "MenuFigure.cpp",
                  *[f"{f}.gen.obj" for f in FONTS], "/Fe:menu_preview.exe", "/link", f"/LIBPATH:{self.vcpkg / 'lib'}",
                  "imgui.lib", "d3d12.lib", "dxgi.lib", "d3dcompiler.lib", "ole32.lib", "windowscodecs.lib", "user32.lib", "gdi32.lib",
                  "dwmapi.lib", "imm32.lib", "shell32.lib")

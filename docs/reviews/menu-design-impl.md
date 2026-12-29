@@ -46,7 +46,12 @@ Four layouts were built. The other three (gears, pills, figure in the middle) ar
 **SDK change: none.** The four fonts come from `SDK()->GetImGuiRegularFont()`, `Medium`, `Bold` and `Black`. The menu files are already compiled into `AimAssist.dll`, but nothing calls them.
 
 1. **`Ui.cpp`, `DrawWindow`:** fill a `Menu::Model` from the current values, call `Menu::Draw`, apply only what `Model::Changed` reports. Keep one `Menu::State` in `AimAssist`.
-2. **`Spin`:** its boxes draw themselves today (`DrawCheckbox`, `DrawLookDownCheckbox`). They need functions that give the state and the text instead. `Recoil` already has them (`SliderProblem`, `ModeProblem`).
+2. **`Spin`:** its boxes draw themselves today (`DrawCheckbox`, `DrawLookDownCheckbox`). `Spin.h` needs new functions instead, around code that is already in `Spin.cpp`:
+   - **Tick:** through the existing `SetTicked`, never by setting the value. It turns the game hooks on with the first box and off with the last, under `g_HookMutex`, and tries again after a failed hook.
+   - **State:** read both boxes again after a tick. When the hooks can't be turned on, `SetTicked` unticks both.
+   - **Can it be ticked:** `CanTick`.
+   - **Text:** `DrawBox` puts it together from the status and the reason. The new one writes it into a fixed buffer that lives until `Menu::Draw` returns.
+   - `Recoil` has its texts already (`SliderProblem`, `ModeProblem`).
 3. **Keep as it is:**
    - `m_ShowAimbotWindow` is set from the open page
    - ticking Aimbot unticks the nudge test
@@ -58,14 +63,14 @@ Four layouts were built. The other three (gears, pills, figure in the middle) ar
 6. **Chams:** the rows must not reach the game before they do something. Either move chams into AimAssist first, or leave the rows out until then. The two colours go to `GlowLooks::Paint`. They need new ini names. Whether the glow uses the picker's opacity isn't known.
 7. **Measure** `Perf::Step::DrawUi`, old menu against new.
 
-**Agent 2:** not needed for 1 to 5, that is menu code. Needed for chams, which has hooks.
+**Agent 2:** not needed for 1 to 5 as long as step 2 only wraps `SetTicked` and doesn't change the hook code itself. Needed if it does, and for chams, which has hooks.
 
 **The real 47 in the panel:** possible, not proven. The SDK's Editor mod draws a game object live into a picture (`AssetPreview`). It needs render hooks and a second camera, works only in a loaded level, and can't show in the preview.
 A separate job, with its own probe and an Agent 2 review. Not started.
 
 ## Tests
 
-- **Lab:** `tools\lab\run.bat`, 52 of 52 passed at `0218d35`, together with the new chams from `main`. That includes building `AimAssist.dll` with the new files, and the speed comparison: the same as before, as the mod doesn't draw this menu yet.
+- **Lab:** `tools\lab\run.bat`, 52 of 52 passed at `0218d35`, together with the new chams from `main`. That includes building `AimAssist.dll` with the new files, and the speed comparison: within 2.5 microseconds per frame of the lab's baseline `311ac38b`. The mod doesn't draw this menu yet, so that isn't its cost.
 - **`build.bat`:** BUILD OK, no warnings.
 - **Control test** (`menu_preview.exe --test`): 151,537 checks, 0 failed. Real clicks, drags, typing and keys on every control, that nothing else changes, tooltips on greyed controls, and that no page needs scrolling at five screen sizes from 1280 x 720 to 3840 x 2160, with every error message showing.
 - **Planted mistake** `menu-wrong-value` (the range slider changes the FOV): caught.

@@ -201,7 +201,7 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               PassLines("ALL PASSED")),
         Suite("recorder-scene", "recorder_scene", [python, "-I", str(tools / "recorder/scene_test.py"), "bench.exe", "recording.py"], 68,
               PassLines("ALL PASSED")),
-        Suite("menu", "menu", ["menu_preview.exe", "--test"], 126703, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
+        Suite("menu", "menu", ["menu_preview.exe", "--test"], 165173, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
         Suite("mod-menu", "mod_menu", ["bench.exe", "AimAssist.dll"], 54, PassLines("ALL PASSED")),
         Suite("patterns", "none", [python, "-I", str(tools / "verify_patterns.py"), exe, sdk], 267,
               Patterns(exe_sha, KNOWN_MISSING, KNOWN_AMBIGUOUS), 120, needs_exe=True),

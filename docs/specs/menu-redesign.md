@@ -1,6 +1,6 @@
 # Spec: modern menu with animations, previewed off game
 
-Status: spec approved 2026-12-23, look approved 2026-12-29 (`docs/reviews/menu-design-impl.md`). Preview only, not wired into the mod.
+Status: spec approved 2026-12-23, look approved 2026-12-29 (`docs/reviews/menu-design-impl.md`). In the mod since 2026-12-29 without the chams rows (`docs/reviews/menu-wire-impl.md`), not installed yet.
 
 ## Intent
 
@@ -97,7 +97,7 @@ These replace the "no animations, stock widgets only" lines in `custom-ui.md`. T
 
 1. Done: the split and the preview.
 2. Done 2026-12-29: the look, changed with the user until they approved it.
-3. Next: wire it into the mod and build (steps in the notes). Install needs the user's word, with a backup.
+3. Done 2026-12-29: wired into the mod and built (`docs/reviews/menu-wire-impl.md`). Install needs the user's word, with a backup.
 4. Agent 2: skipped while the change stays in menu code. Needed if the SDK, a hook or game memory access changes.
 
 ## Done

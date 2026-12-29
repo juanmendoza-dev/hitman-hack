@@ -326,3 +326,5 @@ clone on the PC. No license file yet.
 89. 2026-12-28: user ran the game (log `docs/logs/2026-12-28-split-ZHMModLoader.log`). Only the old chams (Num +) ran, no Num - test, so the split is still untested. Their screenshot shows an NPC fully hidden behind a black planter drawn green, labelled `23 seen`: the ray rule was wrong there (the ray probably passes through the planter, a guess).
 
 90. 2026-12-28: split test passed in the game (log `docs/logs/2026-12-28-split2-ZHMModLoader.log`): red on the covered part, green on the rest, very responsive. User wants a slight distortion at the planters fixed. Their screenshots show small red specks on a visible torso; what they mean by distortion is being asked.
+
+91. 2026-12-28: the distortion is static along the edges where green meets red (user circled it). Next: Agent 1 fixes it and makes the split the normal chams on F2 (prompt `docs/handoff-prompts/agent-1-chams-polish.md`).

@@ -510,8 +510,9 @@ namespace {
         MoveTo(s_Npc, s_Npc.m_World.Trans + SVector3(0.f, 1.f, 0.f));
         Frame();
         ExpectNoAimbot("menu open: nothing turns the view");
-        g_Mod->m_UiHasFocus = false;
-        ExpectNoAimbot("menu closed, button still held: no lock");
+        g_Mod->OnDrawUI(false); // any ImGui call ends the program
+        Expect(!g_Mod->m_UiHasFocus, "menu closed: nothing drawn");
+        ExpectNoAimbot("button still held: no lock");
         PressAgain();
         Run(1.5f);
         ExpectOn(Head(s_Npc), "a new press locks again");

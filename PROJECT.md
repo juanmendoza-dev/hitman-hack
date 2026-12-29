@@ -330,3 +330,5 @@ clone on the PC. No license file yet.
 91. 2026-12-28: the distortion is static along the edges where green meets red (user circled it). Next: Agent 1 fixes it and makes the split the normal chams on F2 (prompt `docs/handoff-prompts/agent-1-chams-polish.md`).
 
 92. 2026-12-28: user wants a much more modern menu, mixing two inspiration pictures (dark glass style; two columns with switches and a character panel on the right). Design session runs beside the chams work, preview only (prompt `docs/handoff-prompts/agent-ui-design.md`, pictures in `projects\hitman-aim\ui-inspo`, not in the repo). The one-column direction of `menu-redesign.md` is dropped.
+
+93. 2026-12-28: used handoff prompts deleted from `docs/handoff-prompts` on the user's word. Kept: `agent-0.md` and `agent-ui-design.md`. Older entries that name a prompt: it is in git history.

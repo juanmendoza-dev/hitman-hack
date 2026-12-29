@@ -47,6 +47,16 @@ Steps 1 to 5 of "Wiring it in": `DrawWindow` fills a `Menu::Model`, calls `Menu:
 - No heap allocation per frame. No `ZHMModSDK.dll` change. No new libraries.
 - The look is approved. Don't redesign it.
 
+Also:
+
+- **Preview matches the game.** Give the preview a switch for `m_HasChams`, run `--test` with it on and off, and look
+  at a picture of Visuals with it off. No hole where the rows were.
+- **Cost (step 7).** `menu-redesign.md` wants `Perf::Step::DrawUi` old menu against new. Say whether the timing can
+  still be read in the game since the menu cleanup. If not, the test script compares fps with the menu closed and open,
+  on the installed build first and then the new one.
+- **Imports.** Confirm the installed `ZHMModSDK.dll` (`2eb67b7a`) exports every function the new `AimAssist.dll`
+  imports, the Medium and Bold font getters included. A missing one means the mod doesn't load.
+
 ## Cases to handle
 
 - Aim key binding failed: Aimbot box can't be ticked, can always be unticked, problem text shows.

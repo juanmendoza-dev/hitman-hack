@@ -136,6 +136,12 @@ namespace {
             return m_Items.contains(s_Id) ? m_Items[s_Id] : ImRect(0.f, 0.f, 0.f, 0.f);
         }
 
+        bool HasItem(const char* p_Label) { return m_Items.contains(ImHashStr(p_Label, 0, Child()->ID)); }
+
+        bool HasItemInId(const char* p_Scope, const char* p_Label) {
+            return m_Items.contains(ImHashStr(p_Label, 0, ImHashStr(p_Scope, 0, Child()->ID)));
+        }
+
         ImRect ItemInId(const char* p_Scope, const char* p_Label) {
             return m_Items[ImHashStr(p_Label, 0, ImHashStr(p_Scope, 0, Child()->ID))];
         }
@@ -350,9 +356,26 @@ namespace {
         CHECK(!m.m_Aimbot && s.m_Seen == 0, "panic");
     }
 
-    void TestEspTab() {
+    float ChamsOnFigure(const Session& p_Session) {
+        return p_Session.m_State.m_Figure[static_cast<int>(Menu::Shown::Chams)];
+    }
+
+    void TestChams(Session& p_Session) {
+        Menu::Model& m = p_Session.m_Game.m_Model;
+        TestToggle(p_Session, Control::Chams, "Chams", m.m_Chams);
+        TestColour(p_Session, Control::ChamsSeen, "Colour seen", m.m_ChamsSeen);
+        TestColour(p_Session, Control::ChamsHidden, "Colour hidden", m.m_ChamsHidden);
+        const ImVec2 s_Seen = Center(p_Session.ItemInId("Colour seen", "##ColorButton"));
+        m.m_Chams = false;
+        TestGreyed(p_Session, s_Seen, "chams colour");
+        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "greyed chams colour opened its picker");
+        m.m_Chams = true;
+    }
+
+    void TestEspTab(bool p_HasChams) {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
+        m.m_HasChams = p_HasChams;
         m.m_Esp = m.m_Skeleton = m.m_Chams = true;
         s.Show(Tab::Esp);
         TestToggle(s, Control::Esp, "ESP", m.m_Esp);
@@ -365,14 +388,19 @@ namespace {
         TestColour(s, Control::BoxColour, "Box colour", m.m_BoxColour);
         TestColour(s, Control::SkeletonColour, "Colour##skeleton", m.m_SkeletonColour);
 
-        TestToggle(s, Control::Chams, "Chams", m.m_Chams);
-        TestColour(s, Control::ChamsSeen, "Colour seen", m.m_ChamsSeen);
-        TestColour(s, Control::ChamsHidden, "Colour hidden", m.m_ChamsHidden);
-        const ImVec2 s_Seen = Center(s.ItemInId("Colour seen", "##ColorButton"));
-        m.m_Chams = false;
-        TestGreyed(s, s_Seen, "chams colour");
-        CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "greyed chams colour opened its picker");
-        m.m_Chams = true;
+        if (p_HasChams) {
+            CHECK(ChamsOnFigure(s) == 1.f, "no chams on the figure");
+            TestChams(s);
+        }
+        else {
+            // The caller ticked them all the same.
+            CHECK(!s.HasItem("Chams"), "a chams switch without chams");
+            CHECK(
+                !s.HasItemInId("Colour seen", "##ColorButton") && !s.HasItemInId("Colour hidden", "##ColorButton"),
+                "a chams colour without chams"
+            );
+            CHECK(ChamsOnFigure(s) == 0.f, "chams on the figure without chams");
+        }
 
         const ImVec2 s_Tracers = Center(s.Item("Tracers"));
         const ImVec2 s_Range = Center(s.Item("Range##skeleton", true));
@@ -546,12 +574,13 @@ namespace {
         }
     }
 
-    void TestLayout() {
+    void TestLayout(bool p_HasChams) {
         const ImVec2 c_Sizes[] = { { 1280.f, 720.f }, { 1920.f, 1080.f }, { 2560.f, 1080.f }, { 2560.f, 1440.f }, { 3840.f, 2160.f } };
 
         for (const ImVec2& s_Size : c_Sizes) {
             Session s(s_Size.x, s_Size.y);
             Menu::Model& m = s.m_Game.m_Model;
+            m.m_HasChams = p_HasChams;
             m.m_Aimbot = m.m_Esp = m.m_Skeleton = m.m_Spin = m.m_LookDown = true;
             s.m_Game.m_Problem = 1;
             s.m_Game.m_Spin = 2;
@@ -573,9 +602,10 @@ namespace {
         }
     }
 
-    void TestAllocations() {
+    void TestAllocations(bool p_HasChams) {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
+        m.m_HasChams = p_HasChams;
         // Everything the figure can show.
         m.m_Aimbot = m.m_Esp = m.m_Tracers = m.m_Skeleton = m.m_Chams = m.m_LookDown = true;
         s.m_Game.m_Problem = 1;
@@ -624,9 +654,12 @@ int RunMenuTests(std::string_view p_Only) {
     );
 
     constexpr std::pair<std::string_view, void (*)()> c_Tests[] = {
-        { "layout", TestLayout }, { "position", TestPosition }, { "allocations", TestAllocations },
+        { "layout", [] { TestLayout(true); } }, { "layout-no-chams", [] { TestLayout(false); } },
+        { "position", TestPosition },
+        { "allocations", [] { TestAllocations(true); } }, { "allocations-no-chams", [] { TestAllocations(false); } },
         { "accent", TestAccentLimit }, { "tabs", TestTabsAndKeyboard }, { "tabkey", TestTabKey },
-        { "aimbot", TestAimbotTab }, { "esp", TestEspTab }, { "misc", TestMiscTab }, { "antiaim", TestAntiAim },
+        { "aimbot", TestAimbotTab }, { "esp", [] { TestEspTab(true); } }, { "esp-no-chams", [] { TestEspTab(false); } },
+        { "misc", TestMiscTab }, { "antiaim", TestAntiAim },
     };
 
     for (const auto& [s_Name, s_Test] : c_Tests) {

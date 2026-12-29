@@ -135,12 +135,12 @@ def run_suite(suite: Suite, folder: Path, logs: Path) -> Result:
     return Result(suite.name, FAIL, passed, note, seconds)
 
 
-SPIN_CREATE = {"late": 5, "early": 5, "early-fails": 3, "inner-fails": 3, "reload": 4, "bad-pattern": 2, "wrong-build": 1}
+SPIN_CREATE = {"late": 7, "early": 6, "early-fails": 3, "inner-fails": 3, "reload": 4, "bad-pattern": 2, "wrong-build": 2}
 
 # scenarios.cpp: name -> checks
 SCENARIOS = {
     "first-press": 6, "moving-target": 2, "frame-rates": 4, "hand-on-mouse": 4, "target-dies": 6, "target-dies-no-switch": 5,
-    "dead-skipped": 2, "no-target": 4, "head-read-fails": 8, "pause": 7, "level-change": 7, "panic-key": 5, "menu-opens": 6,
+    "dead-skipped": 2, "no-target": 4, "head-read-fails": 8, "pause": 7, "level-change": 7, "panic-key": 5, "menu-opens": 7,
     "no-camera": 9, "stored-gain": 5, "stored-gain-wrong": 5, "stored-gain-old-build": 5, "stored-gain-garbage": 5,
     "scope-zoom": 3, "boxes": 7, "esp-pause": 4, "skeletons": 9, "tracers": 10,
 }
@@ -192,7 +192,7 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
     return [
         Suite("headbone", "headbone", ["test.exe"], 318, Summary(r"(\d+) checks passed, (\d+) failed")),
         Suite("spin-pose", "spin_pose", ["test.exe", exe], 68, spin, needs_exe=True),
-        Suite("spin-hook", "spin_hook", ["test.exe", exe], 43, spin, needs_exe=True),
+        Suite("spin-hook", "spin_hook", ["test.exe", exe], 44, spin, needs_exe=True),
         *[Suite(f"spin-{name}", "spin_create", ["test.exe", exe, name], checks, spin, needs_exe=True)
           for name, checks in SPIN_CREATE.items()],
         Suite("recoil", "recoil", ["test.exe", exe], 63, PassLines("all passed"), needs_exe=True),
@@ -201,7 +201,8 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               PassLines("ALL PASSED")),
         Suite("recorder-scene", "recorder_scene", [python, "-I", str(tools / "recorder/scene_test.py"), "bench.exe", "recording.py"], 68,
               PassLines("ALL PASSED")),
-        Suite("menu", "menu", ["menu_preview.exe", "--test"], 126703, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
+        Suite("menu", "menu", ["menu_preview.exe", "--test"], 165173, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
+        Suite("mod-menu", "mod_menu", ["bench.exe", "AimAssist.dll"], 54, PassLines("ALL PASSED")),
         Suite("patterns", "none", [python, "-I", str(tools / "verify_patterns.py"), exe, sdk], 267,
               Patterns(exe_sha, KNOWN_MISSING, KNOWN_AMBIGUOUS), 120, needs_exe=True),
         Suite("dll-faults", "bench", ["bench.exe", "AimAssist.dll", "300", "100", "faults"], 1,

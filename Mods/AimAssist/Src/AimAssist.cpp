@@ -1478,27 +1478,19 @@ namespace {
         return nullptr;
     }
 
-    // Render thread. Only ever stores a finite value inside the slider's range.
-    void DrawClampedSlider(
-        const char* p_Label, std::atomic<float>& p_Value, float p_Min, float p_Max, const char* p_Format
+    // Render thread. The menu's changes, one control at a time. A slider only ever stores a finite value inside its range.
+    void ApplySlider(
+        const Menu::Model& p_Model, Menu::Control p_Control, const Menu::Ranged<float>& p_New, std::atomic<float>& p_Value
     ) {
-        float s_Value = p_Value.load();
-
-        if (ImGui::SliderFloat(p_Label, &s_Value, p_Min, p_Max, p_Format, ImGuiSliderFlags_AlwaysClamp) &&
-            std::isfinite(s_Value)) {
-            p_Value.store(std::clamp(s_Value, p_Min, p_Max));
+        if (p_Model.Changed(p_Control) && std::isfinite(p_New.m_Value)) {
+            p_Value.store(std::clamp(p_New.m_Value, p_New.m_Min, p_New.m_Max));
         }
     }
 
-    // Render thread. Returns the toggle's value.
-    bool DrawToggle(const char* p_Label, std::atomic<bool>& p_Value) {
-        bool s_Value = p_Value.load();
-
-        if (ImGui::Checkbox(p_Label, &s_Value)) {
-            p_Value.store(s_Value);
+    void ApplyToggle(const Menu::Model& p_Model, Menu::Control p_Control, bool p_New, std::atomic<bool>& p_Value) {
+        if (p_Model.Changed(p_Control)) {
+            p_Value.store(p_New);
         }
-
-        return s_Value;
     }
 
     // Render thread. A press that ended the normal way, so there is nothing to tell the user. The messages are
@@ -2194,50 +2186,11 @@ ProbeSnapshot AimAssist::CopyLiveSnapshot() {
     return m_Snapshot;
 }
 
-// The settings live in atomics and behind m_EspMutex because the game and render threads read them.
-void AimAssist::DrawEspControls() {
-    ImGui::SeparatorText("Boxes");
-
-    const bool s_IsEnabled = DrawToggle("ESP on", m_EspEnabled);
-
-    ImGui::BeginDisabled(!s_IsEnabled);
-
-    if (ImGui::Checkbox("Tracers", &m_Ui.m_Tracers)) {
-        m_Ui.m_Dirty = true;
-    }
-
-    ImGui::SetItemTooltip("Lines from the bottom of the screen to each NPC, in the box colour.");
-
-    float s_MaxDistance = m_EspMaxDistance.load();
-
-    // A NaN cap would make every squared-distance test false, so IsAlive would run on every actor.
-    if (ImGui::SliderFloat(
-        "Max distance", &s_MaxDistance, c_EspMinDistance, c_EspMaxDistanceLimit, "%.0f m",
-        ImGuiSliderFlags_AlwaysClamp
-    ) && std::isfinite(s_MaxDistance)) {
-        m_EspMaxDistance.store(s_MaxDistance);
-    }
-
-    float s_Color[4];
-
-    {
-        std::scoped_lock s_Lock(m_EspMutex);
-        std::ranges::copy(m_EspColor, s_Color);
-    }
-
-    if (ImGui::ColorEdit4("Box colour", s_Color)) {
-        std::scoped_lock s_Lock(m_EspMutex);
-        std::ranges::copy(s_Color, m_EspColor);
-    }
-
-    ImGui::EndDisabled();
-}
-
 // Render thread. Our window only while the SDK UI has focus (Insert); closed, DrawWindow returns at once.
 void AimAssist::OnDrawUI(bool p_HasFocus) {
     const Perf::Scope s_Timer(Perf::Step::DrawUi);
     m_UiHasFocus.store(p_HasFocus);
-    m_ShowAimbotWindow.store(p_HasFocus && m_Ui.m_Tab == UiTab::Aimbot);
+    m_ShowAimbotWindow.store(p_HasFocus && m_Ui.m_Tab == Menu::Tab::Aimbot);
 
     DrawWindow(p_HasFocus);
 
@@ -2431,44 +2384,50 @@ void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
     m_SkeletonTime = std::chrono::steady_clock::now();
 }
 
-// Render thread, in the ESP tab below the box settings.
-void AimAssist::DrawSkeletonControls() {
-    ImGui::SeparatorText("Skeleton");
-    ImGui::BeginDisabled(!m_EspEnabled.load());
+// Render thread, the Visuals page. The settings live in atomics and behind m_EspMutex because the game and render threads
+// read them. No chams here: m_HasChams stays off.
+void AimAssist::FillVisualsPage(Menu::Model& p_Model) {
+    p_Model.m_Esp = m_EspEnabled.load();
+    p_Model.m_Tracers = m_Ui.m_Tracers;
+    p_Model.m_EspDistance = { m_EspMaxDistance.load(), c_EspMinDistance, c_EspMaxDistanceLimit };
+    p_Model.m_Skeleton = m_SkeletonEnabled.load();
+    p_Model.m_SkeletonThickness = { m_SkeletonThickness.load(), 1, c_SkeletonMaxThickness };
+    p_Model.m_SkeletonRange = { m_SkeletonRange.load(), c_SkeletonMinRange, c_SkeletonMaxRange };
 
-    const bool s_Enabled = DrawToggle("Skeleton ESP", m_SkeletonEnabled);
+    std::scoped_lock s_Lock(m_EspMutex);
+    std::ranges::copy(m_EspColor, p_Model.m_BoxColour);
+    std::ranges::copy(m_SkeletonColor, p_Model.m_SkeletonColour);
+}
 
-    ImGui::BeginDisabled(!s_Enabled);
+void AimAssist::ApplyVisualsPage(const Menu::Model& p_Model) {
+    using Menu::Control;
 
-    float s_Color[4];
+    ApplyToggle(p_Model, Control::Esp, p_Model.m_Esp, m_EspEnabled);
 
-    {
+    if (p_Model.Changed(Control::Tracers)) {
+        m_Ui.m_Tracers = p_Model.m_Tracers;
+        m_Ui.m_Dirty = true;
+    }
+
+    // A NaN cap would make every squared-distance test false, so IsAlive would run on every actor.
+    ApplySlider(p_Model, Control::EspDistance, p_Model.m_EspDistance, m_EspMaxDistance);
+    ApplyToggle(p_Model, Control::Skeleton, p_Model.m_Skeleton, m_SkeletonEnabled);
+
+    if (p_Model.Changed(Control::SkeletonThickness)) {
+        m_SkeletonThickness.store(std::clamp(p_Model.m_SkeletonThickness.m_Value, 1, c_SkeletonMaxThickness));
+    }
+
+    ApplySlider(p_Model, Control::SkeletonRange, p_Model.m_SkeletonRange, m_SkeletonRange);
+
+    if (p_Model.Changed(Control::BoxColour)) {
         std::scoped_lock s_Lock(m_EspMutex);
-        std::ranges::copy(m_SkeletonColor, s_Color);
+        std::ranges::copy(p_Model.m_BoxColour, m_EspColor);
     }
 
-    if (ImGui::ColorEdit4("Colour##skeleton", s_Color)) {
+    if (p_Model.Changed(Control::SkeletonColour)) {
         std::scoped_lock s_Lock(m_EspMutex);
-        std::ranges::copy(s_Color, m_SkeletonColor);
+        std::ranges::copy(p_Model.m_SkeletonColour, m_SkeletonColor);
     }
-
-    int s_Thickness = m_SkeletonThickness.load();
-
-    if (ImGui::SliderInt("Thickness##skeleton", &s_Thickness, 1, c_SkeletonMaxThickness, "%d px",
-                         ImGuiSliderFlags_AlwaysClamp)) {
-        m_SkeletonThickness.store(std::clamp(s_Thickness, 1, c_SkeletonMaxThickness));
-    }
-
-    float s_Range = m_SkeletonRange.load();
-
-    if (ImGui::SliderFloat("Range##skeleton", &s_Range, c_SkeletonMinRange, c_SkeletonMaxRange, "%.0f m",
-                           ImGuiSliderFlags_AlwaysClamp) && std::isfinite(s_Range)) {
-        m_SkeletonRange.store(std::clamp(s_Range, c_SkeletonMinRange, c_SkeletonMaxRange));
-    }
-
-    ImGui::SetItemTooltip("Never further than Max distance above.");
-    ImGui::EndDisabled();
-    ImGui::EndDisabled();
 }
 
 // Render thread. Same gates as the boxes: "ESP on", the SDK UI visible (OnDraw3D), a frame from the last 200 ms.
@@ -4873,71 +4832,52 @@ void AimAssist::PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_cloc
     }
 }
 
-// Render thread, the Aimbot tab. Tick and go: the toggle can be ticked whenever the aim key is bound (and always
+// Render thread, the Aimbot page. Tick and go: the toggle can be ticked whenever the aim key is bound (and always
 // unticked). Ticked, the detour finds the look names and u_ref is sampled; until both are there a press does nothing,
-// and the line under the toggle says what is missing.
-void AimAssist::DrawAimbotControls() {
-    bool s_IsEnabled = m_AimbotEnabled.load();
-
-    ImGui::BeginDisabled(!s_IsEnabled && !m_AimKeyBound.load());
-
-    // The nudge test and the aimbot share the look output, so ticking one unticks the other.
-    if (ImGui::Checkbox("Aimbot", &s_IsEnabled)) {
-        m_AimbotEnabled.store(s_IsEnabled);
-
-        if (s_IsEnabled) {
-            m_NudgeEnabled.store(false);
-        }
-    }
-
-    ImGui::SetItemTooltip("Hold right mouse to lock on. Changed settings apply from the next press.");
-    ImGui::EndDisabled();
-
-    if (const AimbotProblem& s_Problem = m_Ui.m_Problem; *s_Problem.m_Message) {
-        ImGui::Text("%s%s%s", s_Problem.m_Message, *s_Problem.m_Detail ? ": " : "", s_Problem.m_Detail);
-    }
-
-    ImGui::SeparatorText("Targeting");
-    DrawClampedSlider("FOV", m_AimbotFovDeg, c_AimbotMinFovDeg, c_AimbotMaxFovDeg, "%.0f deg");
-    ImGui::SetItemTooltip("How far from the crosshair a target can be.");
-    DrawClampedSlider("Range##aimbot", m_AimbotRange, c_AimbotMinRange, c_AimbotMaxRange, "%.0f m");
-    ImGui::SetItemTooltip("How far from 47 a target can be.");
-
-    const bool s_HeadBone = DrawToggle("Use head bone", m_AimbotHeadBone);
-    ImGui::SetItemTooltip("Aims at the real head, also on seated and crouched NPCs.");
-
-    ImGui::BeginDisabled(!s_HeadBone);
-    DrawClampedSlider("Aim offset up", m_AimbotBoneOffset, c_AimbotMinBoneOffset, c_AimbotMaxBoneOffset, "%.2f m");
-    ImGui::SetItemTooltip("Raises the aim point above the head bone.");
-    ImGui::EndDisabled();
-
-    DrawClampedSlider("Head height", m_AimbotHeadHeight, c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight, "%.2f m");
-    ImGui::SetItemTooltip("Height above the feet. Used when the head bone is off or can't be read.");
-
-    ImGui::SeparatorText("Movement");
-    DrawClampedSlider("Lock speed", m_AimbotLockSpeed, c_AimbotMinLockSpeed, c_AimbotMaxLockSpeed, "%.0f deg/s");
-    ImGui::SetItemTooltip("The fastest the aimbot turns the camera.");
-    DrawClampedSlider("Strength", m_AimbotStrength, c_AimbotMinStrength, c_AimbotMaxStrength, "%.2f");
-    ImGui::SetItemTooltip("How hard it pulls toward the head each frame.");
-    DrawClampedSlider("Lead", m_AimbotLead, c_AimbotMinLead, c_AimbotMaxLead, "%.2f");
-    ImGui::SetItemTooltip("Aims ahead of moving targets. 0 is off, 1 is full.");
-    DrawToggle("Hard lock", m_AimbotHardLock);
-    ImGui::SetItemTooltip("Ignores your mouse while locked.");
-
-    ImGui::SeparatorText("Switching");
-    const bool s_AutoSwitch = DrawToggle("Auto switch target", m_AimbotAutoSwitch);
-    ImGui::SetItemTooltip("Locks the next target when this one dies or is lost.");
-
-    ImGui::BeginDisabled(!s_AutoSwitch);
-    DrawClampedSlider(
-        "Retarget delay", m_AimbotRetargetDelay, c_AimbotMinRetargetDelay, c_AimbotMaxRetargetDelay, "%.2f s"
-    );
-    ImGui::SetItemTooltip("How long your mouse is free before the next lock.");
-    ImGui::EndDisabled();
+// and the footer says what is missing.
+void AimAssist::FillAimbotPage(Menu::Model& p_Model) {
+    p_Model.m_Aimbot = m_AimbotEnabled.load();
+    p_Model.m_CanTickAimbot = m_AimKeyBound.load();
+    p_Model.m_Problem = m_Ui.m_Problem.m_Message;
+    p_Model.m_ProblemDetail = m_Ui.m_Problem.m_Detail;
+    p_Model.m_AimFov = { m_AimbotFovDeg.load(), c_AimbotMinFovDeg, c_AimbotMaxFovDeg };
+    p_Model.m_AimRange = { m_AimbotRange.load(), c_AimbotMinRange, c_AimbotMaxRange };
+    p_Model.m_HeadBone = m_AimbotHeadBone.load();
+    p_Model.m_BoneOffset = { m_AimbotBoneOffset.load(), c_AimbotMinBoneOffset, c_AimbotMaxBoneOffset };
+    p_Model.m_HeadHeight = { m_AimbotHeadHeight.load(), c_AimbotMinHeadHeight, c_AimbotMaxHeadHeight };
+    p_Model.m_LockSpeed = { m_AimbotLockSpeed.load(), c_AimbotMinLockSpeed, c_AimbotMaxLockSpeed };
+    p_Model.m_Strength = { m_AimbotStrength.load(), c_AimbotMinStrength, c_AimbotMaxStrength };
+    p_Model.m_Lead = { m_AimbotLead.load(), c_AimbotMinLead, c_AimbotMaxLead };
+    p_Model.m_HardLock = m_AimbotHardLock.load();
+    p_Model.m_AutoSwitch = m_AimbotAutoSwitch.load();
+    p_Model.m_RetargetDelay = { m_AimbotRetargetDelay.load(), c_AimbotMinRetargetDelay, c_AimbotMaxRetargetDelay };
 }
 
-// Render thread, every c_UiTextRefresh: what stops the aimbot from working, for the Aimbot tab and the status bar. Empty
-// when nothing does.
+void AimAssist::ApplyAimbotPage(const Menu::Model& p_Model) {
+    using Menu::Control;
+
+    ApplyToggle(p_Model, Control::Aimbot, p_Model.m_Aimbot, m_AimbotEnabled);
+
+    // The nudge test and the aimbot share the look output, so ticking one unticks the other.
+    if (p_Model.Changed(Control::Aimbot) && p_Model.m_Aimbot) {
+        m_NudgeEnabled.store(false);
+    }
+
+    ApplySlider(p_Model, Control::AimFov, p_Model.m_AimFov, m_AimbotFovDeg);
+    ApplySlider(p_Model, Control::AimRange, p_Model.m_AimRange, m_AimbotRange);
+    ApplyToggle(p_Model, Control::HeadBone, p_Model.m_HeadBone, m_AimbotHeadBone);
+    ApplySlider(p_Model, Control::BoneOffset, p_Model.m_BoneOffset, m_AimbotBoneOffset);
+    ApplySlider(p_Model, Control::HeadHeight, p_Model.m_HeadHeight, m_AimbotHeadHeight);
+    ApplySlider(p_Model, Control::LockSpeed, p_Model.m_LockSpeed, m_AimbotLockSpeed);
+    ApplySlider(p_Model, Control::Strength, p_Model.m_Strength, m_AimbotStrength);
+    ApplySlider(p_Model, Control::Lead, p_Model.m_Lead, m_AimbotLead);
+    ApplyToggle(p_Model, Control::HardLock, p_Model.m_HardLock, m_AimbotHardLock);
+    ApplyToggle(p_Model, Control::AutoSwitch, p_Model.m_AutoSwitch, m_AimbotAutoSwitch);
+    ApplySlider(p_Model, Control::RetargetDelay, p_Model.m_RetargetDelay, m_AimbotRetargetDelay);
+}
+
+// Render thread, every c_UiTextRefresh: what stops the aimbot from working, for the menu's footer. Empty when nothing
+// does.
 AimbotProblem AimAssist::FindAimbotProblem() {
     if (!m_AimKeyBound.load()) {
         return { "aim key binding failed (see log)", "the aimbot can't run" };
@@ -5016,16 +4956,6 @@ ReactEntry* AimAssist::CurrentReactEntry() {
     }
 
     return &m_ReactLog.m_Entries[static_cast<size_t>(m_ReactLog.m_Count - 1) % c_ReactLogSize];
-}
-
-// Render thread, every c_UiTextRefresh: the window's status bar. Plain values only, no allocation.
-void AimAssist::FormatStatusLine(char* p_Buffer, size_t p_Size) {
-    const char* s_Problem = m_Ui.m_Problem.m_Message;
-
-    snprintf(
-        p_Buffer, p_Size, "Aimbot %s | ESP %s | %.0f fps%s%s", m_AimbotEnabled.load() ? "on" : "off",
-        m_EspEnabled.load() ? "on" : "off", ImGui::GetIO().Framerate, *s_Problem ? " | " : "", s_Problem
-    );
 }
 
 void AimAssist::DrawAimbotMarker(IRenderer* p_Renderer) {

@@ -8,6 +8,7 @@
 #include <bit>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <numbers>
@@ -618,40 +619,6 @@ namespace Spin {
             return "";
         }
 
-        // Render thread. One box, with why it can't be used or isn't working beside it. Returns whether it's ticked. The
-        // boxes are not saved: off on every launch.
-        bool DrawBox(
-            const char* p_Label, const char* p_Tooltip, std::atomic<bool>& p_Box, const char* p_Doing, const char* p_Reason
-        ) {
-            const Status s_Status = g_Status.load();
-            const char* s_Unavailable = UnavailableText(s_Status);
-            bool s_Ticked = p_Box.load();
-
-            ImGui::BeginDisabled(!CanTick(s_Status));
-
-            if (ImGui::Checkbox(p_Label, &s_Ticked)) {
-                SetTicked(p_Box, s_Ticked);
-            }
-
-            ImGui::SetItemTooltip("%s", p_Tooltip);
-            ImGui::EndDisabled();
-
-            if (*s_Unavailable) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("%s", s_Unavailable);
-            }
-            else if (p_Box.load() && g_PoseResult.load(std::memory_order_relaxed) == PoseResult::None) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("on, waiting for 47 to be drawn");
-            }
-            else if (p_Box.load() && *p_Reason) {
-                ImGui::SameLine();
-                ImGui::TextDisabled("on, but not %s: %s", p_Doing, p_Reason);
-            }
-
-            return p_Box.load();
-        }
-
         class FrameHook {
         public:
             void OnFrameUpdate(const SGameUpdateEvent& p_Event);
@@ -771,19 +738,37 @@ namespace Spin {
             g_InFlight.load());
     }
 
-    bool DrawCheckbox() {
-        return DrawBox(
-            "Spin", "47's body turns in place, only on screen.", g_SpinTicked, "spinning",
-            PoseReason(g_PoseResult.load(std::memory_order_relaxed))
-        );
+    BoxState ReadBox(Box p_Box) {
+        const bool s_IsSpin = p_Box == Box::Spin;
+        const Status s_Status = g_Status.load();
+        const PoseResult s_Pose = g_PoseResult.load(std::memory_order_relaxed);
+        const char* s_Unavailable = UnavailableText(s_Status);
+        const char* s_Reason = PoseReason(s_Pose);
+
+        if (!s_IsSpin && !*s_Reason) {
+            s_Reason = PitchReason(g_PitchResult.load(std::memory_order_relaxed));
+        }
+
+        BoxState s_State;
+        s_State.m_CanTick = CanTick(s_Status);
+        s_State.m_IsTicked = (s_IsSpin ? g_SpinTicked : g_LookDownTicked).load();
+
+        if (*s_Unavailable) {
+            snprintf(s_State.m_Note, sizeof(s_State.m_Note), "%s", s_Unavailable);
+        }
+        else if (s_State.m_IsTicked && s_Pose == PoseResult::None) {
+            snprintf(s_State.m_Note, sizeof(s_State.m_Note), "on, waiting for 47 to be drawn");
+        }
+        else if (s_State.m_IsTicked && *s_Reason) {
+            snprintf(
+                s_State.m_Note, sizeof(s_State.m_Note), "on, but not %s: %s", s_IsSpin ? "spinning" : "looking down", s_Reason
+            );
+        }
+
+        return s_State;
     }
 
-    bool DrawLookDownCheckbox() {
-        const char* s_Pose = PoseReason(g_PoseResult.load(std::memory_order_relaxed));
-
-        return DrawBox(
-            "Look down", "47's head bends to the floor, only on screen.", g_LookDownTicked, "looking down",
-            *s_Pose ? s_Pose : PitchReason(g_PitchResult.load(std::memory_order_relaxed))
-        );
+    void TickBox(Box p_Box, bool p_Ticked) {
+        SetTicked(p_Box == Box::Spin ? g_SpinTicked : g_LookDownTicked, p_Ticked);
     }
 }

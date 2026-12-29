@@ -681,10 +681,8 @@ private:
     bool UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now);
     ProbeSnapshot CopyLiveSnapshot();
     void UpdateEspFrame(float p_MaxDistance);
-    void DrawEspControls();
     void DrawEspBoxes(IRenderer* p_Renderer);
     void UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared);
-    void DrawSkeletonControls();
     void DrawSkeletons(IRenderer* p_Renderer);
 
     DECLARE_PLUGIN_DETOUR(AimAssist, float, ZInputAction_Analog, ZInputAction* th, int32_t controllerId);
@@ -763,9 +761,6 @@ private:
     void LoadStoredGain();
     void FlushGainFile();
     void PublishAimbotStatus(bool p_AppendTrace, std::chrono::steady_clock::time_point p_Now);
-    void DrawAimbotControls();
-    void DrawRecoilControls();
-    void FormatStatusLine(char* p_Buffer, size_t p_Size);
     void OpenReactEntry(float p_LockAngle, std::chrono::steady_clock::time_point p_Now);
     void CloseReactEntry(const char* p_End);
     ReactEntry* CurrentReactEntry();
@@ -775,9 +770,17 @@ private:
     void LoadUiSettings();
     void SaveUiSettings();
     void DrawWindow(bool p_HasFocus);
-    void DrawAimbotTab();
-    void DrawEspTab();
-    void DrawMiscTab();
+    void RefreshMenuTexts();
+    // Fill: the current values into the menu's model, every frame. Apply: only what the user just changed. The Aimbot and
+    // Visuals pages are in AimAssist.cpp, next to their limits.
+    void FillAimbotPage(Menu::Model& p_Model);
+    void ApplyAimbotPage(const Menu::Model& p_Model);
+    void FillRecoil(Menu::Model& p_Model);
+    void ApplyRecoil(const Menu::Model& p_Model);
+    void FillVisualsPage(Menu::Model& p_Model);
+    void ApplyVisualsPage(const Menu::Model& p_Model);
+    void FillMiscPage(Menu::Model& p_Model, const Spin::BoxState& p_Spin, const Spin::BoxState& p_LookDown);
+    void ApplyMiscPage(const Menu::Model& p_Model);
 
     std::atomic<bool> m_ShowWindow = false;
     std::mutex m_SnapshotMutex;

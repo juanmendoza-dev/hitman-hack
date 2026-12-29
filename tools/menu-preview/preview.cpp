@@ -170,10 +170,11 @@ namespace {
         };
 
         // What a player would have on, for looking at the design.
-        const auto s_Look = [](const char* p_Name, Tab p_Tab, bool p_Bright = false) {
+        const auto s_Look = [](const char* p_Name, Tab p_Tab, bool p_Bright = false, bool p_HasChams = true) {
             Shot s_Shot { p_Name, 1920, 1080, [=](FakeGame& p_Game) {
                 Menu::Model& m = p_Game.m_Model;
                 m.m_Tab = p_Tab;
+                m.m_HasChams = p_HasChams;
                 m.m_Aimbot = true;
                 m.m_Opacity.m_Value = 0.86f;
 
@@ -189,6 +190,7 @@ namespace {
         return {
             s_Look("look-aimbot", Tab::Aimbot),
             s_Look("look-visuals", Tab::Esp),
+            s_Look("look-visuals-no-chams", Tab::Esp, false, false),
             s_Look("look-misc", Tab::Misc),
             s_Look("look-bright", Tab::Esp, true),
             { "aimbot", 2560, 1080, s_Tab(Tab::Aimbot, true) },
@@ -385,6 +387,7 @@ namespace {
         StateCombo("Spin / look down", p_Game.m_Spin, FakeGame::c_Spins);
         ImGui::Checkbox("Recoil slider problem", &p_Game.m_RecoilSliderBroken);
         ImGui::Checkbox("Recoil modes unavailable", &p_Game.m_RecoilModesBroken);
+        ImGui::Checkbox("Has chams (not in the game yet)", &p_Game.m_Model.m_HasChams);
         ImGui::TextDisabled("The aimbot problem shows while Aimbot is on.");
         ImGui::SeparatorText("Cost of the menu");
         ImGui::Text("%.0f us per frame, %d vertices", p_Settings.m_DrawMicroseconds, p_Settings.m_Vertices);

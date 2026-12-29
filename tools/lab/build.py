@@ -180,7 +180,7 @@ class Builder:
 
     # ---- Programs that run the DLL, over the stand-in ZHMModSDK.dll ----
 
-    def build_stand_in(self, folder: Path, source: Path):
+    def build_stand_in(self, folder: Path, source: Path, real_imgui: bool = False):
         mod = self.need("mod")
         # The stand-in has the headers and these two files in it, so any other .cpp only changes the DLL.
         if self.base and self.changed.endswith(".cpp") and self.changed not in ("BoneRead.cpp", "SkeletonEsp.cpp"):
@@ -190,19 +190,21 @@ class Builder:
             return
         for name in ("AimAssist.dll", "AimAssist.pdb"):
             shutil.copy2(mod / name, folder / name)
-        self.compile_stand_in(folder, source, "AimAssist.dll")
+        self.compile_stand_in(folder, source, "AimAssist.dll", real_imgui)
 
-    def compile_stand_in(self, folder: Path, source: Path, dll: str):
-        """The stand-in ZHMModSDK.dll with what this DLL imports, and the program that loads it."""
+    def compile_stand_in(self, folder: Path, source: Path, dll: str, real_imgui: bool = False):
+        """The stand-in ZHMModSDK.dll with what this DLL imports, and the program that loads it. Without the real ImGui, calling it
+        ends the program."""
         imports = self.run(folder, "dumpbin.exe", "/imports:ZHMModSDK.dll", dll)
         names = [line.split()[1] for line in imports.splitlines() if IMGUI_NAMES.search(line)]
-        (folder / "exports.def").write_text("EXPORTS\n" + "".join(f"{n}=ImGuiStub\n" for n in names))
+        (folder / "exports.def").write_text("EXPORTS\n" + "".join(f"{n}\n" if real_imgui else f"{n}=ImGuiStub\n" for n in names))
+        imgui = ["imgui.lib", "user32.lib", "imm32.lib", "shell32.lib"] if real_imgui else []
         includes = [self.source, self.source / "Recorder", self.include, self.sdk / "External/IconFontCppHeaders", self.vcpkg / "include",
                     self.vcpkg / "include/directxtk12", self.build / "_deps/zhmtools-src/Libraries/ResourceLib/Include"]
         self.run(folder, "cl.exe", "/nologo", "/LD", "/std:c++latest", "/O2", "/Zi", "/EHsc", "/MT", "/Zc:__cplusplus", "/utf-8", "/w",
                  "/DLOADER_EXPORTS", "/DNDEBUG", "/DNOMINMAX", "/DWIN32_LEAN_AND_MEAN", "/DSPDLOG_FMT_EXTERNAL", "/DUSING_WINDOWS_GAMING_INPUT",
-                 *[f"/I{p}" for p in includes], source, self.source / "BoneRead.cpp", self.source / "SkeletonEsp.cpp",
-                 "/Fe:ZHMModSDK.dll", "/link", "/DEF:exports.def", f"/LIBPATH:{self.vcpkg / 'lib'}", "fmt.lib", "dxguid.lib", "dbghelp.lib")
+                 *(["/DIMGUI_EXPORTS"] if real_imgui else []), *[f"/I{p}" for p in includes], source, self.source / "BoneRead.cpp", self.source / "SkeletonEsp.cpp",
+                 "/Fe:ZHMModSDK.dll", "/link", "/DEF:exports.def", f"/LIBPATH:{self.vcpkg / 'lib'}", "fmt.lib", "dxguid.lib", "dbghelp.lib", *imgui)
         self.run(folder, "cl.exe", "/nologo", "/O2", "/MT", TOOLS / "perf/host.cpp", "/Fe:bench.exe")
 
     def build_bench(self, folder: Path):
@@ -210,6 +212,9 @@ class Builder:
 
     def build_scenarios(self, folder: Path):
         self.build_stand_in(folder, TOOLS / "lab/scenarios.cpp")
+
+    def build_mod_menu(self, folder: Path):
+        self.build_stand_in(folder, TOOLS / "lab/mod_menu.cpp", real_imgui=True)
 
     def build_replay(self, folder: Path):
         source = self.recorder_source()

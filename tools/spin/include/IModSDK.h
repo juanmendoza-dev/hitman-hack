@@ -50,13 +50,3 @@ inline IModSDK* SDK() {
     static IModSDK s_Sdk;
     return &s_Sdk;
 }
-
-namespace ImGui {
-    inline bool g_LastDisabled = false;
-    inline void BeginDisabled(bool p_Disabled) { g_LastDisabled = p_Disabled; }
-    inline void EndDisabled() {}
-    inline void SameLine() {}
-    inline bool Checkbox(const char*, bool*) { return false; }
-    inline void TextDisabled(const char*, ...) {}
-    inline void SetItemTooltip(const char*, ...) {}
-}

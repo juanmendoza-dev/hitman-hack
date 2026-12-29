@@ -23,13 +23,13 @@ from suites import FAIL, PASS, all_suites
 # which the stand-in doesn't have.
 BONES = {"headbone", "bench", "scenarios", "replay"}
 PROGRAMS = {
-    "BoneRead.cpp": BONES, "SkeletonEsp.cpp": BONES, "AimAssist.cpp": {"bench", "scenarios", "replay"},
+    "BoneRead.cpp": BONES, "SkeletonEsp.cpp": BONES, "AimAssist.cpp": {"bench", "scenarios", "replay", "mod_menu"},
     "TracerMath.h": {"tracers", "bench", "scenarios"},
     "SpinPose.h": {"spin_pose", "spin_hook", "spin_create"}, "Spin.cpp": {"spin_pose", "spin_hook", "spin_create"},
     "Recorder/RecordFormat.cpp": {"recorder"}, "Recorder/RecordHeader.cpp": {"recorder"}, "Recorder/RecordWriter.cpp": {"recorder"},
     "Recorder/recording.py": {"recorder"},
     "Recorder/Capture.cpp": {"recorder_scene"}, "Recorder/RayCaster.cpp": {"recorder_scene"}, "Recorder/Recorder.cpp": {"recorder_scene"},
-    "Recoil.cpp": {"recoil"}, "RecoilMath.h": {"recoil"}, "Menu.cpp": {"menu"}, "MenuWidgets.cpp": {"menu"},
+    "Recoil.cpp": {"recoil"}, "RecoilMath.h": {"recoil"}, "Menu.cpp": {"menu"}, "MenuWidgets.cpp": {"menu"}, "Ui.cpp": {"mod_menu"},
 }
 BUGS_AT_ONCE = 5
 
@@ -78,6 +78,12 @@ BUGS = [
         "p_Forward > 0.f ? p_Up : std::min(p_Up, -std::fabs(p_Height))", "p_Up"),
     Bug("tracer-mirrored", "tracers to NPCs out of view go to the wrong side", "TracerMath.h",
         "s_X = p_Right * p_ScaleX;", "s_X = -p_Right * p_ScaleX;"),
+    Bug("menu-writes-back", "the menu writes back switches the user didn't touch, so it can undo the panic key", "AimAssist.cpp",
+        "        if (p_Model.Changed(p_Control)) {\n            p_Value.store(p_New);", "        if (true) {\n            p_Value.store(p_New);"),
+    Bug("menu-swapped", "the strength slider changes the lead", "AimAssist.cpp",
+        "p_Model.m_Strength, m_AimbotStrength);", "p_Model.m_Strength, m_AimbotLead);"),
+    Bug("menu-saves-held", "a slider writes the ini all the time it is held", "Ui.cpp",
+        "m_Ui.m_Dirty && !ImGui::IsAnyItemActive()", "m_Ui.m_Dirty"),
     Bug("menu-wrong-value", "the range slider changes the FOV", "Menu.cpp", '"Range##aimbot", m_Model.m_AimRange,', '"Range##aimbot", m_Model.m_AimFov,'),
     Bug("aim-sign", "sign flipped in the aim angle", "AimAssist.cpp",
         "WrapDegrees(s_TargetYaw - p_Pose.m_Yaw), s_TargetPitch", "WrapDegrees(p_Pose.m_Yaw - s_TargetYaw), s_TargetPitch"),

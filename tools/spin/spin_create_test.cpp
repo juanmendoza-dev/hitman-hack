@@ -48,9 +48,11 @@ namespace {
     bool Patched() { return g_Image[c_Outer] == 0xE9 && g_Image[c_Inner] == 0xE9; }
     bool Original() { return g_Image[c_Outer] == 0x40 && g_Image[c_Inner] == 0x48; }
 
-    bool Clickable() {
-        Spin::DrawCheckbox();
-        return !ImGui::g_LastDisabled;
+    Spin::BoxState Spinning() { return Spin::ReadBox(Spin::Box::Spin); }
+    Spin::BoxState LookingDown() { return Spin::ReadBox(Spin::Box::LookDown); }
+    bool Clickable() { return Spinning().m_CanTick && LookingDown().m_CanTick; }
+    bool BothSay(const char* p_Note) {
+        return !std::strcmp(Spinning().m_Note, p_Note) && !std::strcmp(LookingDown().m_Note, p_Note);
     }
 
     // With the range full, opens one hole of a known size and compares it with the logged count.
@@ -87,8 +89,15 @@ namespace {
         Check(Spin::g_Status.load() == Spin::Status::HookFailed && !Spin::g_SpinTicked.load() && Original(),
             "full range: the tick fails, box unticked, game code untouched");
         Check(Clickable(), "the box can still be clicked");
+        Spin::TickBox(Spin::Box::LookDown, true);
+        Check(!Spinning().m_IsTicked && !LookingDown().m_IsTicked && BothSay("MinHook failed, tick to try again (see the log)"),
+            "a failed tick through the menu's way in: both boxes read off and say how to retry");
         CountHole();
         FreeRange();
+        Spin::TickBox(Spin::Box::Spin, true);
+        Check(Spinning().m_IsTicked && !LookingDown().m_IsTicked && !std::strcmp(Spinning().m_Note, "on, waiting for 47 to be drawn") &&
+            !*LookingDown().m_Note, "the retry ticks this box only, and only it has a note");
+        Spin::TickBox(Spin::Box::Spin, false);
         Tick(true);
         Check(Spin::g_Status.load() == Spin::Status::On && Patched(), "range free again: the next tick works");
     }
@@ -100,6 +109,7 @@ namespace {
         FillRange();
         Start();
         Check(Spin::g_Status.load() == Spin::Status::Off && Clickable() && Original(), "after Start: off, box usable");
+        Check(BothSay(""), "nothing to say while off");
         Tick(true);
         Check(Spin::g_Status.load() == Spin::Status::On && Patched(), "full range: tick works");
         Tick(false);
@@ -171,6 +181,7 @@ namespace {
         Tick(true);
         Check(!Spin::g_Created && !Clickable() && Original() && MH_Uninitialize() == MH_ERROR_NOT_INITIALIZED,
             "wrong build: nothing created, box locked");
+        Check(BothSay("unavailable: made for HITMAN 3 3.300.1.0 only"), "and both boxes say why");
     }
 }
 

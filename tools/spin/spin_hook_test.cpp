@@ -275,6 +275,8 @@ int main(int argc, char** argv) {
         const BoneMap s_NoHead = MakeBoneMap(s_Ids);
         SkinArgs s_Args = MakeFigureArgs(s_NoHead);
         SpinsOnly(s_Args, Spin::PitchResult::NoBone, "no head ID: spin only");
+        Check(!std::strcmp(Spin::ReadBox(Spin::Box::LookDown).m_Note, "on, but not looking down: neck, head or hips not found") &&
+            !*Spin::ReadBox(Spin::Box::Spin).m_Note, "the look down box says why, the spin box has nothing to say");
 
         BoneMap s_Wild = MakeBoneMap(FigureIds());
         const uintptr_t s_Bad = 0x10;

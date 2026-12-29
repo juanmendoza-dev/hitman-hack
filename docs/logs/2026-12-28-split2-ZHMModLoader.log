@@ -1,0 +1,129 @@
+Could not locate address for function 'ZWorldInventory_DestroyItem'. This probably means that the game was updated and the SDK requires changes.
+Could not load requested module 'EOSSDK-Win64-Shipping.dll' for hook 'EOS_Platform_Create' (error: 126).
+Could not find address for hook 'EOS_Platform_Create'. This probably means that the game was updated and the SDK requires changes.
+No SMF deployment found for Retail folder '\\?\C:\Program Files (x86)\Steam\steamapps\common\HITMAN 3\Retail' (expected at 'C:\Users\superCookie\AppData\Local\Simple Mod Framework\deployments\7e553e88066b1f75f8b13a21ada6317a').
+Attempting to load mod 'recorder'.
+Mod recorder successfully loaded.
+Attempting to load mod 'aimassist'.
+[Spin] pattern BuildSkinningMatricesJob: 1 match(es), first at RVA 0x11CF7D0 (expected 0x11CF7D0)
+[Spin] pattern BuildSkinningMatrices: 1 match(es), first at RVA 0xE72EE0 (expected 0xE72EE0)
+[Spin] hooks created (disabled) in 41.5 ms, AimAssist.dll pinned
+Mod aimassist successfully loaded.
+Attempting to load mod 'glowprobe'.
+Mod glowprobe successfully loaded.
+Could not find pattern in call to PatchCode. Game might have been updated.
+Could not patch SetUnhandledExceptionFilter. Crash reporting will not work.
+Raised the resource package limit to 255.
+[DirectXTKRenderer] Renderer ready (hwnd=0xf0812).
+[ImGuiRenderer] Renderer ready (hwnd=0xf0812).
+[Recorder] ready, off. Game build 6B128685, rays: ok. F5 start/stop, F6 visible, F7 hidden, F8 partly visible
+[AimAssist] head bone: HITMAN3.exe PE timestamp 0x6B128685, the build the bone offsets are for
+[AimAssist] stored gain: loaded, yaw -0.0429637 pitch -0.0429736 deg per unit at render FOV 25 deg, names eIAKBMLookHorizontal / eIAKBMLookVertical
+[AimAssist] stored u_ref: loaded, 12 for eIAKBMLookHorizontal
+[Recoil] hooks on: bullet direction, trigger, burst
+[AimAssist] key bindings (hold right mouse, tap End for panic): added
+[GlowProbe] ready, chams are off. Glow calls and colours: ok, second drawing: ok. Num + or F2 switches chams on and off, Num - or Delete steps through the tests
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] Chams are on. Green: seen, red: blocked
+[GlowProbe] CHAMS: wanted 84, applied 4 (seen 4, blocked 0), refused 0, not tested 36, no mark left 44, drawn 0, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 13 m: 203: not tested yet
+[GlowProbe] type 29: colour 0.32941177 0.57254905 0.9411765 0.39215687, outline 0.25490198 0.61960787 0.9411765 1, width 2, fade speed 32, vignette 1.5 0.75, near 10, far 15
+[GlowProbe] TEST 1 of 5, type 29: on
+[GlowProbe] our colours of type 24 are gone
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] our colours of type 23 are gone
+[GlowProbe] type 23: colour 0 0 0 0, outline 1 0.3 0.3 0.5, width 3, fade speed 64, vignette 0 0, near 25, far 35
+[GlowProbe] TEST 1 of 5, type 29: wanted 84, applied 31 (seen 0, blocked 0), refused 0, not tested 0, no mark left 53, drawn 26, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 13 m: 203: 29 test, marked. Renderer: type 23, fade 255, hidden no
+[GlowProbe] TEST 1 of 5, type 29: wanted 83, applied 31 (seen 0, blocked 0), refused 0, not tested 0, no mark left 52, drawn 24, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 28 m: 156: 29 test, marked. Renderer: type 29, fade 255, hidden no
+[GlowProbe] TEST 1 of 5, type 29: wanted 83, applied 31 (seen 0, blocked 0), refused 0, not tested 0, no mark left 52, drawn 24, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 95 m: 179: no mark left
+[GlowProbe] TEST 1 of 5, type 29: wanted 83, applied 31 (seen 0, blocked 0), refused 0, not tested 0, no mark left 52, drawn 12, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 71 m: 0: no mark left
+[GlowProbe] TEST 1 of 5, type 29: wanted 82, applied 31 (seen 0, blocked 0), refused 0, not tested 0, no mark left 51, drawn 23, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 97 m: 179: no mark left
+[GlowProbe] TEST 1 of 5, type 29: wanted 89, applied 31 (seen 0, blocked 0), refused 0, not tested 0, no mark left 58, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] At the crosshair, 11 m: 41: 29 test, marked. Renderer: type 29, fade 255, hidden no
+[GlowProbe] TEST 1 of 5, type 29: wanted 82, applied 31 (seen 0, blocked 0), refused 0, not tested 0, no mark left 51, drawn 1, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] type 24: colour 0.5686275 0.92156863 0.79607844 0.19607843, outline 0.08235294 0.92156863 0.627451 1, width 2.5, fade speed 64, vignette 0 0, near 10, far 35
+[GlowProbe] type 29: colour 0 1 0 1, outline 0 0.2 1 1, width 2, fade speed 255, vignette 0 0, near 150, far 200
+[GlowProbe] TEST 2 of 5, SPLIT: on
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 82, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 42, drawn 1, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 0 shapes in 0 drawings, ok
+[GlowProbe] At the crosshair, 6 m: 41: 24 test, marked. Renderer: type 29, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 79, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 39, drawn 31, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 46 m: 100: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 82, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 42, drawn 6, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 40 shapes in 2 drawings, ok
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 89, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 49, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 12 m: 41: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 89, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 49, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 12 m: 41: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 89, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 49, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 11 m: 41: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 89, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 49, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 14 m: 118: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 91, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 51, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 11 m: 41: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 90, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 50, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 13 m: 118: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 91, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 51, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 14 m: 118: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 90, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 50, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 14 m: 118: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 89, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 49, drawn 2, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 22 shapes in 1 drawings, ok
+[GlowProbe] At the crosshair, 14 m: 118: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 75, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 35, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 14 m: 184: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 75, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 35, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 14 m: 184: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 74, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 34, drawn 26, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 14 m: 184: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 74, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 34, drawn 30, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 37 m: 4: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 84, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 44, drawn 10, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 79 shapes in 3 drawings, ok
+[GlowProbe] At the crosshair, 12 m: 184: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 76, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 36, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 10 m: 184: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 76, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 36, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 73 m: 130: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 76, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 36, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 73 m: 130: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 76, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 36, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 73 m: 130: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 75, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 35, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 92 m: 81: no mark left
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 75, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 35, drawn 27, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 73 m: 130: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 75, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 35, drawn 25, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 66 m: 208: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 73, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 33, drawn 29, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 15 m: 203: 24 test, marked. Renderer: type 24, fade 255, hidden no
+[GlowProbe] TEST 2 of 5, SPLIT: wanted 66, applied 40 (seen 0, blocked 0), refused 0, not tested 0, no mark left 26, drawn 26, put away with ours 0. Colours: ok, sight: ok
+[GlowProbe] second drawing: 124 shapes in 4 drawings, too many shapes, some stay in one colour
+[GlowProbe] At the crosshair, 15 m: 184: 24 test, marked. Renderer: type 24, fade 255, hidden no

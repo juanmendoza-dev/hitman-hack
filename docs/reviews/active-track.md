@@ -3,9 +3,9 @@
 I found no way to crash it that can happen in the game as far as we know it. Nothing has to be fixed first. It has still never run in the game.
 
 - **A green line isn't proof (M1).** Behind something the game keeps no object for, the line says open. The recordings show no clear case of it, but whether the black planter is in them isn't known. Write down its colour in test step 4.
-- **A line that flashes white for a moment is expected (L2).** Report it only if it happens all the time.
+- **White means "not known" (L2).** A short flash is expected. A line that stays white on one NPC means his head can't be read, and with him locked the log says so. Report it if most lines stay white.
 - **Run the install steps only once.** A second time would write the new DLL over the backup.
-- **Next round, whatever the planter does:** the second ray on layer 3 from the notes. It closes M1 for almost nothing.
+- **Next round, whatever the planter does:** the second ray on layer 3 from the notes. It closes most of M1 for almost nothing.
 
 # Review: Active track
 
@@ -20,14 +20,15 @@ SEEN: read in the code or the exe. RUN: I ran it. MEASURED: from the three recor
 |---|---|---|---|---|---|
 | M1 | Medium, known | `SightTracker.cpp:242-252` | **Green behind something solid.** The game's ray finds the nearest thing, then looks up its object. Without one it answers "nothing hit". The spec says never to show open on a guess | SEEN. How often: see below | After a clear layer 13, one ray on layer 3. If that hits nothing at all: `Unknown` |
 | L1 | Low | `SightTracker.cpp:188` | **A write past the end of the list** if the game ever lists the locked NPC twice while 100 others are tracked: 102 entries in 101 places | SEEN in the code. MEASURED: no NPC was ever listed twice | Only take the first match: `m_Count == 0 &&` in front |
-| L2 | Low, by design | `SightTracker.cpp:238` | **A line flashes in the box colour.** The game is writing the pose just then, so the head can't be read. The locked NPC: one frame, every one to three minutes. Everyone with 100 NPCs: one line for about 0.1 s, every 10 s or so | MEASURED: 190 of 1.75 million reads, each fine again in the next frame. The rates are INFERRED | None needed. If it bothers: keep the last colour for one failed read |
+| L2 | Low, by design | `SightTracker.cpp:238` | **A line in the box colour though the NPC is in plain view,** because his head can't be read. **Short:** the game is writing the pose just then. The locked NPC: one frame, every one to three minutes. Everyone with 100 NPCs: one line for about 0.1 s, every 10 s or so. **Long:** the head is too far from the feet to be believed (`implausible offset`), and it stays white until that ends | MEASURED, of 1.75 million reads. Short: 190, each fine again in the next frame. Long: 3,664, all from four NPCs in one recording, 7.4 s each, from the moment they appeared, down to 3 m away. The rates are INFERRED | None needed. If the flashes bother: keep the last colour for one failed read |
 | L3 | Trivial | `BoneRead.cpp:63` | Head reads, now many more, share one slow memory check per frame with the skeletons, which come after them. A skeleton could be missing for a frame | SEEN. MEASURED: no read ever needed it and failed | None |
 
 ## M1: how often, and what the fix can do
 
 - **It can't be told from the ray itself.** The game empties the output first (`0x140040460`) and fills it only after it has found the object (`0x10FB3A5` to `0x10FB3D2`, then `0x10FB840`). In between it writes nothing. So the notes are right, and there is no cheaper way than a second ray. SEEN.
-- **Layer 3 should always hit something,** at the latest the NPC. Of 48,744 heads that layer 13 calls clear, layer 3 hit nothing for **20**, each for one frame, on 18 NPCs. MEASURED. Mostly every joint of the NPC was missed at once, and eight were NPCs that had only just appeared. That looks like bodies the physics didn't have yet, not like something solid in the way (INFERRED). So the recordings show no clear case of M1.
+- **Layer 3 should always hit something,** at the latest the NPC. Of 48,744 heads that layer 13 calls clear, layer 3 hit nothing for **20**, each for one frame, on 18 NPCs. MEASURED. Mostly every joint of the NPC was missed at once. Eight were NPCs in the frame they appeared, three were NPCs from L2 as their heads became readable. That looks like bodies the physics didn't have yet, not like something solid in the way (INFERRED). So the recordings show no clear case of M1.
 - So in those levels the fix would turn 20 of 48,744 open lines white for a moment, and cost one more ray per clear head: about 0.05 ms a frame with 101 NPCs.
+- **It closes most of M1, not all.** Layer 3 gives only the nearest hit too. For 8,866 of the 48,744 (18%) it stopped at another NPC or something else first, and that says nothing about what is behind. It also doesn't stop at the game's invisible "AI vision blockers", which layer 13 does.
 - **It won't help if the ray really goes through the planter.** Then layer 3 reaches the NPC too. The line in the log is the same in both cases ("open"), so only the second ray can tell them apart.
 
 ## What I tried
@@ -58,6 +59,7 @@ My own test, with other body widths than the notes, on 47,070 clear heads:
 | Nobody covers it | **935 wrong** (2.0%) | 45,191 |
 
 - Somebody's **head** in front of the head: 443 of 443 found.
+- The four NPCs from L2 count as standing where their feet are, though the body may be somewhere else. So a line past them can be wrong either way. My table leaves out 1,674 heads with somebody near the line whose body wasn't recorded.
 - The quick test in `IsFarBeside` uses the feet only, so it can miss somebody leaning over. That costs 7 of the 944. Not worth a change.
 
 **5. The rest of the mod: fine**
@@ -75,7 +77,7 @@ My own test, with other body widths than the notes, on 47,070 clear heads:
 | Lab 58 of 58, build OK | right, RUN. The preview's 168,251 checks are the lab's `menu` suite. My build only had to redo parts of the SDK and showed one of the two known warnings (`binrw`) |
 | Our part costs 0.14 ms with 131 people | about right: 0.15 to 0.16 in five runs with nothing else running |
 | Off costs about 1 microsecond | right with everything off or only boxes and tracers. With skeletons at long range or the aimbot it is more: up to 8 microseconds on the game's thread and 4 for the drawing, about 0.1% of a frame at 140 fps. Against `b24ee01`, 300 NPCs, five rounds, same lines drawn |
-| The DLL is `Mods` at `0b7203c` | right: same SHA-256, and the same 151,904 instructions as the build of `main` |
+| The DLL is `Mods` at `0b7203c` | right: same SHA-256, and the same 151,904 instructions as the build of `main`, numbers and addresses not compared |
 | All 99 functions are in the installed `ZHMModSDK.dll` | right |
 | Install and rollback | RUN on copies: hashes as in the notes, the rollback gives back both files exactly |
 

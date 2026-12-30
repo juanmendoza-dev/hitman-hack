@@ -7,12 +7,11 @@
 #define SCENARIOS_ENTRY RunScenario
 #include "scenarios.cpp"
 
-#include <imgui_internal.h>
+#include "menu_driver.h"
 
 #include <thread>
 
 namespace {
-    ImFont* g_Font = nullptr;
     std::map<std::string, std::string> g_Before;
 
     std::string Text(double p_Value) {
@@ -42,6 +41,7 @@ namespace {
             { "bone range", Text(m.m_SkeletonRange) }, { "spin speed", Text(m.m_Ui.m_SpinSpeed) },
             { "look down angle", Text(m.m_Ui.m_LookDownAngle) }, { "accent", Text(m.m_Ui.m_Accent, 3) },
             { "opacity", Text(m.m_Ui.m_Opacity) }, { "scale", Text(m.m_Ui.m_Scale) }, { "tab", Text(static_cast<int>(m.m_Ui.m_Tab)) },
+            { "chams", Text(m.m_Chams.m_IsWanted) },
         };
         for (const auto& [s_Key, s_Value] : g_Ini) s_All["ini " + s_Key] = Text(std::atof(s_Value.c_str()) + (s_Value == "true"));
         return s_All;
@@ -62,52 +62,6 @@ namespace {
         const std::string s_Changes = Changes();
         Expect(s_Changes == p_Expected, "%s: %s", p_What, s_Changes == p_Expected ? (s_Changes.empty() ? "no change" : s_Changes.c_str())
             : ("\"" + s_Changes + "\", expected \"" + p_Expected + "\"").c_str());
-    }
-
-    void MenuFrame(int p_Count = 1) {
-        for (; p_Count > 0; --p_Count) {
-            ImGui::NewFrame();
-            g_Mod->OnDrawUI(true);
-            ImGui::Render();
-            for (ImTextureData* s_Texture : ImGui::GetPlatformIO().Textures) {
-                s_Texture->SetTexID(1);
-                s_Texture->SetStatus(s_Texture->Status == ImTextureStatus_WantDestroy ? ImTextureStatus_Destroyed : ImTextureStatus_OK);
-            }
-        }
-    }
-
-    ImGuiID Root() { return ImGui::FindWindowByName("###AimAssistWindow")->ID; }
-
-    ImGuiID Page() {
-        for (const ImGuiWindow* s_Window : ImGui::GetCurrentContext()->Windows)
-            if (s_Window->ParentWindow && s_Window->ParentWindow->ID == Root() && s_Window->WasActive) return s_Window->ID;
-        return 0;
-    }
-
-    ImGuiID In(const char* p_Scope, const char* p_Label) { return ImHashStr(p_Label, 0, ImHashStr(p_Scope, 0, Page())); }
-
-    // As the keyboard does it. Works on greyed sliders too, which a user can't reach.
-    void Use(ImGuiID p_Item, ImGuiActivateFlags p_Flags = 0) {
-        ImGui::ActivateItemByID(p_Item);
-        ImGui::GetCurrentContext()->NavNextActivateFlags = p_Flags;
-        ImGui::GetCurrentContext()->NavInputSource = ImGuiInputSource_Keyboard;
-        MenuFrame(3);
-    }
-
-    void Press(ImGuiKey p_Key) {
-        for (const bool s_Down : { true, false }) {
-            ImGui::GetIO().AddKeyEvent(p_Key, s_Down);
-            MenuFrame(2);
-        }
-    }
-
-    void Click(const ImVec2& p_Position) {
-        ImGui::GetIO().AddMousePosEvent(p_Position.x, p_Position.y);
-        MenuFrame(2);
-        for (const bool s_Down : { true, false }) {
-            ImGui::GetIO().AddMouseButtonEvent(0, s_Down);
-            MenuFrame(2);
-        }
     }
 
     void Tab(const char* p_Label, const std::string& p_Expected) {
@@ -211,6 +165,8 @@ namespace {
         g_Mod->m_AimKeyBound = true;
     }
 
+    const char* OrNone(const char* p_Text) { return p_Text ? p_Text : "no problem"; }
+
     void VisualsPage() {
         Button("Tracers", "");
         Button("ESP", "esp 1");
@@ -221,7 +177,12 @@ namespace {
         Colour("Colour##skeleton", "bone colour");
         Slider("Thickness##skeleton", "3", "thickness 3");
         Slider("Range##skeleton", "55", "bone range 55");
+        // The game's code isn't here, so chams can't be used and the switch is greyed.
+        Expect(g_Mod->m_Chams.m_Problem.load() != nullptr, "chams can't be used: %s", OrNone(g_Mod->m_Chams.m_Problem));
         Button("Chams", "");
+        g_Mod->m_Chams.m_Problem = nullptr; // as in the game, where what is wanted is up to the next update
+        Button("Chams", "chams 1");
+        Button("Chams", "chams 0");
         Button("Tracers", "ini esp/tracers 1, tracers 1");
     }
 
@@ -252,22 +213,7 @@ namespace {
 extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     if (argc < 2 || !StartGame(argv[1], "")) return 1;
 
-    ImGui::CreateContext();
-    ImGuiIO& s_IO = ImGui::GetIO();
-    s_IO.IniFilename = nullptr;
-    s_IO.DisplaySize = ImVec2(1920.f, 1080.f);
-    s_IO.DeltaTime = 1.f / 60.f;
-    s_IO.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    s_IO.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-    s_IO.FontGlobalScale = 0.6f;
-    ImFontConfig s_Config;
-    s_Config.SizePixels = 28.f;
-    g_Font = s_IO.Fonts->AddFontDefaultVector(&s_Config);
-    constexpr auto c_Font = +[](void*) { return g_Font; };
-    g_Sdk.Set([](IModSDK* p) { p->GetImGuiRegularFont(); }, c_Font);
-    g_Sdk.Set([](IModSDK* p) { p->GetImGuiMediumFont(); }, c_Font);
-    g_Sdk.Set([](IModSDK* p) { p->GetImGuiBoldFont(); }, c_Font);
-    g_Sdk.Set([](IModSDK* p) { p->GetImGuiBlackFont(); }, c_Font);
+    SetUpMenu();
 
     static const ZString s_Empty(std::string_view(""));
     g_Sdk.Set([](IModSDK* p) { p->SetPluginSettingInt(nullptr, s_Empty, s_Empty, 0); },

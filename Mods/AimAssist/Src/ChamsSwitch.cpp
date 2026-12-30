@@ -3,6 +3,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <string_view>
 
 #include "Globals.h"
@@ -25,6 +26,7 @@ namespace {
     constexpr int c_SettleUpdates = 15; // in a row with the scene playing, after it was cleared
     constexpr std::chrono::seconds c_MessageTime(4);
     constexpr std::chrono::seconds c_CheckTime(2); // between two lines in the log, and between tries to put colours back
+    constexpr std::chrono::milliseconds c_NoteDelay(250); // a change takes a frame or two, that needs no note
 
     constexpr float c_SignTop = 0.12f; // of the screen's height, under the recorder's sign
     constexpr float c_LineHeight = 26.f;
@@ -81,24 +83,56 @@ void ChamsSwitch::Stop() {
 }
 
 void ChamsSwitch::Start(uintptr_t p_ModuleBase) {
-    const std::array<const char*, 3> s_Problems { m_Chams.Init(p_ModuleBase), m_Looks.Init(p_ModuleBase), SplitDraw::CreateHook(p_ModuleBase) };
-    const auto s_First = std::ranges::find_if(s_Problems, [](const char* p) { return p != nullptr; });
-    m_Problem = s_First == s_Problems.end() ? nullptr : *s_First;
+    const char* const s_ChamsProblem = m_Chams.Init(p_ModuleBase);
+    const char* const s_LooksProblem = m_Looks.Init(p_ModuleBase);
+    const char* const s_HookProblem = SplitDraw::CreateHook(p_ModuleBase);
+    m_ModuleBase = p_ModuleBase;
+    m_Problem = s_ChamsProblem ? s_ChamsProblem : s_LooksProblem;
+    m_Failure = s_HookProblem;
 
     const ZMemberDelegate<ChamsSwitch, void(const SGameUpdateEvent&)> s_PlayUpdate(this, &ChamsSwitch::OnPlayUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_PlayUpdate, 1, EUpdateMode::eUpdatePlayMode);
 
     Logger::Info("[Chams] ready, chams are off. Glow calls: {}, colours: {}, drawing: {}. F2 or Num + switches them on and off",
-        OrOk(s_Problems[0]), OrOk(s_Problems[1]), OrOk(s_Problems[2]));
+        OrOk(s_ChamsProblem), OrOk(s_LooksProblem), OrOk(s_HookProblem));
+}
+
+// ---- The menu, render thread ----
+
+ChamsSwitch::MenuState ChamsSwitch::ReadMenu() {
+    const char* const s_Problem = m_Problem.load();
+    const char* const s_Failure = m_Failure.load();
+    const auto s_Now = Clock::now();
+    MenuState s_State;
+    s_State.m_CanTick = s_Problem == nullptr;
+    s_State.m_IsTicked = m_IsWanted.load();
+
+    if (s_State.m_IsTicked == m_IsOn.load()) {
+        m_InStepTime = s_Now;
+    }
+
+    if (s_Problem) {
+        snprintf(s_State.m_Note, sizeof(s_State.m_Note), "unavailable: %s", s_Problem);
+    }
+    else if (s_Now - m_InStepTime > c_NoteDelay) {
+        snprintf(s_State.m_Note, sizeof(s_State.m_Note), "waiting for the game to go on");
+    }
+    else if (s_Failure && !s_State.m_IsTicked) {
+        snprintf(s_State.m_Note, sizeof(s_State.m_Note), "not working, tick to try again: %s", s_Failure);
+    }
+
+    return s_State;
 }
 
 // ---- The level ----
 
-// The drawing is left alone from here on, the rest is for the next update.
+// The drawing is left alone from here on, the rest is for the next update. Chams go off with the level, but a tick in the
+// menu after this counts for the next one. The pause comes after m_IsCleared, see PutOn.
 void ChamsSwitch::OnClearScene() {
-    SplitDraw::Pause();
+    m_IsWanted = false;
     m_SettleUpdates = c_SettleUpdates;
     m_IsCleared = true;
+    SplitDraw::Pause();
     m_IsSignOn = false;
 }
 
@@ -135,6 +169,23 @@ bool ChamsSwitch::TakePress() {
     return s_IsPress && IsGameInFront();
 }
 
+void ChamsSwitch::OnPress(bool p_IsReady) {
+    if (m_IsWanted) {
+        m_IsWanted = false;
+    }
+    else if (const char* s_Problem = m_Problem.load()) {
+        Say("Chams can't run: {}", s_Problem);
+    }
+    else if (!p_IsReady) {
+        Say("The level isn't ready yet, press again in a moment");
+    }
+    else {
+        m_IsWanted = true;
+    }
+}
+
+// ---- The update, game thread ----
+
 // Doesn't run in menus, in the pause and while loading.
 void ChamsSwitch::OnPlayUpdate(const SGameUpdateEvent&) {
     const bool s_IsPress = TakePress();
@@ -146,22 +197,26 @@ void ChamsSwitch::OnPlayUpdate(const SGameUpdateEvent&) {
 
     const bool s_IsReady = IsLevelReady();
 
-    if (!s_IsPress && !m_IsOn && !m_Chams.HasMarks() && !m_Looks.IsAnyPainted()) {
+    if (s_IsPress) {
+        OnPress(s_IsReady);
+    }
+
+    const bool s_IsWanted = m_IsWanted;
+
+    if (!s_IsPress && !s_IsWanted && !m_IsOn && !m_Chams.HasMarks() && !m_Looks.IsAnyPainted()) {
         m_IsSignOn = m_IsSignOn && s_Now < m_MessageEnd;
         return; // off: nothing of the game is read
     }
 
-    if (m_Problem || !s_IsReady) {
-        if (s_IsPress) {
-            m_Problem ? Say("Chams can't run: {}", m_Problem) : Say("The level isn't ready yet, press again in a moment");
-        }
-
+    if (m_Problem.load() || !s_IsReady) {
         UpdateSign();
         return;
     }
 
-    if (s_IsPress) {
-        m_IsOn ? SwitchOff() : SwitchOn();
+    const bool s_IsChange = s_IsWanted != m_IsOn;
+
+    if (s_IsChange) {
+        s_IsWanted ? SwitchOn() : SwitchOff();
     }
 
     if (m_IsOn || m_Chams.HasMarks()) {
@@ -174,7 +229,7 @@ void ChamsSwitch::OnPlayUpdate(const SGameUpdateEvent&) {
         }
     }
 
-    if (s_IsPress || s_Now >= m_NextCheck) {
+    if (s_IsChange || s_Now >= m_NextCheck) {
         m_IsOn ? LogState() : PutLooksBack();
         m_NextCheck = s_Now + c_CheckTime;
     }
@@ -186,8 +241,10 @@ void ChamsSwitch::SwitchOn() {
     const char* s_Problem = PutOn();
     m_IsOn = s_Problem == nullptr;
     m_LooksProblem = nullptr;
+    m_Failure = s_Problem;
 
     if (s_Problem) {
+        m_IsWanted = false;
         SplitDraw::Stop();
         Say("Chams stay off: {}", s_Problem);
     }
@@ -198,6 +255,11 @@ void ChamsSwitch::SwitchOn() {
 
 // All of it or nothing: a type without our colours could be invisible, and would look like a wall that hides it.
 const char* ChamsSwitch::PutOn() {
+    // Another try when it failed at the start.
+    if (const char* s_Problem = SplitDraw::CreateHook(m_ModuleBase)) {
+        return s_Problem;
+    }
+
     for (const uint8_t s_Type : GlowLooks::c_Types) {
         LogLook(s_Type);
     }
@@ -214,7 +276,14 @@ const char* ChamsSwitch::PutOn() {
         return s_Problem;
     }
 
-    return SplitDraw::Start();
+    const char* const s_Problem = SplitDraw::Start();
+
+    // Start ended the pause of a level that is being cleared right now.
+    if (m_IsCleared) {
+        SplitDraw::Pause();
+    }
+
+    return s_Problem;
 }
 
 void ChamsSwitch::SwitchOff() {
@@ -292,7 +361,7 @@ void ChamsSwitch::LogState() const {
 // ---- The sign ----
 
 void ChamsSwitch::UpdateSign() {
-    const char* const s_Warning = m_Problem ? nullptr : FindWarning();
+    const char* const s_Warning = m_Problem.load() ? nullptr : FindWarning();
     const bool s_HasMessage = Clock::now() < m_MessageEnd;
     m_SignDraft.m_Message[0] = s_HasMessage ? m_SignDraft.m_Message[0] : 0;
     m_SignDraft.m_Warning[0] = 0;

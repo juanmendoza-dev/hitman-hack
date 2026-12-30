@@ -236,7 +236,7 @@ class Builder:
         if self.is_in_dll_only():
             shutil.copy2(self.base.need("glow") / "ZHMModSDK.dll", folder)
             return
-        self.compile_stand_in(folder, TOOLS / "glow/scene.cpp", "AimAssist.dll")
+        self.compile_stand_in(folder, TOOLS / "glow/scene.cpp", "AimAssist.dll", real_imgui=True)
 
     # ---- Programs that compile parts of the mod into themselves ----
 

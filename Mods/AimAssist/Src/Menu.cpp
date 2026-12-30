@@ -642,7 +642,10 @@ namespace Menu {
         }
 
         void Frame::ChamsRows() {
+            ImGui::BeginDisabled(!m_Model.m_CanTickChams);
             Toggle(Control::Chams, "Chams", m_Model.m_Chams, "Colours the whole body, also through walls.");
+            ImGui::EndDisabled();
+            Note(m_Model.m_ChamsNote);
             ImGui::BeginDisabled(!m_Model.m_Chams);
             Colour(Control::ChamsSeen, "Colour seen", m_Model.m_ChamsSeen);
             Colour(Control::ChamsHidden, "Colour hidden", m_Model.m_ChamsHidden);

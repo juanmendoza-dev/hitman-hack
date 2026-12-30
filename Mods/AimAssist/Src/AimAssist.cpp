@@ -2394,14 +2394,18 @@ void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
 }
 
 // Render thread, the Visuals page. The settings live in atomics and behind m_EspMutex because the game and render threads
-// read them. No chams here: m_HasChams stays off.
-void AimAssist::FillVisualsPage(Menu::Model& p_Model) {
+// read them.
+void AimAssist::FillVisualsPage(Menu::Model& p_Model, const ChamsSwitch::MenuState& p_Chams) {
     p_Model.m_Esp = m_EspEnabled.load();
     p_Model.m_Tracers = m_Ui.m_Tracers;
     p_Model.m_EspDistance = { m_EspMaxDistance.load(), c_EspMinDistance, c_EspMaxDistanceLimit };
     p_Model.m_Skeleton = m_SkeletonEnabled.load();
     p_Model.m_SkeletonThickness = { m_SkeletonThickness.load(), 1, c_SkeletonMaxThickness };
     p_Model.m_SkeletonRange = { m_SkeletonRange.load(), c_SkeletonMinRange, c_SkeletonMaxRange };
+    p_Model.m_HasChams = true;
+    p_Model.m_CanTickChams = p_Chams.m_CanTick;
+    p_Model.m_Chams = p_Chams.m_IsTicked;
+    p_Model.m_ChamsNote = p_Chams.m_Note;
 
     std::scoped_lock s_Lock(m_EspMutex);
     std::ranges::copy(m_EspColor, p_Model.m_BoxColour);
@@ -2436,6 +2440,11 @@ void AimAssist::ApplyVisualsPage(const Menu::Model& p_Model) {
     if (p_Model.Changed(Control::SkeletonColour)) {
         std::scoped_lock s_Lock(m_EspMutex);
         std::ranges::copy(p_Model.m_SkeletonColour, m_SkeletonColor);
+    }
+
+    // Not kept here: it can fail or a key can change it, and the next frame reads it again.
+    if (p_Model.Changed(Control::Chams)) {
+        m_Chams.Tick(p_Model.m_Chams);
     }
 }
 

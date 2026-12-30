@@ -778,7 +778,7 @@ private:
     void ApplyAimbotPage(const Menu::Model& p_Model);
     void FillRecoil(Menu::Model& p_Model);
     void ApplyRecoil(const Menu::Model& p_Model);
-    void FillVisualsPage(Menu::Model& p_Model);
+    void FillVisualsPage(Menu::Model& p_Model, const ChamsSwitch::MenuState& p_Chams);
     void ApplyVisualsPage(const Menu::Model& p_Model);
     void FillMiscPage(Menu::Model& p_Model, const Spin::BoxState& p_Spin, const Spin::BoxState& p_LookDown);
     void ApplyMiscPage(const Menu::Model& p_Model);

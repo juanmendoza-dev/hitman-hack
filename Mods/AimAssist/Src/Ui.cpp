@@ -135,6 +135,7 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
     // Their notes have to live until Draw returns.
     const Spin::BoxState s_Spin = Spin::ReadBox(Spin::Box::Spin);
     const Spin::BoxState s_LookDown = Spin::ReadBox(Spin::Box::LookDown);
+    const ChamsSwitch::MenuState s_Chams = m_Chams.ReadMenu();
     Menu::Model s_Model;
     s_Model.m_Fonts = {
         SDK()->GetImGuiRegularFont(), SDK()->GetImGuiMediumFont(), SDK()->GetImGuiBoldFont(), SDK()->GetImGuiBlackFont()
@@ -144,7 +145,7 @@ void AimAssist::DrawWindow(bool p_HasFocus) {
     s_Model.m_Build = "AimAssist built " __DATE__ " " __TIME__ ", for HITMAN 3 3.300.1.0";
     FillAimbotPage(s_Model);
     FillRecoil(s_Model);
-    FillVisualsPage(s_Model);
+    FillVisualsPage(s_Model, s_Chams);
     FillMiscPage(s_Model, s_Spin, s_LookDown);
 
     Menu::Draw(s_Model, m_Ui.m_Menu);

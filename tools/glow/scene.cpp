@@ -11,6 +11,7 @@
 //
 // Built on the recorder's made-up game. Its own test, RunBench, is in here too and isn't called.
 #include "../recorder/scene.cpp"
+#include "../lab/menu_driver.h"
 
 #include <fstream>
 #include <iterator>
@@ -25,6 +26,13 @@ namespace {
     template <class T>
     T& At(void* p_Base, size_t p_Offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(p_Base) + p_Offset); }
     uintptr_t Address(uintptr_t p_Rva) { return reinterpret_cast<uintptr_t>(g_Game) + p_Rva; }
+
+    // The setters take the renderer's lock: a moment in the middle of a change.
+    void (*g_DuringSetter)() = nullptr;
+    void WINAPI EnterLock(CRITICAL_SECTION* p_Lock) {
+        if (const auto s_Do = std::exchange(g_DuringSetter, nullptr)) s_Do();
+        EnterCriticalSection(p_Lock);
+    }
 
     // ---- The exe ----
 
@@ -67,7 +75,7 @@ namespace {
         }
 
         // The two imports on the way.
-        At<void*>(g_Game, 0x1B65518) = reinterpret_cast<void*>(&EnterCriticalSection);
+        At<void*>(g_Game, 0x1B65518) = reinterpret_cast<void*>(&EnterLock);
         At<void*>(g_Game, 0x1B65508) = reinterpret_cast<void*>(&LeaveCriticalSection);
         return true;
     }
@@ -294,6 +302,13 @@ namespace {
         return std::any_of(g_Log.begin(), g_Log.end(), [&](const std::string& s) { return s.find(p_Text) != std::string::npos; });
     }
 
+    // What the menu writes, as far as it measures it: notes and most labels.
+    std::vector<std::string> g_MenuTexts;
+    ImVec2 RecordText(const char* p_Text, const char* p_End, bool p_HideAfterHashes, float p_Wrap) {
+        g_MenuTexts.emplace_back(p_Text, p_End ? p_End : p_Text + std::strlen(p_Text));
+        return ImGui::CalcTextSize(p_Text, p_End, p_HideAfterHashes, p_Wrap);
+    }
+
     IPluginInterface* GetPlugin() { return reinterpret_cast<GetPluginInterface_t>(GetProcAddress(GetModuleHandleA("AimAssist.dll"), "GetPluginInterface"))(); }
 
     bool StartMod_() {
@@ -311,11 +326,23 @@ namespace {
         g_Ticks = s_Now.QuadPart;
         Expect(Redirect(s_Mod, "QueryPerformanceCounter", &FakeCounter) == 1, "and its clock");
         Redirect(s_Mod, "HeapAlloc", &CountedHeapAlloc);
+        Expect(Redirect(s_Mod, "?CalcTextSize@ImGui@@YA?AUImVec2@@PEBD0_NM@Z", &RecordText) == 1, "and the menu's texts are read");
+        return true;
+    }
+
+    void LoadMod() {
         g_Recorder = GetPlugin();
-        Expect(g_Allocations > 0, "and the memory it allocates is counted");
+        g_Mod = static_cast<AimAssist*>(g_Recorder);
         g_Recorder->Init();
         g_Recorder->OnEngineInitialized();
-        return true;
+    }
+
+    void UnloadMod() {
+        Hooks::ZInputAction_Analog->RemoveDetoursWithContext(g_Recorder); // the SDK does this first
+        Hooks::ZEntitySceneContext_ClearScene->RemoveDetoursWithContext(g_Recorder);
+        Hooks::ZHM5WeaponRecoilController_RecoilWeapon->RemoveDetoursWithContext(g_Recorder);
+        delete g_Recorder;
+        g_Recorder = g_Mod = nullptr;
     }
 
     // The recorder's version clears the whole list. AimAssist has several updates, and each has to take its own out.
@@ -357,6 +384,22 @@ namespace {
     // On, and off again. Each test starts and ends with chams off.
     void On() { Press(c_Key); }
     void Off() { Press(c_Key); }
+
+    // ---- The menu ----
+
+    bool MenuShows(const char* p_Text) {
+        g_MenuTexts.clear();
+        MenuFrame();
+        return std::any_of(g_MenuTexts.begin(), g_MenuTexts.end(), [&](const std::string& s) { return s.find(p_Text) != std::string::npos; });
+    }
+    void OpenMenu() {
+        MenuFrame(30);
+        Use(ImHashStr("Visuals", 0, Root()));
+        MenuFrame(5);
+    }
+    void CloseMenu() { g_Mod->OnDrawUI(false); }
+    void ClickChams() { Use(ImHashStr("Chams", 0, Page())); }
+    bool IsTicked() { return g_Mod->m_Chams.m_IsWanted; }
 
     // ---- The renderer's drawing of glows ----
 
@@ -1164,6 +1207,140 @@ namespace {
     // The game makes everything new: no NPC has our type any more.
     void ResetModels() { for (const Model& m : g_Models) { m.m_Mem[0x159] = 5; m.m_Mem[0x161] = 0x24; } }
 
+    void TestMenu() {
+        const auto s_Models = CopyModels();
+        const Bytes s_Settings = CopySettings();
+        OpenMenu();
+        Run(60);
+        Expect(!IsTicked() && !IsHooked() && !MenuShows("waiting for") && !MenuShows("not working"), "the menu is open: chams are off, without a note");
+        ClickChams();
+        Expect(IsTicked() && CopyModels() == s_Models && CopySettings() == s_Settings && !IsHooked(), "a click touches nothing of the game, that isn't its thread");
+        Run(1);
+        DrawPicture();
+        Expect(IsHooked() && CountSplit() == 24 && Shows("Chams on") && !MenuShows("waiting for"), "the next update does it, and no note flashes up");
+        CloseMenu();
+        Run(60);
+        DrawPicture();
+        Expect(IsTicked() && CountSplit() == 24, "with the menu closed they keep working");
+
+        Press(c_Key);
+        Expect(!IsTicked() && !IsHooked() && CountOn() == 0, "the key switches off, and the switch follows");
+        Press(VK_ADD);
+        Expect(IsTicked() && CountOn() == 24, "the other one on, too");
+        OpenMenu();
+        ClickChams();
+        Run(1);
+        Expect(!IsTicked() && !IsHooked() && AreModelsBack(s_Models) && AreSettingsBack(s_Settings) && Shows("Chams off"), "a click switches off what a key switched on, everything is as before");
+
+        // In the pause there are no updates.
+        ClickChams();
+        Run(1);
+        Run(30, false);
+        ClickChams();
+        Run(30, false);
+        DrawPicture();
+        Expect(!IsTicked() && CountSplit() == 24 && MenuShows("waiting for the game to go on"), "switched off in the pause: it waits, the menu says so, and the picture stays whole");
+        Run(1);
+        Expect(!IsHooked() && CountOn() == 0 && !MenuShows("waiting for"), "after the pause they go off");
+        ClickChams();
+        Run(30, false);
+        ClickChams();
+        Run(30);
+        Expect(!IsTicked() && !IsHooked() && CopySettings()[c_Look24] == s_Settings[c_Look24] && !MenuShows("waiting for"), "on and off again within a pause does nothing");
+
+        // Something is wrong at the click.
+        g_Game[c_Draw] = 0xE9;
+        ClickChams();
+        Run(1);
+        Expect(!IsTicked() && Shows("Chams stay off: something else has hooked") && MenuShows("not working, tick to try again: something else has hooked the glow drawing"), "when it fails the switch goes back, with the reason");
+        Expect(AreSettingsBack(s_Settings) && CountOn() == 0, "and nothing is left behind");
+        g_Game[c_Draw] = c_EntryBytes[0];
+        ClickChams();
+        Run(1);
+        Expect(IsTicked() && IsHooked() && CountOn() == 24 && !MenuShows("not working"), "another click tries again, and the note goes");
+        ClickChams();
+        Run(1);
+        CloseMenu();
+        Expect(!IsHooked(), "off");
+    }
+
+    void TestMenuAndLevels() {
+        OpenMenu();
+        ClickChams();
+        Hooks::ZEntitySceneContext_ClearScene->Call(g_SceneContext, false);
+        ResetModels();
+        Run(60);
+        Expect(!IsTicked() && !IsHooked() && CountOn() == 0, "a click right before the level is cleared goes with it");
+
+        On();
+        Hooks::ZEntitySceneContext_ClearScene->Call(g_SceneContext, false);
+        ResetModels();
+        Expect(!IsTicked(), "a restart: the switch goes off with the level");
+        SetStage(static_cast<ESceneLoadingStage>(3));
+        Run(30, false);
+        ClickChams();
+        g_CameraCalls = 0;
+        Run(60);
+        Expect(IsTicked() && CountOn() == 0 && !IsHooked() && g_CameraCalls == 0 && MenuShows("waiting for the game"), "a click while it loads waits, and nothing is read");
+        SetStage(ESceneLoadingStage::eLoading_ScenePlaying);
+        Run(10);
+        Expect(CountOn() == 0 && !IsHooked(), "also until the new level has settled");
+        Run(10);
+        DrawPicture();
+        Expect(IsTicked() && CountSplit() == 24 && !MenuShows("waiting for"), "then they go on by themselves");
+
+        // The level is cleared from another thread, while the update switches on.
+        ClickChams();
+        Run(1);
+        Expect(!IsHooked(), "off");
+        ClickChams();
+        ForgetMarks();
+        g_DuringSetter = [] { Hooks::ZEntitySceneContext_ClearScene->Call(g_SceneContext, false); };
+        Run(1);
+        DrawPicture();
+        Expect(g_DuringSetter == nullptr && g_Drawings.size() == 1 && !IsTicked(), "a level that is cleared in the middle of switching on: the drawing is left alone");
+        ResetModels();
+        Wait(3.);
+        Expect(!IsHooked() && CountOn() == 0, "and they are off in the next one");
+        CloseMenu();
+    }
+
+    // Before anything else: the DLL is new and has no hook yet.
+    void TestHookAtStart() {
+        const Bytes s_Settings = CopySettings();
+        uint8_t* s_Entry = g_Game + c_Draw;
+        uint32_t& s_Timestamp = At<uint32_t>(g_Game, At<int32_t>(g_Game, 0x3C) + 8);
+        DWORD s_Old;
+        VirtualProtect(g_Game, 0x1000, PAGE_READWRITE, &s_Old);
+
+        s_Timestamp = 0x6B128686;
+        LoadMod();
+        Expect(g_Allocations > 0, "the memory it allocates is counted");
+        Expect(g_Mod->m_Chams.m_Problem.load() && !IsHooked(), "loaded into another game build: chams can't be used");
+        UnloadMod();
+        s_Timestamp = 0x6B128685;
+
+        s_Entry[0] = 0xE9;
+        LoadMod();
+        Run(20);
+        Expect(g_Mod->m_Chams.m_Failure.load() && !g_Mod->m_Chams.m_Problem.load(), "loaded after somebody else hooked the drawing: no hook, and none was made for the other build");
+        OpenMenu();
+        Expect(MenuShows("not working, tick to try again: the game's glow drawing is not the known one"), "the menu says so");
+        ClickChams();
+        Run(1);
+        Expect(!IsTicked() && s_Entry[0] == 0xE9 && AreSettingsBack(s_Settings) && Shows("Chams stay off"), "a click tries again, and paints nothing when that fails");
+        s_Entry[0] = c_EntryBytes[0];
+        ClickChams();
+        Run(1);
+        Expect(IsTicked() && IsHooked() && !MenuShows("not working"), "with the drawing free again the next click makes the hook");
+        ClickChams();
+        Run(1);
+        Expect(!IsHooked() && AreSettingsBack(s_Settings), "off again");
+        CloseMenu();
+        Wait(5.);
+        g_Texts.clear();
+    }
+
     void TestLevelChange() {
         On();
         Expect(IsMarked(0) && LookAt_(c_Look24).m_Far == 200.f, "NPCs and the colours are changed");
@@ -1253,6 +1430,11 @@ namespace {
             Press(c_Key);
             Press(c_Key);
             Expect(!IsHooked() && CopyModels() == s_Models && CopySettings() == s_Settings && g_CameraCalls == 0 && Shows("Chams can't run") && Shows(p_Reason), p_What);
+            OpenMenu();
+            ClickChams();
+            Run(3);
+            Expect(!IsTicked() && MenuShows("unavailable: ") && MenuShows(p_Reason) && !IsHooked() && CopySettings() == s_Settings, "the menu says why, and its switch can't be ticked");
+            CloseMenu();
         };
         const int32_t s_Header = At<int32_t>(g_Game, 0x3C);
         DWORD s_Old;
@@ -1277,11 +1459,7 @@ namespace {
         const Bytes s_Settings = CopySettings();
         g_Removed = 0;
         const int s_Updates = static_cast<int>(CountUpdates());
-        Hooks::ZInputAction_Analog->RemoveDetoursWithContext(g_Recorder); // the SDK does this first
-        Hooks::ZEntitySceneContext_ClearScene->RemoveDetoursWithContext(g_Recorder);
-        Hooks::ZHM5WeaponRecoilController_RecoilWeapon->RemoveDetoursWithContext(g_Recorder);
-        delete g_Recorder;
-        g_Recorder = nullptr;
+        UnloadMod();
         Expect(g_Models[0].IsOn() && CopyModels() == s_Models && CopySettings() == s_Settings, "unloading in the middle calls nothing: types and colours stay");
         Expect(s_Updates > 1 && g_Removed == s_Updates && CountUpdates() == 0 && !IsHooked(), "and every update and the hook are gone");
         DrawPicture();
@@ -1291,11 +1469,10 @@ namespace {
     // The hook keeps the DLL in memory, so the SDK gets the same one again, with all its static values.
     void TestReload() {
         g_Allocations = 0;
-        g_Recorder = GetPlugin();
+        GetPlugin();
         Expect(g_Allocations > 0, "loaded again: the mod makes a new plugin object, the deleted one isn't used");
         if (g_Allocations == 0) return;
-        g_Recorder->Init();
-        g_Recorder->OnEngineInitialized();
+        LoadMod();
         Run(20);
         Expect(!IsHooked(), "and chams are off");
         const auto s_Left = CopyModels();
@@ -1329,6 +1506,10 @@ extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
     MakeLinks();
     MakeSettings();
     if (!StartMod_()) return 1;
+    SetUpMenu();
+    TestHookAtStart();
+    UnloadMod();
+    LoadMod();
     Expect(!IsHooked(), "the game's code isn't changed by the start");
     ReplaceDraw();
 
@@ -1356,7 +1537,9 @@ extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
     TestModelGone();
     TestAway();
     TestLooks();
+    TestMenu();
     TestLevelChange();
+    TestMenuAndLevels();
     TestThingsMissing();
     TestUnknownGame();
     TestUnload();

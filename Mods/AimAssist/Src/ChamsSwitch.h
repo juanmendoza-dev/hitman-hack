@@ -14,11 +14,13 @@
 
 class IRenderer;
 
-// Chams: one key makes every living NPC in range glow, red where something is in front of it and green where nothing is.
-// It uses the game's own Instinct glow. Off until the key is pressed, and it does nothing at all when the game isn't the
-// known one.
+// Chams: every living NPC in range glows, red where something is in front of it and green where nothing is. It uses the
+// game's own Instinct glow. Off at every start, and it does nothing at all when the game isn't the known one.
 //
-// The screen only shows a line after the key, and a warning while something is wrong. The rest is in the log.
+// The menu and the keys only say what is wanted. The game's thread does it in its next update, so in a pause or while
+// loading it waits.
+//
+// The screen shows a line after each change, and a warning while something is wrong. The rest is in the log.
 class ChamsSwitch {
 public:
     // AimAssist::Init, inside the SDK's DllMain on a normal launch: early, while there is memory left near the exe.
@@ -37,6 +39,16 @@ public:
     // Render thread.
     void DrawSign(IRenderer* p_Renderer);
 
+    struct MenuState {
+        bool m_CanTick = false;
+        bool m_IsTicked = false;
+        char m_Note[128] = ""; // why it can't be used, didn't work or hasn't happened yet
+    };
+
+    // Render thread, every frame while the menu is open.
+    MenuState ReadMenu();
+    void Tick(bool p_IsOn) { m_IsWanted = p_IsOn; }
+
 private:
     using Clock = Chams::Clock;
     using Text = std::array<char, 200>;
@@ -50,6 +62,7 @@ private:
     void OnPlayUpdate(const SGameUpdateEvent& p_Event);
 
     bool TakePress();
+    void OnPress(bool p_IsReady);
     bool IsLevelReady();
     void OnLevelCleared();
 
@@ -71,19 +84,27 @@ private:
     Chams m_Chams;
     GlowLooks m_Looks;
     NpcList m_Npcs; // empty between updates
-    const char* m_Problem = "not started";
+    uintptr_t m_ModuleBase = 0;
     const char* m_LooksProblem = nullptr;
-    bool m_IsOn = false;
     bool m_WasDown = false;
     Clock::time_point m_MessageEnd {};
     Clock::time_point m_NextCheck {};
     Sign m_SignDraft;
 
+    // Written by the game's thread, the menu reads them.
+    std::atomic<bool> m_IsOn { false };
+    std::atomic<const char*> m_Problem { "not started yet" }; // it can't be used at all
+    std::atomic<const char*> m_Failure { nullptr };           // it didn't go on, another try may work
+
     // Any thread.
+    std::atomic<bool> m_IsWanted { false };
     std::atomic<bool> m_IsCleared { false };
     std::atomic<int> m_SettleUpdates { 0 }; // left until the level is touched
     std::atomic<bool> m_IsSignOn { false };
 
     std::mutex m_SignMutex; // held for a copy only
     Sign m_Sign;
+
+    // Render thread.
+    Clock::time_point m_InStepTime {}; // when the menu last saw that what is wanted is done
 };

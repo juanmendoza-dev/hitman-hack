@@ -28,7 +28,7 @@ PROGRAMS = {
     "SpinPose.h": {"spin_pose", "spin_hook", "spin_create"}, "Spin.cpp": {"spin_pose", "spin_hook", "spin_create"},
     "Recorder/RecordFormat.cpp": {"recorder"}, "Recorder/RecordHeader.cpp": {"recorder"}, "Recorder/RecordWriter.cpp": {"recorder"},
     "Recorder/recording.py": {"recorder"},
-    "Recorder/Capture.cpp": {"recorder_scene"}, "Recorder/RayCaster.cpp": {"recorder_scene"}, "Recorder/Recorder.cpp": {"recorder_scene"},
+    "Recorder/Capture.cpp": {"recorder_scene"}, "Recorder/RayCaster.cpp": {"recorder_scene", "scenarios"}, "Recorder/Recorder.cpp": {"recorder_scene"},
     "Recoil.cpp": {"recoil"}, "RecoilMath.h": {"recoil"}, "Menu.cpp": {"menu"}, "MenuWidgets.cpp": {"menu"}, "Ui.cpp": {"mod_menu"},
     "ChamsSwitch.cpp": {"glow", "mod_menu"}, "Chams.cpp": {"glow"}, "GlowBodies.cpp": {"glow"}, "GlowLooks.cpp": {"glow"}, "SplitDraw.cpp": {"glow"},
 }

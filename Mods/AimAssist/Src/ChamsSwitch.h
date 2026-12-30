@@ -14,8 +14,8 @@
 
 class IRenderer;
 
-// Chams: every living NPC in range glows, red where something is in front of it and green where nothing is. It uses the
-// game's own Instinct glow. Off at every start, and it does nothing at all when the game isn't the known one.
+// Chams: every living NPC in range glows, in one colour where something is in front of it and in another where nothing is.
+// It uses the game's own Instinct glow. Off at every start, and it does nothing at all when the game isn't the known one.
 //
 // The menu and the keys only say what is wanted. The game's thread does it in its next update, so in a pause or while
 // loading it waits.
@@ -38,6 +38,23 @@ public:
 
     // Render thread.
     void DrawSign(IRenderer* p_Renderer);
+
+    struct Colors {
+        GlowLooks::Color m_Seen { 0.f, 1.f, 0.f, 1.f };
+        GlowLooks::Color m_Hidden { 1.f, 0.f, 0.f, 1.f };
+
+        bool operator==(const Colors&) const = default;
+    };
+
+    // Any thread. Each part has to be from 0 to 1.
+    void SetColors(const Colors& p_Colors) {
+        std::scoped_lock s_Lock(m_ColorsMutex);
+
+        if (p_Colors != m_Colors) {
+            m_Colors = p_Colors;
+            m_HasNewColors = true;
+        }
+    }
 
     struct MenuState {
         bool m_CanTick = false;
@@ -69,6 +86,8 @@ private:
     void SwitchOn();
     const char* PutOn();
     void SwitchOff();
+    Colors TakeColors();
+    void Recolor();
     void PutLooksBack();
     const char* FindWarning() const;
 
@@ -101,6 +120,10 @@ private:
     std::atomic<bool> m_IsCleared { false };
     std::atomic<int> m_SettleUpdates { 0 }; // left until the level is touched
     std::atomic<bool> m_IsSignOn { false };
+    std::atomic<bool> m_HasNewColors { false }; // set after they are, so none are missed
+
+    std::mutex m_ColorsMutex; // held for a copy only
+    Colors m_Colors;
 
     std::mutex m_SignMutex; // held for a copy only
     Sign m_Sign;

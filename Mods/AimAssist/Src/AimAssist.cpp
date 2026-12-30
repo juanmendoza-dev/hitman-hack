@@ -2406,6 +2406,8 @@ void AimAssist::FillVisualsPage(Menu::Model& p_Model, const ChamsSwitch::MenuSta
     p_Model.m_CanTickChams = p_Chams.m_CanTick;
     p_Model.m_Chams = p_Chams.m_IsTicked;
     p_Model.m_ChamsNote = p_Chams.m_Note;
+    std::ranges::copy(m_Ui.m_ChamsColors.m_Seen, p_Model.m_ChamsSeen);
+    std::ranges::copy(m_Ui.m_ChamsColors.m_Hidden, p_Model.m_ChamsHidden);
 
     std::scoped_lock s_Lock(m_EspMutex);
     std::ranges::copy(m_EspColor, p_Model.m_BoxColour);
@@ -2445,6 +2447,12 @@ void AimAssist::ApplyVisualsPage(const Menu::Model& p_Model) {
     // Not kept here: it can fail or a key can change it, and the next frame reads it again.
     if (p_Model.Changed(Control::Chams)) {
         m_Chams.Tick(p_Model.m_Chams);
+    }
+
+    if (p_Model.Changed(Control::ChamsSeen) || p_Model.Changed(Control::ChamsHidden)) {
+        m_Ui.SetChamsColors(p_Model.m_ChamsSeen, p_Model.m_ChamsHidden);
+        m_Chams.SetColors(m_Ui.m_ChamsColors);
+        m_Ui.m_Dirty = true;
     }
 }
 

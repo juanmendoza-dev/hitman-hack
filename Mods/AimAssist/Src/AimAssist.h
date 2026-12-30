@@ -770,6 +770,10 @@ private:
     // Ui.cpp: the one window.
     void LoadUiSettings();
     void SaveUiSettings();
+    void SaveColor(
+        std::string_view p_Section, const std::string_view (&p_Keys)[4], const GlowLooks::Color& p_Color,
+        GlowLooks::Color& p_Saved
+    );
     void DrawWindow(bool p_HasFocus);
     void RefreshMenuTexts();
     // Fill: the current values into the menu's model, every frame. Apply: only what the user just changed. The Aimbot and

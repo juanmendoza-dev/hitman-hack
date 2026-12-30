@@ -34,6 +34,7 @@ public:
 
     const char* Read(uint8_t p_Type, GlowLook& p_Look) const;
     const char* Paint(uint8_t p_Type, const Color& p_Body, const Color& p_Edge);
+    const char* Recolor(uint8_t p_Type, const Color& p_Color); // of a painted one. Colours the game has changed are left alone
     const char* Hide(uint8_t p_Type); // everything is too far away for it, so the game gives it no mark and draws nothing
     const char* PutBack(uint8_t p_Type);
 
@@ -54,7 +55,7 @@ private:
 
     const char* FindSettings(uintptr_t& p_Settings) const;
     const char* Change(uint8_t p_Type, const GlowLook& p_Look);
-    const char* Write(uint8_t p_Type, const GlowLook& p_Look) const;
+    const char* Write(uint8_t p_Type, const GlowLook& p_Look, size_t p_Properties) const; // the first so many
 
     uintptr_t m_ModuleBase = 0; // stays 0 when the setters are not the known ones
     std::array<Painted, c_Types.size()> m_Painted {};

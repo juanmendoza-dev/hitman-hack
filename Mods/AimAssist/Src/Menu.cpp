@@ -648,6 +648,7 @@ namespace Menu {
             Note(m_Model.m_ChamsNote);
             ImGui::BeginDisabled(!m_Model.m_Chams);
             Colour(Control::ChamsSeen, "Colour seen", m_Model.m_ChamsSeen);
+            Tooltip("Where nothing is in front. It is drawn over the hidden colour, which shows through with less opacity.");
             Colour(Control::ChamsHidden, "Colour hidden", m_Model.m_ChamsHidden);
             ImGui::EndDisabled();
         }

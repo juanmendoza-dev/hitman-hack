@@ -9,6 +9,9 @@
 
 namespace {
     constexpr char c_UiSection[] = "ui";
+    constexpr char c_ChamsSection[] = "chams";
+    constexpr std::string_view c_SeenKeys[4] = { "seen_r", "seen_g", "seen_b", "seen_a" };
+    constexpr std::string_view c_HiddenKeys[4] = { "hidden_r", "hidden_g", "hidden_b", "hidden_a" };
 
     float ClampFinite(float p_Value, float p_Min, float p_Max, float p_Default) {
         return std::isfinite(p_Value) ? std::clamp(p_Value, p_Min, p_Max) : p_Default;
@@ -19,6 +22,16 @@ namespace {
 void UiState::SetAccent(const float p_Rgb[3]) {
     for (int i = 0; i < 3; ++i) {
         m_Accent[i] = ClampFinite(p_Rgb[i], 0.f, 1.f, c_UiDefaultAccent[i]);
+    }
+}
+
+// At load and when a picker changes. What isn't a number becomes the default.
+void UiState::SetChamsColors(const float p_Seen[4], const float p_Hidden[4]) {
+    constexpr ChamsSwitch::Colors c_Default;
+
+    for (int i = 0; i < 4; ++i) {
+        m_ChamsColors.m_Seen[i] = ClampFinite(p_Seen[i], 0.f, 1.f, c_Default.m_Seen[i]);
+        m_ChamsColors.m_Hidden[i] = ClampFinite(p_Hidden[i], 0.f, 1.f, c_Default.m_Hidden[i]);
     }
 }
 
@@ -61,9 +74,20 @@ void AimAssist::LoadUiSettings() {
     m_Ui.m_RecoilMode = GetSettingInt("recoil", "mode", static_cast<int64>(Recoil::Mode::AlwaysHit)) ==
         static_cast<int64>(Recoil::Mode::Wait) ? Recoil::Mode::Wait : Recoil::Mode::AlwaysHit;
     Recoil::SetMode(m_Ui.m_RecoilMode);
+
+    const ChamsSwitch::Colors s_Default;
+    float s_Seen[4], s_Hidden[4];
+
+    for (int i = 0; i < 4; ++i) {
+        s_Seen[i] = static_cast<float>(GetSettingDouble(c_ChamsSection, c_SeenKeys[i], s_Default.m_Seen[i]));
+        s_Hidden[i] = static_cast<float>(GetSettingDouble(c_ChamsSection, c_HiddenKeys[i], s_Default.m_Hidden[i]));
+    }
+
+    m_Ui.SetChamsColors(s_Seen, s_Hidden);
+    m_Chams.SetColors(m_Ui.m_ChamsColors);
     m_Ui.m_Saved = UiSaved { { m_Ui.m_Accent[0], m_Ui.m_Accent[1], m_Ui.m_Accent[2] }, m_Ui.m_Opacity, m_Ui.m_Scale,
                              m_Ui.m_Tab, m_Ui.m_SpinSpeed, m_Ui.m_LookDownAngle, m_Ui.m_Tracers, m_Ui.m_Recoil,
-                             m_Ui.m_RecoilMode };
+                             m_Ui.m_RecoilMode, m_Ui.m_ChamsColors };
 }
 
 // Render thread, once a changed value is let go of. Each SetSetting* rewrites mods/AimAssist.ini, so only the values
@@ -120,7 +144,21 @@ void AimAssist::SaveUiSettings() {
         s_Saved.m_RecoilMode = s_Ui.m_RecoilMode;
     }
 
+    SaveColor(c_ChamsSection, c_SeenKeys, s_Ui.m_ChamsColors.m_Seen, s_Saved.m_ChamsColors.m_Seen);
+    SaveColor(c_ChamsSection, c_HiddenKeys, s_Ui.m_ChamsColors.m_Hidden, s_Saved.m_ChamsColors.m_Hidden);
+
     s_Ui.m_Dirty = false;
+}
+
+void AimAssist::SaveColor(
+    std::string_view p_Section, const std::string_view (&p_Keys)[4], const GlowLooks::Color& p_Color, GlowLooks::Color& p_Saved
+) {
+    for (int i = 0; i < 4; ++i) {
+        if (p_Saved[i] != p_Color[i]) {
+            SetSettingDouble(p_Section, p_Keys[i], p_Color[i]);
+            p_Saved[i] = p_Color[i];
+        }
+    }
 }
 
 // Render thread. Closed (no SDK UI focus): returns before any ImGui call. Open: the menu draws a fresh copy of the current

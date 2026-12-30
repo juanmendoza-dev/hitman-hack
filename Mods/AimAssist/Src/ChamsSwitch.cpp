@@ -19,8 +19,6 @@ namespace {
     // The second one is for keyboards without a number pad. Neither the game's key list, the SDK nor our other mods have them.
     constexpr std::array<int, 2> c_Keys { VK_ADD, VK_F2 };
 
-    constexpr GlowLooks::Color c_Green { 0.f, 1.f, 0.f, 1.f };
-    constexpr GlowLooks::Color c_Red { 1.f, 0.f, 0.f, 1.f };
     static_assert(GlowLooks::c_FadeNear >= Chams::c_Range);
 
     constexpr int c_SettleUpdates = 15; // in a row with the scene playing, after it was cleared
@@ -184,6 +182,25 @@ void ChamsSwitch::OnPress(bool p_IsReady) {
     }
 }
 
+// ---- The colours, game thread ----
+
+ChamsSwitch::Colors ChamsSwitch::TakeColors() {
+    std::scoped_lock s_Lock(m_ColorsMutex);
+    m_HasNewColors = false;
+    return m_Colors;
+}
+
+void ChamsSwitch::Recolor() {
+    const Colors s_Colors = TakeColors();
+    const char* const s_HiddenProblem = m_Looks.Recolor(SplitDraw::c_CoveredType, s_Colors.m_Hidden);
+    const char* const s_SeenProblem = m_Looks.Recolor(SplitDraw::c_VisibleType, s_Colors.m_Seen);
+    m_LooksProblem = s_HiddenProblem ? s_HiddenProblem : s_SeenProblem;
+
+    if (m_LooksProblem) {
+        m_HasNewColors = true; // another try in the next update
+    }
+}
+
 // ---- The update, game thread ----
 
 // Doesn't run in menus, in the pause and while loading.
@@ -217,6 +234,9 @@ void ChamsSwitch::OnPlayUpdate(const SGameUpdateEvent&) {
 
     if (s_IsChange) {
         s_IsWanted ? SwitchOn() : SwitchOff();
+    }
+    else if (m_IsOn && m_HasNewColors) {
+        Recolor();
     }
 
     if (m_IsOn || m_Chams.HasMarks()) {
@@ -264,11 +284,13 @@ const char* ChamsSwitch::PutOn() {
         LogLook(s_Type);
     }
 
-    if (const char* s_Problem = m_Looks.Paint(SplitDraw::c_CoveredType, c_Red, c_Red)) {
+    const Colors s_Colors = TakeColors();
+
+    if (const char* s_Problem = m_Looks.Paint(SplitDraw::c_CoveredType, s_Colors.m_Hidden, s_Colors.m_Hidden)) {
         return s_Problem;
     }
 
-    if (const char* s_Problem = m_Looks.Paint(SplitDraw::c_VisibleType, c_Green, c_Green)) {
+    if (const char* s_Problem = m_Looks.Paint(SplitDraw::c_VisibleType, s_Colors.m_Seen, s_Colors.m_Seen)) {
         return s_Problem;
     }
 
@@ -311,12 +333,12 @@ void ChamsSwitch::PutLooksBack() {
 }
 
 const char* ChamsSwitch::FindWarning() const {
-    if (!m_IsOn) {
+    if (!m_IsOn || m_LooksProblem) {
         return m_LooksProblem;
     }
 
     if (const char* s_Problem = SplitDraw::GetProblem()) {
-        return s_Problem; // everybody is red then
+        return s_Problem; // everybody is in the hidden colour then
     }
 
     return m_Looks.HasGameChangedAny() ? "the game has changed the colours, switch off and on again" : nullptr;

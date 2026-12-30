@@ -2,6 +2,7 @@
 
 #include <chrono>
 
+#include "ChamsSwitch.h"
 #include "Menu.h"
 #include "Recoil.h"
 #include "Spin.h"
@@ -27,6 +28,7 @@ struct UiSaved {
     bool m_Tracers = false;
     int m_Recoil = Recoil::c_NormalSlider;
     Recoil::Mode m_RecoilMode = Recoil::Mode::AlwaysHit;
+    ChamsSwitch::Colors m_ChamsColors;
 };
 
 // What stops the aimbot from working. String literals, "" = nothing.
@@ -46,6 +48,7 @@ struct UiState {
     bool m_Tracers = false; // section "esp"
     int m_Recoil = Recoil::c_NormalSlider; // section "recoil"
     Recoil::Mode m_RecoilMode = Recoil::Mode::AlwaysHit; // section "recoil"
+    ChamsSwitch::Colors m_ChamsColors; // section "chams"
     bool m_Dirty = false; // a saved value changed; written once no widget is held
     UiSaved m_Saved;
 
@@ -57,4 +60,5 @@ struct UiState {
     Menu::State m_Menu; // the menu's own: animations, the figure, where the window is
 
     void SetAccent(const float p_Rgb[3]);
+    void SetChamsColors(const float p_Seen[4], const float p_Hidden[4]);
 };

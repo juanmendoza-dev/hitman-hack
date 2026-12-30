@@ -71,4 +71,18 @@ namespace {
             MenuFrame(2);
         }
     }
+
+    // Opens a colour's picker. Returns where its field of shades is, {} without a picker.
+    ImVec2 OpenPicker(const char* p_Label) {
+        Use(In(p_Label, "##ColorButton"));
+        MenuFrame(5);
+        const auto& s_Popups = ImGui::GetCurrentContext()->OpenPopupStack;
+        if (s_Popups.Size != 1 || !s_Popups[0].Window) return {};
+        const ImRect s_Picker = s_Popups[0].Window->Rect();
+        return ImVec2(s_Picker.Min.x + s_Picker.GetWidth() * 0.3f, s_Picker.Min.y + s_Picker.GetHeight() * 0.35f);
+    }
+    void ClosePicker() {
+        Press(ImGuiKey_Escape);
+        MenuFrame(5);
+    }
 }

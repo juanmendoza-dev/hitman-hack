@@ -1264,6 +1264,103 @@ namespace {
         Expect(!IsHooked(), "off");
     }
 
+    bool HasColors(const ChamsSwitch::Colors& c) {
+        const Look s_Hidden = LookAt_(c_Look24), s_Seen = LookAt_(c_Look29);
+        const auto s_Is = [](const Look& l, const GlowLooks::Color& p_Color) {
+            return std::equal(p_Color.begin(), p_Color.end(), l.m_Color) && std::equal(p_Color.begin(), p_Color.end(), l.m_Outline);
+        };
+        return s_Is(s_Hidden, c.m_Hidden) && s_Is(s_Seen, c.m_Seen);
+    }
+
+    // The setters tell the renderer with every value, also with the same one again.
+    bool WritesSettings(int p_Updates, bool p_IsPlaying = true) {
+        ForgetMarks();
+        Run(p_Updates, p_IsPlaying);
+        return IsMarkedChanged(c_SettingsIndex);
+    }
+
+    void TestColours() {
+        const Bytes s_Settings = CopySettings();
+        const auto s_Models = CopyModels();
+        const ChamsSwitch::Colors s_Mine { { 0.1f, 0.2f, 0.3f, 0.5f }, { 0.9f, 0.8f, 0.7f, 0.25f } };
+        const auto s_Set = [](const ChamsSwitch::Colors& c) { g_Mod->m_Chams.SetColors(c); };
+        ForgetMarks();
+        const Bytes s_Quiet = CopySettings();
+        s_Set(s_Mine);
+        Expect(!WritesSettings(30) && CopySettings() == s_Quiet, "colours picked while chams are off touch nothing");
+        On();
+        DrawPicture();
+        Expect(HasColors(s_Mine) && CountSplit() == 24, "switched on they have them, with their opacity");
+        Run(30);
+        Expect(!WritesSettings(60), "nothing is written while nothing changes");
+
+        const Bytes s_On = CopySettings();
+        ChamsSwitch::Colors s_New = s_Mine;
+        s_New.m_Seen = { 1.f, 1.f, 0.f, 1.f };
+        s_Set(s_New);
+        Expect(CopySettings() == s_On && !IsMarkedChanged(c_SettingsIndex), "picking writes nothing itself, that isn't the game's thread");
+        Expect(WritesSettings(1) && HasColors(s_New), "the next update does, body and edge, and the renderer is told");
+        Expect(OnlyDiffer(s_On, CopySettings(), { c_DirtyFlags, { c_Look29, c_Look29 + 0x20 } }), "only of the one that changed");
+        int s_Writes = 0;
+        for (int i = 0; i < 60; ++i) { s_Set(s_New); s_Writes += WritesSettings(1); }
+        Expect(s_Writes == 0, "a picker that is held still writes nothing");
+        bool s_IsEveryStep = true;
+        for (int i = 1; i <= 30; ++i) {
+            s_New.m_Hidden[1] = i / 60.f;
+            s_Set(s_New);
+            s_IsEveryStep = s_IsEveryStep && WritesSettings(1) && HasColors(s_New) && !WritesSettings(2);
+        }
+        Expect(s_IsEveryStep, "a drag writes every new colour once");
+        DrawPicture();
+        Expect(CountSplit() == 24, "the split stays");
+
+        s_Set(s_Mine);
+        Run(30, false);
+        Expect(HasColors(s_New), "picked in the pause: it waits");
+        Run(1);
+        Expect(HasColors(s_Mine), "and shows when the game goes on");
+
+        At<uint64_t>(g_Game, c_Manager + 0x450) = 1ull << 62;
+        s_Set(s_New);
+        Run(5);
+        Expect(HasColors(s_Mine) && Shows("Chams: the level has no glow settings"), "picked while the settings can't be reached: the sign says so");
+        At<uint64_t>(g_Game, c_Manager + 0x450) = 1ull << 62 | 1;
+        Run(2);
+        Expect(HasColors(s_New) && !Shows("no glow settings"), "it is written as soon as they can");
+
+        Off();
+        Expect(AreSettingsBack(s_Settings) && AreModelsBack(s_Models), "off after all that: the game's own colours are back, byte for byte");
+
+        On();
+        for (size_t i = 0; i < 4; ++i) At<float>(g_Settings, c_Look29 + i * 4) = 0.375f;
+        const Bytes s_Changed = CopySettings();
+        s_Set(s_Mine);
+        Run(3);
+        Expect(OnlyDiffer(s_Changed, CopySettings(), { c_DirtyFlags, { c_Look24, c_Look24 + 0x20 } }) && Shows("Chams: the game has changed the colours"), "a colour the game has changed meanwhile isn't written over");
+        Off();
+        Expect(OnlyDiffer(s_Settings, CopySettings(), { c_DirtyFlags, { c_Look29, c_Look29 + 0x10 } }) && At<float>(g_Settings, c_Look29 + 4) == 0.375f, "nor when they go off");
+        std::memcpy(g_Settings, s_Settings.data(), s_Settings.size());
+
+        // With the menu's own picker.
+        s_Set({});
+        OpenMenu();
+        ClickChams();
+        Run(1);
+        const ImVec2 s_Shade = OpenPicker("Colour hidden");
+        Expect(s_Shade.x > 0.f && HasColors({}), "the picker is open");
+        Click(s_Shade);
+        Run(1);
+        const ChamsSwitch::Colors s_Picked = g_Mod->m_Ui.m_ChamsColors;
+        Expect(s_Picked.m_Hidden != ChamsSwitch::Colors().m_Hidden && s_Picked.m_Seen == ChamsSwitch::Colors().m_Seen && HasColors(s_Picked), "a click in it changes the NPCs in the next update");
+        ClosePicker();
+        ClickChams();
+        Run(1);
+        CloseMenu();
+        Expect(AreSettingsBack(s_Settings), "off");
+        g_Mod->m_Ui.m_ChamsColors = {};
+        s_Set({});
+    }
+
     void TestMenuAndLevels() {
         OpenMenu();
         ClickChams();
@@ -1538,6 +1635,7 @@ extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
     TestAway();
     TestLooks();
     TestMenu();
+    TestColours();
     TestLevelChange();
     TestMenuAndLevels();
     TestThingsMissing();

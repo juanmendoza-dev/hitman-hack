@@ -51,7 +51,7 @@ Not measured, that is what the test is for. It may be less than hoped:
 - **Lab:** 58 of 58 passed at `5cb9d2b`. The `glow` test also passes on the built DLL itself.
 - **Imports:** the same 99 functions from `ZHMModSDK.dll`, the installed one has them all.
 - **Speed, against the code before this:** the same but for one row, boxes 21.7 to 24.3 microseconds a frame. The row with boxes and tracers didn't change (22.0 and 22.1), and boxes took 22.1 in the run before, so I take it for noise. Chams aren't in this benchmark.
-- **New checks:** 30 in `glow` (the real DLL on the game's own code), 21 in `mod-menu`, and the slider in the menu test at all sizes.
+- **New checks:** 30 in `glow` (the real DLL on the game's own code), 21 in `mod-menu`, and the slider in the menu test. That the page fits is tested at five screen sizes, the slider itself at one.
 - **Planted mistakes:** 8 new ones, all caught. The 150 older ones weren't run again, but for one. All still fit the source.
 - **Not tested:** anything in the game.
 
@@ -101,10 +101,10 @@ Stand still where many people are in view, near and far. Menu open on Visuals, E
 | | Do | Should happen |
 |---|---|---|
 | 1 | Chams on, Range 100 m | looks as before. **Write down the fps** |
-| 2 | Range to 20 m | at once only the near people are coloured, the others look normal. **Write down the fps** |
+| 2 | Range to 20 m | at once only the near people are coloured, the others look normal. Up to about 25 m they keep their colours, that is the slack. **Write down the fps** |
 | 3 | Chams off | the slider is grey. **Write down the fps** |
 | 4 | Chams on, drag Range from end to end a few times | the colours follow. **Does it stutter: yes or no** |
-| 5 | Range 5 m, stand away from everybody, then walk up to one person | nobody is coloured, then only that one. No yellow text at any time |
+| 5 | Range 5 m, stand more than 10 m from everybody, then walk right up to one person | nobody is coloured, then only that one. It counts from the camera, which is behind 47, so you have to get close. No yellow text at any time |
 | 6 | Range 20 m, quit, start again, F2 in a mission | the range is still 20 m |
 
 For Agent 0 afterwards: `HITMAN 3\ZHMModLoader.log`, the lines `[Chams] range` and the `[Chams] drawing` line after each. "at most ... ms" there is the drawing thread's part at that range.

@@ -1287,6 +1287,35 @@ namespace {
         DrawPicture();
         Expect(g_Drawings.size() == 1, "the game draws on");
     }
+
+    // The hook keeps the DLL in memory, so the SDK gets the same one again, with all its static values.
+    void TestReload() {
+        g_Allocations = 0;
+        g_Recorder = GetPlugin();
+        Expect(g_Allocations > 0, "loaded again: the mod makes a new plugin object, the deleted one isn't used");
+        if (g_Allocations == 0) return;
+        g_Recorder->Init();
+        g_Recorder->OnEngineInitialized();
+        Run(20);
+        Expect(!IsHooked(), "and chams are off");
+        const auto s_Left = CopyModels();
+        const Bytes s_Settings = CopySettings();
+        On();
+        DrawPicture();
+        Expect(IsHooked() && CountSplit() == 24 && CopyModels() == s_Left, "on again in the same level: the NPCs still have our type from before and are split, no second hook is needed");
+        Off();
+        Expect(!IsHooked() && CopyModels() == s_Left && AreSettingsBack(s_Settings), "off again: what the first load left behind stays, it isn't known as ours any more");
+        Hooks::ZEntitySceneContext_ClearScene->Call(g_SceneContext, true);
+        ResetModels();
+        MakeSettings();
+        const auto s_Models = CopyModels();
+        const Bytes s_NewSettings = CopySettings();
+        Wait(3.);
+        On();
+        Expect(IsMarked(0) && CountOn() == 24, "the next level is as after a normal start");
+        Off();
+        Expect(AreModelsBack(s_Models) && AreSettingsBack(s_NewSettings), "and everything is put back in it");
+    }
 }
 
 extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
@@ -1331,6 +1360,7 @@ extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
     TestThingsMissing();
     TestUnknownGame();
     TestUnload();
+    TestReload();
     printf("%s (%d failed)\n", g_Failed ? "FAILED" : "ALL PASSED", g_Failed);
     fflush(stdout);
     TerminateProcess(GetCurrentProcess(), g_Failed != 0);

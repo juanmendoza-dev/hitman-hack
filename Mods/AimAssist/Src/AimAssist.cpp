@@ -2028,7 +2028,12 @@ namespace {
     }
 }
 
+DEFINE_ZHM_PLUGIN(AimAssist);
+
 AimAssist::~AimAssist() {
+    // The hooks keep this DLL loaded, so the next load finds the same variable: it has to make a new object.
+    g_AimAssist_Instance = nullptr;
+
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
     Spin::Stop();
@@ -3451,8 +3456,6 @@ void AimAssist::DrawNudgeMarker(IRenderer* p_Renderer) {
         DrawScreenText(p_Renderer, "x", *s_Screen, c_TargetMarkerColor, TextAlignment::Middle);
     }
 }
-
-DEFINE_ZHM_PLUGIN(AimAssist);
 
 // Game thread, every frame update. Mirrors UpdateNudge: stops first; a press only starts with the toggle already on
 // and the SDK UI not focused. A new scene stops a press but keeps the cached gain: its key (the two look names, the

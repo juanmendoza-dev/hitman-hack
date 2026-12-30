@@ -152,6 +152,7 @@ BUGS = [
     Bug("skeleton-crossed", "a skeleton line starts at the wrong arm", "AimAssist.cpp",
         "{ SkeletonJoint::LeftUpperArm, SkeletonJoint::LeftForearm },", "{ SkeletonJoint::RightUpperArm, SkeletonJoint::LeftForearm },"),
     Bug("chams-scene", "the chams go on drawing while the level is taken down", "AimAssist.cpp", "    m_Chams.OnClearScene();\n", ""),
+    Bug("chams-reload", "a mod that is loaded again gets the deleted plugin object", "AimAssist.cpp", "    g_AimAssist_Instance = nullptr;\n", ""),
     Bug("chams-stays-hooked", "the drawing stays hooked when the mod unloads", "AimAssist.cpp", "    m_Chams.Stop();\n", ""),
     Bug("chams-foreign-hook", "somebody else's hook is written over", "SplitDraw.cpp",
         "        if (!Holds(g_ModuleBase + c_Draw, c_Entry)) {\n", "        if (false) {\n"),

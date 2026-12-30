@@ -558,7 +558,7 @@ namespace {
 
     // Every page with every problem and note showing, at each UI scale's ends.
     void TestLayout() {
-        const ImVec2 c_Sizes[] = { { 1280.f, 720.f }, { 1920.f, 1080.f }, { 2560.f, 1080.f }, { 2560.f, 1440.f }, { 3840.f, 2160.f } };
+        const ImVec2 c_Sizes[] = { { 1280.f, 720.f }, { 1920.f, 1080.f }, { 2560.f, 1080.f }, { 1920.f, 1200.f }, { 2560.f, 1440.f }, { 3840.f, 2160.f } };
 
         for (const ImVec2& s_Size : c_Sizes) {
             Session s(s_Size.x, s_Size.y);

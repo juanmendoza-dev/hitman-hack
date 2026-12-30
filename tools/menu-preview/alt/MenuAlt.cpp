@@ -211,7 +211,7 @@ namespace MenuAlt {
                 s_Right = DrawProblem(p_Area, s_X + s_FpsWidth + m_Em * 1.2f);
             }
             else {
-                const char* c_Hint = "aimbot off";
+                const char* c_Hint = "turns aimbot off";
                 const float s_HintX = p_Area.m_Max.x - m_Em * c_SidePadding - m_Painter.TextWidth(c_Hint);
                 s_Right = s_HintX - m_Em * 0.5f - m_Painter.TextWidth("End") - m_Em;
                 m_Painter.Text(ImVec2(s_HintX, p_Area.m_Min.y), p_Area.Height(), Paint(Shade::c_White, 0.78f), c_Hint);
@@ -254,7 +254,8 @@ namespace MenuAlt {
                 case Tab::Aimbot: {
                     const Painter::Greyed s_Greyed(m_Painter, !m_Model.m_Aimbot && !m_Model.m_CanTickAimbot);
                     Report(Control::Aimbot, m_Painter.Master(
-                        p_Area, "Aimbot", m_Model.m_Aimbot, "Hold right mouse to lock", Anim(Control::Aimbot),
+                        p_Area, "Aimbot", m_Model.m_Aimbot, m_Model.m_CanTickAimbot ? "Hold right mouse to lock" : "Aim key not bound",
+                        Anim(Control::Aimbot),
                         "Hold right mouse to lock on. Changed settings apply from the next press."
                     ));
                     break;

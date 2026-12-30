@@ -155,6 +155,15 @@ namespace {
                 p_Game.m_RecoilSliderBroken = p_Game.m_RecoilModesBroken = true;
             };
         };
+        // Indices into FakeGame::c_Problems and c_Spins.
+        const auto s_State = [](int p_Problem, int p_Spin) {
+            return [=](FakeGame& p_Game) {
+                TurnEverythingOn(p_Game);
+                p_Game.m_Model.m_Tab = Tab::Misc;
+                p_Game.m_Problem = p_Problem;
+                p_Game.m_Spin = p_Spin;
+            };
+        };
         const auto s_Scale = [](Tab p_Tab, float p_Scale) {
             return [=](FakeGame& p_Game) {
                 TurnEverythingOn(p_Game);
@@ -217,11 +226,18 @@ namespace {
                 p_Game.m_Model.m_Tab = Tab::Misc;
                 p_Game.m_Spin = 4;
             } },
+            { "misc-waiting", 2560, 1080, s_State(2, 1) },
+            { "misc-hook-failed", 2560, 1080, s_State(3, 3) },
+            { "misc-no-target", 2560, 1080, s_State(4, 0) },
             s_Still,
             { "size-aimbot-720p", 1280, 720, s_Problems(Tab::Aimbot) },
             { "size-esp-720p", 1280, 720, s_Tab(Tab::Esp, true) },
             { "size-misc-720p", 1280, 720, s_Problems(Tab::Misc) },
-            { "size-aimbot-4k", 3840, 2160, s_Problems(Tab::Aimbot) },
+            { "4k-aimbot", 3840, 2160, s_Tab(Tab::Aimbot, true) },
+            { "4k-visuals", 3840, 2160, s_Tab(Tab::Esp, true) },
+            { "4k-misc", 3840, 2160, s_Tab(Tab::Misc, true) },
+            { "4k-aimbot-problems", 3840, 2160, s_Problems(Tab::Aimbot) },
+            { "4k-visuals-off", 3840, 2160, s_Tab(Tab::Esp, false) },
             { "size-scale-075", 1920, 1080, s_Scale(Tab::Aimbot, 0.75f) },
             { "size-scale-150", 1920, 1080, s_Scale(Tab::Esp, 1.5f) },
             { "limits-aimbot-min", 2560, 1080, s_Extremes(Tab::Aimbot, false) },
@@ -473,6 +489,11 @@ namespace {
                 TranslateMessage(&s_Message);
                 DispatchMessageW(&s_Message);
                 s_Settings.m_Quit |= s_Message.message == WM_QUIT;
+            }
+
+            // The window is gone: one more frame would move everything to its corner and save that.
+            if (s_Settings.m_Quit) {
+                break;
             }
 
             ImGui_ImplDX12_NewFrame();

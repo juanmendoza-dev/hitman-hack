@@ -59,7 +59,7 @@ class CoverageBuilder(Builder):
 
     def run(self, folder: Path, program: str, *arguments) -> str:
         arguments = list(map(str, arguments))
-        if folder.name not in STAND_INS and program in ("cl.exe", "link.exe"):
+        if folder.name not in {*STAND_INS, "glow_host"} and program in ("cl.exe", "link.exe"):
             arguments = [a for a in arguments if a not in OPTIMISING]
             if program == "cl.exe":
                 arguments = ["/Od", "/Ob0", "/Zi", *arguments]

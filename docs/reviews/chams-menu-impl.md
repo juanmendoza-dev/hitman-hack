@@ -95,6 +95,7 @@ Why nothing is put back on unload: that isn't the game's thread, and the level m
 - **`mod-menu`,** 66 checks, 54 before: switch and colours, the ini on release, bad ini values.
 - **Preview:** builds, control test 165,176 checks, 0 failed. New state "chams" with waiting, failed and wrong build.
 - **Planted mistakes:** 20 in the chams code, all caught. One wasn't at first: two checks did the same job. One is removed.
+- **Coverage** now measures this suite too: 251 of 253 lines of `ChamsSwitch.cpp` run. The other two are colours that can't be written halfway through switching on.
 - **Imports:** all 98 functions it takes from `ZHMModSDK.dll` are in the installed one (`2EB67B7A`). They are the same 98 as in the installed `AimAssist.dll`.
 
 ## Cost
@@ -109,7 +110,7 @@ Why nothing is put back on unload: that isn't the game's thread, and the level m
 - Everything in the game. The version this is based on (`b99cd929`, 62 NPCs) has never run there either.
 - How a colour with less opacity looks.
 - The cost on the graphics card in a crowd.
-- Creating this hook next to the ones of Spin and Recoil in the real game. In the lab those two can't be made.
+- This hook next to the ones of Spin in the real game. All three share one MinHook. In the lab Recoil's hooks were on beside ours, Spin's can't be made there.
 - Unload and reload with the SDK's real mod loader. The test follows its order of steps.
 
 ## Self-check

@@ -59,10 +59,6 @@ def copy_recorder(clone: Path, folder: Path) -> str:
         " with uncommitted changes" if changed else "")
 
 
-def copy_glow(folder: Path):
-    shutil.copytree(REPO / "Mods/GlowProbe/Src", folder)
-
-
 def run_all(suites: list[Suite], builder: Builder, logs: Path, no_exe: str, show=lambda result: None) -> list[Result]:
     def run(suite: Suite) -> Result:
         if suite.needs_exe and no_exe:
@@ -135,7 +131,6 @@ def main() -> int:
     logs = fresh(run / "logs")
     facts = {"Mod": copy_source(sdk, run / "src"), "Recorder": copy_recorder(arguments.recorder, run / "src/Recorder"), "Tests": git(TOOLS, "rev-parse", "--short=8", "HEAD") +
              (" with uncommitted changes" if git(TOOLS, "status", "--porcelain", "--", str(TOOLS)) else "")}
-    copy_glow(run / "src/GlowProbe")
     print(f"Testing {facts['Mod']}, recorder {facts['Recorder']}\n", flush=True)
     show = lambda result: print(line(result), flush=True)
     table = ""

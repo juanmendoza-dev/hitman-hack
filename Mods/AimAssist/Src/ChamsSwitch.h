@@ -10,21 +10,32 @@
 #include <format>
 #include <mutex>
 
-#include "IPluginInterface.h"
 #include "Glacier/SGameUpdateEvent.h"
+
+class IRenderer;
 
 // Chams: one key makes every living NPC in range glow, red where something is in front of it and green where nothing is.
 // It uses the game's own Instinct glow. Off until the key is pressed, and it does nothing at all when the game isn't the
 // known one.
 //
 // The screen only shows a line after the key, and a warning while something is wrong. The rest is in the log.
-class GlowProbe : public IPluginInterface {
+class ChamsSwitch {
 public:
-    ~GlowProbe() override;
+    // AimAssist::Init, inside the SDK's DllMain on a normal launch: early, while there is memory left near the exe.
+    void CreateHookEarly(uintptr_t p_ModuleBase);
 
-    void Init() override;
-    void OnEngineInitialized() override;
-    void OnDraw3D(IRenderer* p_Renderer) override;
+    // Game thread, AimAssist::OnEngineInitialized.
+    void Start(uintptr_t p_ModuleBase);
+
+    // ~AimAssist. No call into the game: this isn't its thread, and the level may be gone. What is changed stays until the
+    // level is loaded again.
+    void Stop();
+
+    // Any thread, before the level is taken down.
+    void OnClearScene();
+
+    // Render thread.
+    void DrawSign(IRenderer* p_Renderer);
 
 private:
     using Clock = Chams::Clock;
@@ -56,8 +67,6 @@ private:
     template <class... T>
     void Say(std::format_string<const T&...> p_Format, const T&... p_Values);
 
-    DECLARE_PLUGIN_DETOUR(GlowProbe, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene);
-
     // Game thread.
     Chams m_Chams;
     GlowLooks m_Looks;
@@ -78,5 +87,3 @@ private:
     std::mutex m_SignMutex; // held for a copy only
     Sign m_Sign;
 };
-
-DECLARE_ZHM_PLUGIN(GlowProbe)

@@ -17,6 +17,7 @@
 #include "Glacier/ZMath.h"
 
 #include "BoneRead.h"
+#include "ChamsSwitch.h"
 #include "SkeletonEsp.h"
 #include "Ui.h"
 
@@ -931,6 +932,8 @@ private:
 
     // Reactivity readout, game thread only.
     ReactLog m_ReactLog;
+
+    ChamsSwitch m_Chams;
 
     // Render thread only.
     UiState m_Ui;

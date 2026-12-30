@@ -1,4 +1,4 @@
-#include "GlowProbe.h"
+#include "ChamsSwitch.h"
 
 #include <Windows.h>
 
@@ -6,7 +6,6 @@
 #include <string_view>
 
 #include "Globals.h"
-#include "Hooks.h"
 #include "IModSDK.h"
 #include "IRenderer.h"
 #include "Logging.h"
@@ -61,45 +60,49 @@ namespace {
 }
 
 template <class... T>
-void GlowProbe::Say(std::format_string<const T&...> p_Format, const T&... p_Values) {
-    Logger::Info("[GlowProbe] {}", Print(m_SignDraft.m_Message, p_Format, p_Values...));
+void ChamsSwitch::Say(std::format_string<const T&...> p_Format, const T&... p_Values) {
+    Logger::Info("[Chams] {}", Print(m_SignDraft.m_Message, p_Format, p_Values...));
     m_MessageEnd = Clock::now() + c_MessageTime;
 }
 
-// No call into the game here: this isn't its thread, and the level may be gone. What is changed stays until the level
-// is loaded again.
-GlowProbe::~GlowProbe() {
+void ChamsSwitch::CreateHookEarly(uintptr_t p_ModuleBase) {
+    SplitDraw::CreateHook(p_ModuleBase);
+}
+
+void ChamsSwitch::Stop() {
     SplitDraw::Stop();
-    const ZMemberDelegate<GlowProbe, void(const SGameUpdateEvent&)> s_PlayUpdate(this, &GlowProbe::OnPlayUpdate);
+    const ZMemberDelegate<ChamsSwitch, void(const SGameUpdateEvent&)> s_PlayUpdate(this, &ChamsSwitch::OnPlayUpdate);
     Globals::GameLoopManager->UnregisterFrameUpdate(s_PlayUpdate, 1, EUpdateMode::eUpdatePlayMode);
 
     if (m_Chams.HasMarks() || m_Looks.IsAnyPainted()) {
-        Logger::Warn("[GlowProbe] unloaded with our glow still on NPCs: {}, our colours still in the level: {}. Load the level again to be rid of it",
+        Logger::Warn("[Chams] unloaded with our glow still on NPCs: {}, our colours still in the level: {}. Load the level again to be rid of it",
             m_Chams.HasMarks(), m_Looks.IsAnyPainted());
     }
 }
 
-void GlowProbe::Init() {
-    Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &GlowProbe::OnClearScene);
-    SplitDraw::CreateHook(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))); // early, while there is memory left near the exe
-}
-
-void GlowProbe::OnEngineInitialized() {
-    const auto s_ModuleBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    const std::array<const char*, 3> s_Problems { m_Chams.Init(s_ModuleBase), m_Looks.Init(s_ModuleBase), SplitDraw::CreateHook(s_ModuleBase) };
+void ChamsSwitch::Start(uintptr_t p_ModuleBase) {
+    const std::array<const char*, 3> s_Problems { m_Chams.Init(p_ModuleBase), m_Looks.Init(p_ModuleBase), SplitDraw::CreateHook(p_ModuleBase) };
     const auto s_First = std::ranges::find_if(s_Problems, [](const char* p) { return p != nullptr; });
     m_Problem = s_First == s_Problems.end() ? nullptr : *s_First;
 
-    const ZMemberDelegate<GlowProbe, void(const SGameUpdateEvent&)> s_PlayUpdate(this, &GlowProbe::OnPlayUpdate);
+    const ZMemberDelegate<ChamsSwitch, void(const SGameUpdateEvent&)> s_PlayUpdate(this, &ChamsSwitch::OnPlayUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_PlayUpdate, 1, EUpdateMode::eUpdatePlayMode);
 
-    Logger::Info("[GlowProbe] ready, chams are off. Glow calls: {}, colours: {}, drawing: {}. F2 or Num + switches them on and off",
+    Logger::Info("[Chams] ready, chams are off. Glow calls: {}, colours: {}, drawing: {}. F2 or Num + switches them on and off",
         OrOk(s_Problems[0]), OrOk(s_Problems[1]), OrOk(s_Problems[2]));
 }
 
 // ---- The level ----
 
-bool GlowProbe::IsLevelReady() {
+// The drawing is left alone from here on, the rest is for the next update.
+void ChamsSwitch::OnClearScene() {
+    SplitDraw::Pause();
+    m_SettleUpdates = c_SettleUpdates;
+    m_IsCleared = true;
+    m_IsSignOn = false;
+}
+
+bool ChamsSwitch::IsLevelReady() {
     if (!IsScenePlaying()) {
         m_SettleUpdates = c_SettleUpdates;
     }
@@ -112,7 +115,7 @@ bool GlowProbe::IsLevelReady() {
 
 // The NPCs and their models went with the level, and our types with them. The colours may have stayed: they are put back
 // once the new level is ready.
-void GlowProbe::OnLevelCleared() {
+void ChamsSwitch::OnLevelCleared() {
     if (m_IsOn || m_Chams.HasMarks()) {
         Say("The level was cleared, chams are off");
     }
@@ -125,7 +128,7 @@ void GlowProbe::OnLevelCleared() {
 
 // ---- The key, game thread ----
 
-bool GlowProbe::TakePress() {
+bool ChamsSwitch::TakePress() {
     const bool s_IsDown = std::ranges::any_of(c_Keys, IsDown);
     const bool s_IsPress = s_IsDown && !m_WasDown;
     m_WasDown = s_IsDown;
@@ -133,7 +136,7 @@ bool GlowProbe::TakePress() {
 }
 
 // Doesn't run in menus, in the pause and while loading.
-void GlowProbe::OnPlayUpdate(const SGameUpdateEvent&) {
+void ChamsSwitch::OnPlayUpdate(const SGameUpdateEvent&) {
     const bool s_IsPress = TakePress();
     const auto s_Now = Clock::now();
 
@@ -167,7 +170,7 @@ void GlowProbe::OnPlayUpdate(const SGameUpdateEvent&) {
         m_Npcs.Clear();
 
         if (!m_IsOn && !m_Chams.HasMarks()) {
-            Logger::Info("[GlowProbe] nothing of ours is left on an NPC");
+            Logger::Info("[Chams] nothing of ours is left on an NPC");
         }
     }
 
@@ -179,7 +182,7 @@ void GlowProbe::OnPlayUpdate(const SGameUpdateEvent&) {
     UpdateSign();
 }
 
-void GlowProbe::SwitchOn() {
+void ChamsSwitch::SwitchOn() {
     const char* s_Problem = PutOn();
     m_IsOn = s_Problem == nullptr;
     m_LooksProblem = nullptr;
@@ -194,7 +197,7 @@ void GlowProbe::SwitchOn() {
 }
 
 // All of it or nothing: a type without our colours could be invisible, and would look like a wall that hides it.
-const char* GlowProbe::PutOn() {
+const char* ChamsSwitch::PutOn() {
     for (const uint8_t s_Type : GlowLooks::c_Types) {
         LogLook(s_Type);
     }
@@ -214,13 +217,13 @@ const char* GlowProbe::PutOn() {
     return SplitDraw::Start();
 }
 
-void GlowProbe::SwitchOff() {
+void ChamsSwitch::SwitchOff() {
     SplitDraw::Stop();
     m_IsOn = false;
     Say("Chams off");
 }
 
-void GlowProbe::PutLooksBack() {
+void ChamsSwitch::PutLooksBack() {
     m_LooksProblem = nullptr;
 
     for (const uint8_t s_Type : GlowLooks::c_Types) {
@@ -233,12 +236,12 @@ void GlowProbe::PutLooksBack() {
             continue;
         }
 
-        Logger::Info("[GlowProbe] our colours of type {} are gone", s_Type);
+        Logger::Info("[Chams] our colours of type {} are gone", s_Type);
         LogLook(s_Type);
     }
 }
 
-const char* GlowProbe::FindWarning() const {
+const char* ChamsSwitch::FindWarning() const {
     if (!m_IsOn) {
         return m_LooksProblem;
     }
@@ -252,35 +255,35 @@ const char* GlowProbe::FindWarning() const {
 
 // ---- The log ----
 
-void GlowProbe::LogLook(uint8_t p_Type) const {
+void ChamsSwitch::LogLook(uint8_t p_Type) const {
     GlowLook l;
 
     if (const char* s_Problem = m_Looks.Read(p_Type, l)) {
-        Logger::Info("[GlowProbe] type {}: {}", p_Type, s_Problem);
+        Logger::Info("[Chams] type {}: {}", p_Type, s_Problem);
         return;
     }
 
     const auto& c = l.m_Color;
     const auto& o = l.m_OutlineColor;
-    Logger::Info("[GlowProbe] type {}: colour {} {} {} {}, outline {} {} {} {}, width {}, fade speed {}, vignette {} {}, near {}, far {}",
+    Logger::Info("[Chams] type {}: colour {} {} {} {}, outline {} {} {} {}, width {}, fade speed {}, vignette {} {}, near {}, far {}",
         p_Type, c[0], c[1], c[2], c[3], o[0], o[1], o[2], o[3], l.m_OutlineWidth, l.m_FadeSpeed, l.m_VignetteRadii[0],
         l.m_VignetteRadii[1], l.m_FadeNear, l.m_FadeFar);
 }
 
-void GlowProbe::LogState() const {
+void ChamsSwitch::LogState() const {
     const Chams::Counts& c = m_Chams.GetCounts();
     const SplitDraw::Counts s = SplitDraw::GetCounts();
     const SplitDraw::DepthFacts d = SplitDraw::GetDepthFacts();
 
-    Logger::Info("[GlowProbe] NPCs: {} in range, {} marked, {} refused, {} up in the renderer, {} put away with ours. {}", c.m_InRange, c.m_Marked,
+    Logger::Info("[Chams] NPCs: {} in range, {} marked, {} refused, {} up in the renderer, {} put away with ours. {}", c.m_InRange, c.m_Marked,
         c.m_Refused, c.m_Drawn, c.m_Away, OrOk(FindWarning()));
-    Logger::Info("[GlowProbe] drawing: {} NPCs in view, {} split, {} shapes ({} loose) in {} drawings, at most {:.2f} ms", s.m_Bodies, s.m_Drawn, s.m_Shapes,
+    Logger::Info("[Chams] drawing: {} NPCs in view, {} split, {} shapes ({} loose) in {} drawings, at most {:.2f} ms", s.m_Bodies, s.m_Drawn, s.m_Shapes,
         s.m_Loose, s.m_Drawings, s.m_WorstTime);
-    Logger::Info("[GlowProbe] picture {} x {}, depth {} x {} before upscaling, upscaler {} ({}), shifted up to {:.2f} x {:.2f} pixels", d.m_Size[0],
+    Logger::Info("[Chams] picture {} x {}, depth {} x {} before upscaling, upscaler {} ({}), shifted up to {:.2f} x {:.2f} pixels", d.m_Size[0],
         d.m_Size[1], d.m_DepthSize[0], d.m_DepthSize[1], d.m_Upscaler[0], d.m_Upscaler[1], d.m_Shift[0], d.m_Shift[1]);
 
     if (const Chams::Aimed* a = m_Chams.GetAimed()) {
-        Logger::Info("[GlowProbe] at the crosshair: {}, {:.0f} m, {}, {}. Renderer: {}, type {}, fade {}, hidden {}", a->m_Id, a->m_Distance,
+        Logger::Info("[Chams] at the crosshair: {}, {:.0f} m, {}, {}. Renderer: {}, type {}, fade {}, hidden {}", a->m_Id, a->m_Distance,
             a->m_IsMarked ? "marked" : "not marked", OrOk(a->m_Refusal), a->m_HasDrawn ? "has it" : "nothing", a->m_Drawn.m_Type, a->m_Drawn.m_Fade,
             a->m_Drawn.m_IsHidden);
     }
@@ -288,7 +291,7 @@ void GlowProbe::LogState() const {
 
 // ---- The sign ----
 
-void GlowProbe::UpdateSign() {
+void ChamsSwitch::UpdateSign() {
     const char* const s_Warning = m_Problem ? nullptr : FindWarning();
     const bool s_HasMessage = Clock::now() < m_MessageEnd;
     m_SignDraft.m_Message[0] = s_HasMessage ? m_SignDraft.m_Message[0] : 0;
@@ -306,7 +309,7 @@ void GlowProbe::UpdateSign() {
     m_IsSignOn = s_HasMessage || s_Warning;
 }
 
-void GlowProbe::OnDraw3D(IRenderer* p_Renderer) {
+void ChamsSwitch::DrawSign(IRenderer* p_Renderer) {
     if (!m_IsSignOn.load()) {
         return;
     }
@@ -330,17 +333,3 @@ void GlowProbe::OnDraw3D(IRenderer* p_Renderer) {
         }
     }
 }
-
-// ---- Detour ----
-
-// Any thread, before the level is taken down. The drawing is left alone from here on, the rest is for the next update.
-DEFINE_PLUGIN_DETOUR(GlowProbe, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
-    SplitDraw::Pause();
-    m_SettleUpdates = c_SettleUpdates;
-    m_IsCleared = true;
-    m_IsSignOn = false;
-
-    return HookAction::Continue();
-}
-
-DEFINE_ZHM_PLUGIN(GlowProbe);

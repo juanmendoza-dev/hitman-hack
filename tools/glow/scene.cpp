@@ -1,4 +1,4 @@
-// The real GlowProbe.dll in a made-up level, on the game's own code: the copy of HITMAN3.exe is laid into the stand-in
+// The chams of the real AimAssist.dll in a made-up level, on the game's own code: the copy of HITMAN3.exe is laid into the stand-in
 // process at its own addresses, so the mod checks the real vtables and property table, and its calls run the real
 // functions up to the renderer's lists of changed objects. The NPCs, their models and the settings object are made up, with
 // the fields that code uses.
@@ -294,9 +294,11 @@ namespace {
         return std::any_of(g_Log.begin(), g_Log.end(), [&](const std::string& s) { return s.find(p_Text) != std::string::npos; });
     }
 
+    IPluginInterface* GetPlugin() { return reinterpret_cast<GetPluginInterface_t>(GetProcAddress(GetModuleHandleA("AimAssist.dll"), "GetPluginInterface"))(); }
+
     bool StartMod_() {
         (*GetLoggers().Loggers)->sinks().push_back(std::make_shared<LogSink>());
-        HMODULE s_Mod = LoadLibraryA("GlowProbe.dll");
+        HMODULE s_Mod = LoadLibraryA("AimAssist.dll");
         if (!s_Mod) { printf("mod not loaded: %lu\n", GetLastError()); return false; }
         LARGE_INTEGER s_Frequency;
         QueryPerformanceFrequency(&s_Frequency);
@@ -309,11 +311,21 @@ namespace {
         g_Ticks = s_Now.QuadPart;
         Expect(Redirect(s_Mod, "QueryPerformanceCounter", &FakeCounter) == 1, "and its clock");
         Redirect(s_Mod, "HeapAlloc", &CountedHeapAlloc);
-        g_Recorder = reinterpret_cast<GetPluginInterface_t>(GetProcAddress(s_Mod, "GetPluginInterface"))();
+        g_Recorder = GetPlugin();
         Expect(g_Allocations > 0, "and the memory it allocates is counted");
         g_Recorder->Init();
         g_Recorder->OnEngineInitialized();
         return true;
+    }
+
+    // The recorder's version clears the whole list. AimAssist has several updates, and each has to take its own out.
+    void RemoveOne(ZUpdateEventContainer*, const FrameDelegate& p_Delegate, int, EUpdateMode p_Mode) {
+        g_Removed += static_cast<int>(std::erase_if(g_Updates[p_Mode], [&](const FrameDelegate& d) { return d.m_mfp == p_Delegate.m_mfp && d.pInst == p_Delegate.pInst; }));
+    }
+    size_t CountUpdates() {
+        size_t s_Count = 0;
+        for (const auto& [s_Mode, s_List] : g_Updates) s_Count += s_List.size();
+        return s_Count;
     }
 
     // As after a new start of the game.
@@ -1264,10 +1276,14 @@ namespace {
         const auto s_Models = CopyModels();
         const Bytes s_Settings = CopySettings();
         g_Removed = 0;
+        const int s_Updates = static_cast<int>(CountUpdates());
+        Hooks::ZInputAction_Analog->RemoveDetoursWithContext(g_Recorder); // the SDK does this first
+        Hooks::ZEntitySceneContext_ClearScene->RemoveDetoursWithContext(g_Recorder);
+        Hooks::ZHM5WeaponRecoilController_RecoilWeapon->RemoveDetoursWithContext(g_Recorder);
         delete g_Recorder;
         g_Recorder = nullptr;
         Expect(g_Models[0].IsOn() && CopyModels() == s_Models && CopySettings() == s_Settings, "unloading in the middle calls nothing: types and colours stay");
-        Expect(g_Removed == 1 && !IsHooked(), "and the update and the hook are gone");
+        Expect(s_Updates > 1 && g_Removed == s_Updates && CountUpdates() == 0 && !IsHooked(), "and every update and the hook are gone");
         DrawPicture();
         Expect(g_Drawings.size() == 1, "the game draws on");
     }
@@ -1279,6 +1295,7 @@ extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
     g_IsComparing = false;
     if (argc < 2 || !LayIn(argv[1])) return 1;
     MakeGame();
+    Hooks::ZUpdateEventContainer_RemoveDelegate = MakeHook(Hooks::ZUpdateEventContainer_RemoveDelegate, &RemoveOne);
     MakeRenderer();
     MakeLinks();
     MakeSettings();

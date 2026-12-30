@@ -55,7 +55,7 @@ def compiler_environment() -> dict[str, str]:
 
 
 class Builder:
-    """source: the copy of Mods/AimAssist/Src, with the recorder's files in source/Recorder and the chams' in source/GlowProbe (see lab.py). include: the SDK headers that go with it, the worktree's by default.
+    """source: the copy of Mods/AimAssist/Src, with the recorder's files in source/Recorder (see lab.py). include: the SDK headers that go with it, the worktree's by default.
     base and changed: another build of the same source except for this one file, to reuse what the file isn't part of."""
 
     def __init__(self, sdk: Path, source: Path, out: Path, environment: dict[str, str], options: Path | None = None,
@@ -166,24 +166,11 @@ class Builder:
                          [source, self.source], self.changed_files(folder, [*sorted(source.glob("*.cpp")), self.source / "BoneRead.cpp"]))
         self.link_mod(folder, "Recorder.dll", plain(link_with["LINK_FLAGS"], "link"), link_with["LINK_LIBRARIES"].split())
 
-    def build_glow_mod(self, folder: Path):
-        """GlowProbe.dll, like the recorder."""
-        compile_with, link_with = self.ninja_block()
-        shipped = REPO / "Mods/AimAssist/CMakeLists.txt"
-        plain = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)]
-        source = self.source / "GlowProbe"
-        if not source.exists():
-            raise Missing("no chams source (Mods/GlowProbe)")
-        self.compile_mod(folder, [d.replace("AimAssist", "GlowProbe") for d in compile_with["DEFINES"].split()], plain(compile_with["FLAGS"], "compile"),
-                         [source], sorted(source.glob("*.cpp")))
-        self.link_mod(folder, "GlowProbe.dll", plain(link_with["LINK_FLAGS"], "link"), link_with["LINK_LIBRARIES"].split())
-
     # ---- Programs that run the DLL, over the stand-in ZHMModSDK.dll ----
 
     def build_stand_in(self, folder: Path, source: Path, real_imgui: bool = False):
         mod = self.need("mod")
-        # The stand-in has the headers and these two files in it, so any other .cpp only changes the DLL.
-        if self.base and self.changed.endswith(".cpp") and self.changed not in ("BoneRead.cpp", "SkeletonEsp.cpp"):
+        if self.is_in_dll_only():
             for name in ("ZHMModSDK.dll", "bench.exe"):
                 shutil.copy2(self.base.need(folder.name) / name, folder)
             shutil.copy2(mod / "AimAssist.dll", folder)
@@ -191,6 +178,10 @@ class Builder:
         for name in ("AimAssist.dll", "AimAssist.pdb"):
             shutil.copy2(mod / name, folder / name)
         self.compile_stand_in(folder, source, "AimAssist.dll", real_imgui)
+
+    def is_in_dll_only(self) -> bool:
+        """The stand-in has the headers and these two files in it, so any other .cpp only changes the DLL."""
+        return bool(self.base) and self.changed.endswith(".cpp") and self.changed not in ("BoneRead.cpp", "SkeletonEsp.cpp")
 
     def compile_stand_in(self, folder: Path, source: Path, dll: str, real_imgui: bool = False):
         """The stand-in ZHMModSDK.dll with what this DLL imports, and the program that loads it. Without the real ImGui, calling it
@@ -241,8 +232,11 @@ class Builder:
 
     def build_glow(self, folder: Path, dll: Path | None = None):
         shutil.copy2(self.need("glow_host") / "glow.exe", folder)
-        shutil.copy2(dll or self.need("glow_mod") / "GlowProbe.dll", folder)
-        self.compile_stand_in(folder, TOOLS / "glow/scene.cpp", "GlowProbe.dll")
+        shutil.copy2(dll or self.need("mod") / "AimAssist.dll", folder)
+        if self.is_in_dll_only():
+            shutil.copy2(self.base.need("glow") / "ZHMModSDK.dll", folder)
+            return
+        self.compile_stand_in(folder, TOOLS / "glow/scene.cpp", "AimAssist.dll")
 
     # ---- Programs that compile parts of the mod into themselves ----
 

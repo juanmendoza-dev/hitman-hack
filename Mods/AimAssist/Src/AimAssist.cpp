@@ -2033,6 +2033,7 @@ AimAssist::~AimAssist() {
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
     Spin::Stop();
     Recoil::Stop();
+    m_Chams.Stop();
 
     // The SDK has already removed our detours (ModLoader::UnloadMod clears them before deleting the plugin).
     ClearLookOutput();
@@ -2048,6 +2049,7 @@ void AimAssist::Init() {
     m_Bones.Init(s_ModuleBase);
     Spin::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
     Recoil::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
+    m_Chams.CreateHookEarly(s_ModuleBase);
 
     Hooks::ZInputAction_Analog->AddDetour(this, &AimAssist::ZInputAction_Analog);
     Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &AimAssist::OnClearScene);
@@ -2061,8 +2063,10 @@ void AimAssist::OnEngineInitialized() {
     );
     LoadStoredGain();
     LoadStoredURef();
-    Spin::Start(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), m_Bones.IsRightBuild());
+    const auto s_ModuleBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    Spin::Start(s_ModuleBase, m_Bones.IsRightBuild());
     Recoil::Start();
+    m_Chams.Start(s_ModuleBase);
 
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
@@ -2481,6 +2485,8 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
         DrawAimbotMarker(p_Renderer);
     }
 
+    m_Chams.DrawSign(p_Renderer);
+
     if (!m_ShowWindow.load()) {
         return;
     }
@@ -2639,6 +2645,7 @@ bool AimAssist::IsLookOwnerEnabled(LookOwner p_Owner) const {
 
 // Thread unknown. Atomics only: the output goes to 0 at once and the game thread ends any run on its next update.
 DEFINE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
+    m_Chams.OnClearScene();
     ClearLookOutput();
     Recoil::ClearLock();
     m_SceneClearRequested.store(true);

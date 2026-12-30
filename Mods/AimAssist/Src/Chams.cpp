@@ -79,7 +79,7 @@ void Chams::Mark(const NpcSight& p_Npc, Record& p_Record, bool p_IsWanted) {
     const char* const s_Refusal = Apply(p_Npc, p_Record, p_IsWanted, s_GameType);
 
     if (s_Refusal && s_Refusal != p_Record.m_Refusal) {
-        Logger::Info("[GlowProbe] NPC {} left alone: {}. Type {}, kind {:X}, {:.0f} m", p_Npc.m_Key.m_Id, s_Refusal, s_GameType,
+        Logger::Info("[Chams] NPC {} left alone: {}. Type {}, kind {:X}, {:.0f} m", p_Npc.m_Key.m_Id, s_Refusal, s_GameType,
             m_Override.ReadKind(p_Npc.m_ModelPointer), p_Npc.m_Distance);
     }
 

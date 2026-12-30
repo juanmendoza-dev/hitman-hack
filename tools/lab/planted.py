@@ -23,13 +23,14 @@ from suites import FAIL, PASS, all_suites
 # which the stand-in doesn't have.
 BONES = {"headbone", "bench", "scenarios", "replay"}
 PROGRAMS = {
-    "BoneRead.cpp": BONES, "SkeletonEsp.cpp": BONES, "AimAssist.cpp": {"bench", "scenarios", "replay", "mod_menu"},
+    "BoneRead.cpp": BONES, "SkeletonEsp.cpp": BONES, "AimAssist.cpp": {"bench", "scenarios", "replay", "mod_menu", "glow"},
     "TracerMath.h": {"tracers", "bench", "scenarios"},
     "SpinPose.h": {"spin_pose", "spin_hook", "spin_create"}, "Spin.cpp": {"spin_pose", "spin_hook", "spin_create"},
     "Recorder/RecordFormat.cpp": {"recorder"}, "Recorder/RecordHeader.cpp": {"recorder"}, "Recorder/RecordWriter.cpp": {"recorder"},
     "Recorder/recording.py": {"recorder"},
     "Recorder/Capture.cpp": {"recorder_scene"}, "Recorder/RayCaster.cpp": {"recorder_scene"}, "Recorder/Recorder.cpp": {"recorder_scene"},
     "Recoil.cpp": {"recoil"}, "RecoilMath.h": {"recoil"}, "Menu.cpp": {"menu"}, "MenuWidgets.cpp": {"menu"}, "Ui.cpp": {"mod_menu"},
+    "ChamsSwitch.cpp": {"glow"}, "Chams.cpp": {"glow"}, "GlowBodies.cpp": {"glow"}, "GlowLooks.cpp": {"glow"}, "SplitDraw.cpp": {"glow"},
 }
 BUGS_AT_ONCE = 5
 
@@ -150,6 +151,15 @@ BUGS = [
         "const bool s_IsLive = std::chrono::steady_clock::now() - s_Frame.m_Time <= c_EspFrameMaxAge;", "const bool s_IsLive = true;"),
     Bug("skeleton-crossed", "a skeleton line starts at the wrong arm", "AimAssist.cpp",
         "{ SkeletonJoint::LeftUpperArm, SkeletonJoint::LeftForearm },", "{ SkeletonJoint::RightUpperArm, SkeletonJoint::LeftForearm },"),
+    Bug("chams-scene", "the chams go on drawing while the level is taken down", "AimAssist.cpp", "    m_Chams.OnClearScene();\n", ""),
+    Bug("chams-stays-hooked", "the drawing stays hooked when the mod unloads", "AimAssist.cpp", "    m_Chams.Stop();\n", ""),
+    Bug("chams-foreign-hook", "somebody else's hook is written over", "SplitDraw.cpp",
+        "        if (!Holds(g_ModuleBase + c_Draw, c_Entry)) {\n", "        if (false) {\n"),
+    Bug("chams-types-stay", "the types stay changed after the drawing", "SplitDraw.cpp",
+        "            g_Bodies.SetAll(c_VisibleType, c_CoveredType);\n", ""),
+    Bug("chams-colours-stay", "our colours stay in the level", "ChamsSwitch.cpp", "m_IsOn ? LogState() : PutLooksBack();", "if (m_IsOn) LogState();"),
+    Bug("chams-repaint", "what the game changed is written over when the colours are put back", "GlowLooks.cpp",
+        "if (std::memcmp(At(p_Now), At(p_Ours), s_Size) == 0) {", "if (true) {"),
     Bug("record-joint-axis", "a joint's Y is stored from its X", "Recorder/RecordFormat.cpp",
         "p_Point.y - p_Root.y", "p_Point.x - p_Root.y"),
     Bug("record-overflow", "a joint too far for 16 bits wraps around instead of being left out", "Recorder/RecordFormat.cpp",

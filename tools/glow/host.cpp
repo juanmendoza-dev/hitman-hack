@@ -1,5 +1,5 @@
-// The game's stand-in process for the glow probe: like tools/perf/host.cpp, but as large as the game's code and data, so
-// the parts of the real exe the probe uses can lie at their own addresses in it (see scene.cpp).
+// The game's stand-in process for the chams: like tools/perf/host.cpp, but as large as the game's code and data, so
+// the parts of the real exe the chams use can lie at their own addresses in it (see scene.cpp).
 #include <Windows.h>
 #include <cstdio>
 

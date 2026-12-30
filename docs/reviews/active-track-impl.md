@@ -8,7 +8,7 @@
 - Picker **Active track** under Tracers: Off (default), Aimed, Everyone. Saved as `active_track` under `[esp]`. Greyed without ESP or Tracers.
 - "Open" is one game ray from the camera to the head joint, plus our own check whether another NPC's body is on that line.
 - No SDK change, no new hook, no write to game memory.
-- **Before testing: set the Box colour to white.** Box colour and "Colour hidden" are both red by default, so "hidden" and "not known" look the same.
+- **Before using it: set the Box colour to white, at every start.** Box colour and "Colour hidden" are both red by default, so "hidden" and "not known" look the same. The box colour isn't saved, as before, so it is red again after a restart. The same goes for ESP and Max distance.
 
 ## The rule for "open"
 
@@ -35,7 +35,9 @@ The limb widths in that comparison are my estimate, so both wrong numbers are es
 
 **What it gets wrong or can't know:**
 
-- **The black planter** (entry 89) is still unproven. The ray may go through it. If it does, the log says so, see "The log".
+- **Something without an entity can show "open" wrongly.** The game's ray answers "nothing hit" when the nearest thing it meets has no entity, or lies at the very end of the ray. We can't tell that from a clear line. It is the one known way to show "open" where the spec says never to guess.
+- **The black planter** (entry 89) is still unproven. It may be such a thing, or the ray may go through it. The log then says "open" there.
+- Too much "hidden" is possible far away: two NPCs marked as visible in the recordings, at about 45 m, are blocked on every layer.
 - 47's own body doesn't block. If 47 covers the head on screen, the line can still say open.
 - Bodies, carried or lying, and crowd people who aren't in the game's actor list don't block.
 - Loose items and weapons don't block.
@@ -49,7 +51,7 @@ The limb widths in that comparison are my estimate, so both wrong numbers are es
 - Results are kept by the game's runtime id. The list is rebuilt every update from the NPCs that are there, so who dies, leaves or is no longer locked drops out.
 - After a level change: no rays until the level plays and 15 updates have passed, as the chams.
 - The drawing thread gets copies of plain values under the lock that was already there. No ray is cast under it.
-- The locked NPC always has a line, also beyond the nearest 100, and it is drawn last. In Everyone it is three lines, one pixel apart.
+- The locked NPC has a line also beyond the nearest 100, drawn last. Only within the ESP's Max distance: the aimbot can lock farther, and then there is no line, as today. In Everyone it is three lines, one pixel apart.
 - The lines take the colour from the chams and the opacity from the box colour. The chams' opacity can be 0, and then the line would be gone.
 - "Reset UI settings" puts it on Off, like the tracers.
 
@@ -84,7 +86,7 @@ The reason is "open", "the level is in the way", "somebody is in the way" or "th
 - **Five new scenes** (`scene-track-aimed`, `-everyone`, `-crowd`, `-level`, `-off`, 60 checks) run the real `AimAssist.dll` with a made-up ray at the game's own address: wall, glass, low cover, somebody standing, sitting or right behind, unreadable heads, death, lock change, pause, level change, no collision manager, unknown ray function, the refresh time, the number of rays, `Release`.
 - **`mod-menu`,** 78 checks, 66 before: the picker, the ini, bad ini values, a saved picker that works without opening the menu.
 - **Preview:** builds, control test 168,251 checks, 165,176 before, 0 failed. New: "Everyone" fits at the smallest UI scale.
-- **Planted mistakes:** 22 new ones, all caught. Two weren't at first, the scenes were too easy. The 9 old ones in the ray code are still caught.
+- **Planted mistakes:** 22 new ones, all caught. Two weren't at first, the scenes were too easy. The 9 old ones in the ray code are still caught. The other 119 weren't run again, only checked that they still fit the source.
 - **Found on the way and fixed:** after ESP off and on again, a line could show its old colour for up to 0.1 s.
 - **Off costs about 1 microsecond a frame,** near the noise. Benchmark, game thread, before this work and now: everything off 5.9 to 7.2 and 6.4 to 7.4, boxes and tracers 20.5 to 20.7 and 21.2 to 22.2. It draws the same lines.
 - **Imports:** one new function from `ZHMModSDK.dll`, `Globals::CollisionManager`. The installed SDK (`2EB67B7A`) has all 99.
@@ -99,7 +101,7 @@ The reason is "open", "the level is in the way", "somebody is in the way" or "th
 | Pointers over frames | none. The NPC address is used as a number within the update that collected it |
 | Allocations per frame | none. The log may, when it writes a line |
 | Writes to game memory | none. The ray writes into our own buffer. The last hit's references are given back after the last ray of the update |
-| Threads | rays on the game's thread only. The picker reaches it as one atomic. Nothing of the game is called in the clear hook or on unload |
+| Threads | rays on the game's thread only. The picker reaches it as one atomic. Nothing of the game is called in the clear hook or on unload. The menu is drawn on the window's thread and the lines on the present thread, although `AimAssist.h` calls `m_Ui` "render thread only". So the lines read the picker and the chams' two colours without a lock, as they did the Tracers switch: at worst one frame in a mixed colour while a colour is dragged |
 | A fault inside the ray | not caught, as in the recorder. It would take the game down |
 | Online features | none |
 | Files | `Mods/AimAssist/CMakeLists.txt`, `Src/{SightTracker,AimAssist,Menu,MenuWidgets,Perf,Ui}.*`, `tools/{lab,menu-preview,perf,recorder}/*`, this file, `PROJECT.md`. `Mods/Recorder` is unchanged |
@@ -145,7 +147,7 @@ Offline, a mission you know with a crowd, glass and the black planter. No Elusiv
 
 | | Do | Should happen |
 |---|---|---|
-| 0 | Visuals page: ESP and Tracers on, **Box colour to white**, Chams on. Active track on **Aimed**. Aimbot on | all lines white |
+| 0 | Visuals page: ESP and Tracers on, **Box colour to white**, Max distance to 150, Chams on. Active track on **Aimed**. Aimbot on | all lines white |
 | 1 | Lock an NPC in the open | his line is green, all others stay white |
 | 2 | Keep the lock while he goes behind a wall, or step behind one yourself | red, without a delay you notice |
 | 3 | The same with only an arm showing | red |
@@ -154,8 +156,12 @@ Offline, a mission you know with a crowd, glass and the black planter. No Elusiv
 | 6 | Pause for a few seconds, go on | the colours are right at once |
 | 7 | Restart the mission | lines are white for a moment, then coloured again |
 | 8 | Active track **Off** | all lines white |
-| 9 | Put it on Everyone, quit, start again | the picker is still on Everyone |
+| 9 | Put it on Everyone, quit, start again, switch ESP on | the picker is still on Everyone. It is greyed until ESP is on, and the box colour is red again |
 
 For Agent 0 afterwards: `HITMAN 3\ZHMModLoader.log`, all lines with `[Track]`. The first should be `[Track] rays: ok`.
 
-**If the planter shows green:** the log line says "open" for that moment. Next try is a second ray on layer 3 for clear heads only, as that layer stops at more.
+**If the planter shows green** and the log says "open" there, the next try is a second ray on layer 3, for clear heads only:
+
+- it hits the level: hidden
+- it hits nothing at all: unknown, so the box colour. Layer 3 should at least stop at the NPC
+- it hits something transparent, a person or the NPC: open, as now

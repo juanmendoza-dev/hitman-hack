@@ -276,6 +276,12 @@ namespace {
         p_Session.Click(ImVec2(5.f, 5.f));
         p_Session.Frame(5);
         CHECK(g.OpenPopupStack.Size == 0, "%s picker doesn't close", p_Label);
+        p_Session.Click(Center(p_Session.Item(p_Label)));
+        p_Session.Frame(5);
+        CHECK(g.OpenPopupStack.Size == 1, "%s picker doesn't open again", p_Label);
+        p_Session.Key(ImGuiKey_Escape);
+        p_Session.Frame(5);
+        CHECK(g.OpenPopupStack.Size == 0, "%s picker doesn't close on Escape", p_Label);
     }
 
     // Clicking where the control is changes nothing.
@@ -479,6 +485,17 @@ namespace {
         s.m_Seen = 0;
         s.Key(ImGuiKey_Space);
         CHECK(s.m_Seen == Bit(Control::Aimbot), "4 x Tab and Space reported %llx", s.m_Seen);
+
+        // Past the sliders, which open for typing on the way, to the last control of the page.
+        for (int i = 0; i < 14; ++i) {
+            s.Key(ImGuiKey_Tab);
+        }
+
+        s.m_Seen = 0;
+        s.Key(ImGuiKey_Space);
+        CHECK(
+            s.m_Seen == Bit(Control::RecoilMode) && s.m_Game.m_Model.m_RecoilMode == 1, "18 x Tab and Space reported %llx", s.m_Seen
+        );
     }
 
     void CheckOnScreen(const char* p_When) {

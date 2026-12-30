@@ -246,7 +246,7 @@ namespace {
             { "input-focus-main", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 4 },
             { "input-focus-slider", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 5 },
             { "input-focus-switch", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 7 },
-            { "input-focus-choice", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 17 },
+            { "input-focus-choice", 2560, 1080, s_Tab(Tab::Aimbot, true), 120, {}, false, ImGuiKey_None, 18 },
         };
     }
 

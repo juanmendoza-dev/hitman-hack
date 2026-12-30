@@ -2507,6 +2507,7 @@ void AimAssist::FillVisualsPage(Menu::Model& p_Model, const ChamsSwitch::MenuSta
     p_Model.m_ChamsNote = p_Chams.m_Note;
     std::ranges::copy(m_Ui.m_ChamsColors.m_Seen, p_Model.m_ChamsSeen);
     std::ranges::copy(m_Ui.m_ChamsColors.m_Hidden, p_Model.m_ChamsHidden);
+    p_Model.m_ChamsRange = { m_Ui.m_ChamsRange, Chams::c_MinRange, Chams::c_MaxRange };
 
     std::scoped_lock s_Lock(m_EspMutex);
     std::ranges::copy(m_EspColor, p_Model.m_BoxColour);
@@ -2556,6 +2557,11 @@ void AimAssist::ApplyVisualsPage(const Menu::Model& p_Model) {
     if (p_Model.Changed(Control::ChamsSeen) || p_Model.Changed(Control::ChamsHidden)) {
         m_Ui.SetChamsColors(p_Model.m_ChamsSeen, p_Model.m_ChamsHidden);
         m_Chams.SetColors(m_Ui.m_ChamsColors);
+        m_Ui.m_Dirty = true;
+    }
+
+    if (p_Model.Changed(Control::ChamsRange)) {
+        SetChamsRange(p_Model.m_ChamsRange.m_Value);
         m_Ui.m_Dirty = true;
     }
 }

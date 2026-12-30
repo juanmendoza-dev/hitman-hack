@@ -46,6 +46,7 @@ namespace Menu {
         Chams,
         ChamsSeen,
         ChamsHidden,
+        ChamsRange,
         Spin,
         SpinSpeed,
         LookDown,
@@ -54,7 +55,7 @@ namespace Menu {
         ResetAccent, // a button: the caller puts the default back
         Opacity,
         Scale,
-        ResetUi, // a button: accent, opacity, scale, tracers and active track
+        ResetUi, // a button: accent, opacity, scale, tracers, active track and the chams' range
         Count,
     };
 
@@ -105,6 +106,7 @@ namespace Menu {
         const char* m_ChamsNote = ""; // why it can't be used or isn't on yet
         float m_ChamsSeen[4] = {};
         float m_ChamsHidden[4] = {};
+        Ranged<float> m_ChamsRange;
 
         bool m_CanTickSpin = true; // both boxes
         bool m_Spin = false;

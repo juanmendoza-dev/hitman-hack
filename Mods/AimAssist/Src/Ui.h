@@ -31,6 +31,7 @@ struct UiSaved {
     Recoil::Mode m_RecoilMode = Recoil::Mode::AlwaysHit;
     ChamsSwitch::Colors m_ChamsColors;
     ActiveTrack m_ActiveTrack = ActiveTrack::Off;
+    float m_ChamsRange = Chams::c_DefaultRange;
 };
 
 // What stops the aimbot from working. String literals, "" = nothing.
@@ -52,6 +53,7 @@ struct UiState {
     int m_Recoil = Recoil::c_NormalSlider; // section "recoil"
     Recoil::Mode m_RecoilMode = Recoil::Mode::AlwaysHit; // section "recoil"
     ChamsSwitch::Colors m_ChamsColors; // section "chams"
+    float m_ChamsRange = Chams::c_DefaultRange; // section "chams"
     bool m_Dirty = false; // a saved value changed; written once no widget is held
     UiSaved m_Saved;
 

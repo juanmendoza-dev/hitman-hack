@@ -14,7 +14,7 @@ MESH = HERE.parents[2] / "Mods/AimAssist/Src/MenuFigureMesh.h"
 OUTPUT = HERE / "MenuAltShapes.h"
 SCALE = 0.5  # picture pixels per millimetre
 MARGIN = 20
-NECK = 1500  # millimetres; the head bends around it
+HEAD = 1540  # millimetres; the skull and jaw are above it, the neck below
 
 
 def read_mesh():
@@ -54,11 +54,11 @@ def main():
     vertices, material, triangles, joints = read_mesh()
     x, y, z = vertices.T
     front, side, top = np.stack([-x, -z], 1), np.stack([y, -z], 1), np.stack([x, -y], 1)
-    # Skin above the collar.
-    is_head = np.all((material[triangles] == 0) & (z[triangles] > NECK - 40), axis=1)
+    is_skin = np.all((material[triangles] == 0) & (z[triangles] > 1400), axis=1)
+    is_head = is_skin & np.all(z[triangles] > HEAD, axis=1)
     shapes = {
         "Front": outline(front, triangles, 4),
-        "SideBody": outline(side, triangles[~is_head], 3),
+        "SideBody": outline(side, triangles[~is_skin], 3),
         "SideHead": outline(side, triangles[is_head], 2),
         "Top": outline(top, triangles, 3),
     }

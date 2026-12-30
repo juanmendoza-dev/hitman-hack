@@ -31,11 +31,12 @@ namespace MenuAlt {
         constexpr float c_RowHeight = 2.15f;
         constexpr float c_RowPitch = 2.55f;
         constexpr float c_HelpHeight = 2.f;
-        constexpr float c_WindowHeight = c_HeaderHeight + c_LaneHeight + c_TopPadding + c_TitleHeight + c_RowPitch * 4.f + 0.1f + c_HelpHeight;
+        constexpr float c_WindowHeight = c_HeaderHeight + c_LaneHeight + c_TopPadding + c_TitleHeight + c_RowPitch * 4.f + 0.4f + c_HelpHeight;
         constexpr float c_MasterWidth = 15.f;
         constexpr float c_SidePadding = 1.2f;
         constexpr float c_ColumnGap = 1.2f;
         constexpr float c_BottomMargin = 1.2f; // between the window and the edge of the screen
+        constexpr float c_SeeThrough = 0.5f; // of what the opacity setting leaves open: small text stays readable at its least
         constexpr float c_WindowRounding = 0.35f;
         constexpr float c_PopupRounding = 0.3f;
 
@@ -106,7 +107,11 @@ namespace MenuAlt {
             }
 
             template<typename T>
-            void Slider(Control p_Control, const char* p_Label, Menu::Ranged<T>& p_Value, const char* p_Format, const char* p_Help) {
+            void Slider(
+                Control p_Control, const char* p_Label, Menu::Ranged<T>& p_Value, const char* p_Format, const char* p_Help,
+                bool p_Greyed = false
+            ) {
+                const Painter::Greyed s_Greyed(m_Painter, p_Greyed);
                 Report(p_Control, m_Painter.Slider(NextRow(), p_Label, p_Value, p_Format, Anim(p_Control), p_Help));
             }
 
@@ -134,7 +139,7 @@ namespace MenuAlt {
             ImDrawList* s_List = ImGui::GetWindowDrawList();
             const ImVec2& s_Min = p_Window.m_Min;
             const ImVec2& s_Max = p_Window.m_Max;
-            const float s_Opacity = m_Model.m_Opacity.m_Value;
+            const float s_Opacity = 1.f - (1.f - m_Model.m_Opacity.m_Value) * c_SeeThrough;
             const float s_Rounding = ImGui::GetStyle().WindowRounding;
             const float s_LaneY = std::round(s_Min.y + m_Em * c_HeaderHeight);
             const float s_SheetY = std::round(s_LaneY + m_Em * m_State.m_LaneHeight);
@@ -246,14 +251,14 @@ namespace MenuAlt {
             ImGui::PushID("main");
 
             switch (m_Model.m_Tab) {
-                case Tab::Aimbot:
-                    ImGui::BeginDisabled(!m_Model.m_Aimbot && !m_Model.m_CanTickAimbot);
+                case Tab::Aimbot: {
+                    const Painter::Greyed s_Greyed(m_Painter, !m_Model.m_Aimbot && !m_Model.m_CanTickAimbot);
                     Report(Control::Aimbot, m_Painter.Master(
                         p_Area, "Aimbot", m_Model.m_Aimbot, "Hold right mouse to lock", Anim(Control::Aimbot),
                         "Hold right mouse to lock on. Changed settings apply from the next press."
                     ));
-                    ImGui::EndDisabled();
                     break;
+                }
                 case Tab::Esp:
                     Report(Control::Esp, m_Painter.Master(
                         p_Area, "ESP", m_Model.m_Esp, "F11 hides everything", Anim(Control::Esp), "A box around every NPC in range."
@@ -265,7 +270,7 @@ namespace MenuAlt {
                     ImGui::GetWindowDrawList()->AddRectFilled(
                         ImVec2(p_Area.m_Min.x, s_Middle - s_Gap), ImVec2(p_Area.m_Max.x, s_Middle), Paint(Shade::c_Lane)
                     );
-                    ImGui::BeginDisabled(!m_Model.m_CanTickSpin);
+                    const Painter::Greyed s_Greyed(m_Painter, !m_Model.m_CanTickSpin);
                     Report(Control::Spin, m_Painter.Master(
                         { p_Area.m_Min, ImVec2(p_Area.m_Max.x, s_Middle - s_Gap) }, "Spin", m_Model.m_Spin, "", Anim(Control::Spin),
                         "47's body turns in place, only on screen."
@@ -274,7 +279,6 @@ namespace MenuAlt {
                         { ImVec2(p_Area.m_Min.x, s_Middle), p_Area.m_Max }, "Look down", m_Model.m_LookDown, "", Anim(Control::LookDown),
                         "47's head bends to the floor, only on screen."
                     ));
-                    ImGui::EndDisabled();
                     break;
                 }
             }
@@ -316,7 +320,7 @@ namespace MenuAlt {
             const float s_Padding = m_Em * c_SidePadding;
             m_Painter.Text(ImVec2(p_Area.m_Min.x + s_Padding, p_Area.m_Min.y), p_Area.Height(), Paint(Shade::c_Ink), s_Help);
             m_Painter.Text(
-                ImVec2(p_Area.m_Max.x - s_Padding - m_Painter.TextWidth(c_Tip), p_Area.m_Min.y), p_Area.Height(), Paint(Shade::c_Ink, 0.78f), c_Tip
+                ImVec2(p_Area.m_Max.x - s_Padding - m_Painter.TextWidth(c_Tip), p_Area.m_Min.y), p_Area.Height(), Paint(Shade::c_Ink, 0.85f), c_Tip
             );
         }
 
@@ -377,22 +381,19 @@ namespace MenuAlt {
             Switch(
                 Control::AutoSwitch, "Auto switch target", m_Model.m_AutoSwitch, "Locks the next target when this one dies or is lost."
             );
-            ImGui::BeginDisabled(!m_Model.m_AutoSwitch);
             Slider(
                 Control::RetargetDelay, "Retarget delay", m_Model.m_RetargetDelay, "%.2f s",
-                "How long your mouse is free before the next lock."
+                "How long your mouse is free before the next lock.", !m_Model.m_AutoSwitch
             );
-            ImGui::EndDisabled();
 
             Column(16.5f, "Aim point");
             Switch(
                 Control::HeadBone, "Use head bone", m_Model.m_HeadBone, "Aims at the real head, also on seated and crouched NPCs."
             );
-            ImGui::BeginDisabled(!m_Model.m_HeadBone);
             Slider(
-                Control::BoneOffset, "Aim offset up", m_Model.m_BoneOffset, "%.2f m", "Raises the aim point above the head bone."
+                Control::BoneOffset, "Aim offset up", m_Model.m_BoneOffset, "%.2f m", "Raises the aim point above the head bone.",
+                !m_Model.m_HeadBone
             );
-            ImGui::EndDisabled();
             Slider(
                 Control::HeadHeight, "Head height", m_Model.m_HeadHeight, "%.2f m",
                 "Height above the feet. Used when the head bone is off or can't be read."
@@ -411,21 +412,22 @@ namespace MenuAlt {
                 Control::Recoil, "Recoil", m_Model.m_Recoil, "%d",
                 "0: no kick. 50: the game's own. 100: every gun kicks like a Desert Eagle."
             );
-            ImGui::BeginDisabled(*m_Model.m_RecoilModeProblem != '\0');
-            Report(Control::RecoilMode, m_Painter.Choice(
-                NextRow(), "While locked", { "Always hit", "Wait" },
-                {
-                    "Every shot goes to the head, also while the view is thrown up.",
-                    "A click fires once the aim is back on the head.",
-                },
-                m_Model.m_RecoilMode, Anim(Control::RecoilMode)
-            ));
-            ImGui::EndDisabled();
+            {
+                const Painter::Greyed s_Greyed(m_Painter, *m_Model.m_RecoilModeProblem != '\0');
+                Report(Control::RecoilMode, m_Painter.Choice(
+                    NextRow(), "While locked", { "Always hit", "Wait" },
+                    {
+                        "Every shot goes to the head, also while the view is thrown up.",
+                        "A click fires once the aim is back on the head.",
+                    },
+                    m_Model.m_RecoilMode, Anim(Control::RecoilMode)
+                ));
+            }
             Warnings({ { "Recoil", m_Model.m_RecoilProblem }, { "While locked", m_Model.m_RecoilModeProblem } });
         }
 
         void Frame::VisualsPage() {
-            ImGui::BeginDisabled(!m_Model.m_Esp);
+            const Painter::Greyed s_NoEsp(m_Painter, !m_Model.m_Esp);
             Column(17.5f, "Boxes");
             Slider(Control::EspDistance, "Max distance", m_Model.m_EspDistance, "%.0f m", "NPCs further away get no box, line or skeleton.");
             Switch(
@@ -436,25 +438,22 @@ namespace MenuAlt {
 
             Column(17.5f, "Skeleton");
             Switch(Control::Skeleton, "Skeleton ESP", m_Model.m_Skeleton, "The bones of every NPC in the skeleton's range.");
-            ImGui::BeginDisabled(!m_Model.m_Skeleton);
+            const Painter::Greyed s_NoSkeleton(m_Painter, !m_Model.m_Skeleton);
             Slider(
                 Control::SkeletonRange, "Range##skeleton", m_Model.m_SkeletonRange, "%.0f m", "Never further than Max distance."
             );
             Column(17.5f, "");
             Colour(Control::SkeletonColour, "Colour##skeleton", m_Model.m_SkeletonColour, true, "Click to change it.");
             Slider(Control::SkeletonThickness, "Thickness##skeleton", m_Model.m_SkeletonThickness, "%d px", "How thick the bones' lines are.");
-            ImGui::EndDisabled();
-            ImGui::EndDisabled();
         }
 
         void Frame::MiscPage() {
             Column(22.f, "Anti-aim");
-            ImGui::BeginDisabled(!m_Model.m_Spin);
-            Slider(Control::SpinSpeed, "Spin speed", m_Model.m_SpinSpeed, "%.0f deg/s", "How fast 47 turns.");
-            ImGui::EndDisabled();
-            ImGui::BeginDisabled(!m_Model.m_LookDown);
-            Slider(Control::LookDownAngle, "Look-down angle", m_Model.m_LookDownAngle, "%.0f deg", "How far 47's head bends.");
-            ImGui::EndDisabled();
+            Slider(Control::SpinSpeed, "Spin speed", m_Model.m_SpinSpeed, "%.0f deg/s", "How fast 47 turns.", !m_Model.m_Spin);
+            Slider(
+                Control::LookDownAngle, "Look-down angle", m_Model.m_LookDownAngle, "%.0f deg", "How far 47's head bends.",
+                !m_Model.m_LookDown
+            );
             Warnings({ { "Spin", m_Model.m_SpinNote }, { "Look down", m_Model.m_LookDownNote } });
 
             Column(28.f, "Appearance");
@@ -563,6 +562,7 @@ namespace MenuAlt {
         // A detached window is its own OS window without see-through corners.
         const float s_Rounding = p_State.m_Detached ? 0.f : s_Em * c_WindowRounding;
         ImGui::PushStyleVar(ImGuiStyleVar_Alpha, std::max(Ease(p_State.m_Open), c_MinAlpha));
+        ImGui::PushStyleVar(ImGuiStyleVar_DisabledAlpha, 1.f); // Painter::Greyed has its own colours
         ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, s_Rounding);
         ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, s_Em * c_PopupRounding);
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, s_Em * 0.18f);
@@ -570,7 +570,7 @@ namespace MenuAlt {
         ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, s_Em * 0.5f);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(s_Em * 0.5f, s_Em * 0.3f));
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(s_Em * 0.6f, s_Em * 0.6f)); // the colour picker
-        constexpr int c_StyleVarCount = 8;
+        constexpr int c_StyleVarCount = 9;
 
         const ImVec2 s_Size(
             std::round(std::min(s_Em * c_WindowWidth, s_Viewport->WorkSize.x)),

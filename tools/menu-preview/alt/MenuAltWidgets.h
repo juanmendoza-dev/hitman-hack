@@ -60,6 +60,28 @@ namespace MenuAlt {
         const float m_Step; // seconds since the last frame, limited
         const bool m_Still; // the user asked Windows for no animations
 
+        // Greys the controls drawn while it lives. Solid colours instead of ImGui's see-through ones, which made a label on a
+        // filled bar unreadable and let the game show through.
+        class Greyed {
+        public:
+            Greyed(Painter& p_Painter, bool p_Greyed) : m_Painter(p_Painter), m_Before(p_Painter.m_Greyed) {
+                m_Painter.m_Greyed |= p_Greyed;
+                ImGui::BeginDisabled(p_Greyed);
+            }
+
+            ~Greyed() {
+                ImGui::EndDisabled();
+                m_Painter.m_Greyed = m_Before;
+            }
+
+            Greyed(const Greyed&) = delete;
+            Greyed& operator=(const Greyed&) = delete;
+
+        private:
+            Painter& m_Painter;
+            const bool m_Before;
+        };
+
         // What the control under the mouse or the keyboard focus does. "" = none.
         const char* Help() const { return m_Help; }
 
@@ -115,6 +137,11 @@ namespace MenuAlt {
             const Area& p_Area, float p_Edge, const ImVec4& p_Left, const ImVec4& p_Right, const char* p_Label, const char* p_Value
         ) const;
 
+        // A bar's colour and its text's, paler while greyed.
+        ImVec4 Surface(const ImVec4& p_Colour) const { return m_Greyed ? Mix(p_Colour, Shade::c_Sheet, 0.62f) : p_Colour; }
+        ImVec4 OnSurface(const ImVec4& p_Colour) const { return m_Greyed ? Faded(Shade::c_Ink, 0.66f) : p_Colour; }
+
         const char* m_Help = "";
+        bool m_Greyed = false;
     };
 }

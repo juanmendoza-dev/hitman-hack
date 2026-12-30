@@ -189,6 +189,8 @@ namespace {
         // The whole screen, as the menu sits in the game.
         Shot s_Screen { "screen-aimbot", 1920, 1080, s_Tab(Tab::Aimbot, true) };
         s_Screen.m_WholeScreen = true;
+        Shot s_Picker { "input-picker", 2560, 1080, s_Tab(Tab::Misc, true), 60, ImVec2(35.f, 15.8f), true };
+        s_Picker.m_WholeScreen = true;
         Shot s_Still { "misc-still", 2560, 1080, s_Tab(Tab::Misc, true), 3 };
         s_Still.m_NoAnimations = true;
         Shot s_Bright { "bright-esp", 1920, 1080, s_Tab(Tab::Esp, true) };
@@ -238,13 +240,13 @@ namespace {
             { "input-hover-switch", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, ImVec2(5.f, 20.9f) },
             { "input-hover-slider", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, ImVec2(8.f, 18.4f) },
             { "input-typing", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, ImVec2(8.f, 18.4f), true, ImGuiMod_Ctrl },
-            { "input-picker", 2560, 1080, s_Tab(Tab::Misc, true), 60, ImVec2(35.f, 15.8f), true },
+            s_Picker,
             { "input-picker-esp", 2560, 1080, s_Tab(Tab::Esp, true), 60, ImVec2(25.f, 20.9f), true },
             { "input-focus-tab", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 1 },
             { "input-focus-main", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 4 },
             { "input-focus-slider", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 5 },
             { "input-focus-switch", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 7 },
-            { "input-focus-choice", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 18 },
+            { "input-focus-choice", 2560, 1080, s_Tab(Tab::Aimbot, true), 60, {}, false, ImGuiKey_None, 17 },
         };
     }
 

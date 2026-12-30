@@ -118,6 +118,9 @@ namespace MenuAlt {
 
         void Lane::Player() const {
             const ImVec2 s_Pos(m_ZeroX, m_FloorY);
+            m_List.AddLine(
+                ImVec2(s_Pos.x - 5.f * m_BodyScale, Up(1.45f)), ImVec2(s_Pos.x - 5.f * m_BodyScale, Up(1.60f)), Paint(c_Player), 112.f * m_BodyScale
+            );
             Shape(Shapes::c_SideBody, s_Pos, m_BodyScale, Paint(c_Player));
             Shape(Shapes::c_SideHead, s_Pos, m_BodyScale, Paint(c_Player));
         }
@@ -129,7 +132,7 @@ namespace MenuAlt {
             const char* c_Note = "Example crowd";
             m_Painter.Text(
                 ImVec2(m_Area.m_Max.x - m_Em - m_Painter.TextWidth(c_Note), m_FloorY), m_Area.m_Max.y - m_FloorY,
-                Paint(Shade::c_White, 0.62f), c_Note
+                Paint(Shade::c_White, 0.72f), c_Note
             );
         }
 
@@ -182,7 +185,7 @@ namespace MenuAlt {
                 });
 
                 if (s_Free) {
-                    m_Painter.Text(ImVec2(s_X, s_TextY), s_TextHeight, Paint(Shade::c_White, 0.62f), s_Text);
+                    m_Painter.Text(ImVec2(s_X, s_TextY), s_TextHeight, Paint(Shade::c_White, 0.72f), s_Text);
                 }
             }
         }
@@ -227,16 +230,20 @@ namespace MenuAlt {
                 }
 
                 const ImVec2 s_Aim(std::floor(X(s_Metres)) + 0.5f, std::floor(Up(s_AimHeight)) + 0.5f);
+                const float s_Radius = m_Em * 0.62f;
 
                 // The nearest one is who it turns to.
                 if (s_Metres == c_People[0] && s_On > 0.f) {
-                    m_List.AddLine(s_Eye, s_Aim, Paint(s_Colour, s_On * s_Reached), std::max(1.5f, m_Em * 0.13f));
+                    m_List.AddLine(
+                        s_Eye, ImVec2(s_Aim.x - s_Radius, s_Aim.y), Paint(s_Colour, s_On * s_Reached), std::max(1.5f, m_Em * 0.13f)
+                    );
                 }
 
-                const float s_Radius = m_Em * (0.4f + 0.1f * s_AimHover);
-                m_List.AddCircleFilled(s_Aim, s_Radius, Paint(Shade::c_Lane, s_Reached));
-                m_List.AddCircle(s_Aim, s_Radius, Paint(Mix(Shade::c_White, m_Painter.m_Theme.m_AccentOnDark, s_On), s_Reached), 0, std::max(1.5f, m_Em * 0.14f));
-                m_List.AddCircleFilled(s_Aim, std::max(1.f, m_Em * 0.09f), Paint(Shade::c_White, s_Reached));
+                // Around the head, so the head stays visible.
+                m_List.AddCircle(
+                    s_Aim, s_Radius, Paint(Mix(Shade::c_White, m_Painter.m_Theme.m_AccentOnDark, s_On), s_Reached), 0,
+                    std::max(1.5f, m_Em * (0.13f + 0.08f * s_AimHover))
+                );
             }
 
             Floor();
@@ -360,10 +367,16 @@ namespace MenuAlt {
             const ImVec4 s_Colour = Mix(Faded(Shade::c_White, 0.55f), m_Painter.m_Theme.m_AccentOnDark, s_On);
 
             m_List.PushClipRect(p_Area.m_Min, p_Area.m_Max, true);
-            // The suit goes over the neck, and a round joint keeps the two together at any angle.
+            // The neck is a straight piece between the collar and the skull, so it holds the two together at any angle.
             const ImVec2 s_Neck(0.f, -static_cast<float>(c_NeckHeight));
             Shape(Shapes::c_SideHead, s_Pos, s_Scale, Paint(c_Player), s_Bend, s_Neck);
-            m_List.AddCircleFilled(ImVec2(s_Pos.x + s_Neck.x * s_Scale, s_Pos.y + s_Neck.y * s_Scale), 62.f * s_Scale, Paint(c_Player));
+            constexpr float c_SkullBase = 95.f; // above the joint
+            const ImVec2 s_Collar(s_Pos.x - 8.f * s_Scale, s_Pos.y + (s_Neck.y + 40.f) * s_Scale);
+            const ImVec2 s_Skull(
+                s_Pos.x + (c_SkullBase * std::sin(s_Bend) - 8.f * std::cos(s_Bend)) * s_Scale,
+                s_Pos.y + (s_Neck.y - c_SkullBase * std::cos(s_Bend) - 8.f * std::sin(s_Bend)) * s_Scale
+            );
+            m_List.AddLine(s_Collar, s_Skull, Paint(c_Player), 112.f * s_Scale);
             Shape(Shapes::c_SideBody, s_Pos, s_Scale, Paint(Mix(c_BodyBoxed, c_BodyInRange, s_On)));
 
             // From the eyes, which move with the head.
@@ -373,7 +386,7 @@ namespace MenuAlt {
                 s_Pos.x + (c_EyeForward * std::cos(s_Bend) + c_EyeUp * std::sin(s_Bend)) * s_Scale,
                 s_Pos.y + (s_Neck.y + c_EyeForward * std::sin(s_Bend) - c_EyeUp * std::cos(s_Bend)) * s_Scale
             );
-            const float s_Reach = m_Em * 4.2f;
+            const float s_Reach = m_Em * 3.7f;
             const auto s_At = [&](float p_Down) {
                 return ImVec2(s_Eye.x + std::cos(p_Down) * s_Reach, s_Eye.y + std::sin(p_Down) * s_Reach);
             };

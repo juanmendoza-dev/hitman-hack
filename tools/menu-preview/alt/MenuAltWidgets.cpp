@@ -50,6 +50,11 @@ namespace MenuAlt {
             }
         }
 
+        // Something to press, not filled.
+        ImVec4 Raised(float p_Hover) {
+            return Mix(Shade::c_Sheet, Shade::c_White, 0.45f + 0.55f * p_Hover);
+        }
+
         ImVec4 Opaque(const float* p_Rgb) {
             return ImVec4(p_Rgb[0], p_Rgb[1], p_Rgb[2], 1.f);
         }
@@ -146,8 +151,8 @@ namespace MenuAlt {
             }
         };
         const float s_Edge = std::clamp(p_Edge, p_Area.m_Min.x, p_Area.m_Max.x);
-        s_Draw(p_Area.m_Min.x, s_Edge, p_Left);
-        s_Draw(s_Edge, p_Area.m_Max.x, p_Right);
+        s_Draw(p_Area.m_Min.x, s_Edge, OnSurface(p_Left));
+        s_Draw(s_Edge, p_Area.m_Max.x, OnSurface(p_Right));
     }
 
     // ---- What every control does ----
@@ -180,7 +185,7 @@ namespace MenuAlt {
 
     void Painter::Outline(const Area& p_Area, float p_Hover) const {
         ImGui::GetWindowDrawList()->AddRect(
-            p_Area.m_Min, p_Area.m_Max, Paint(Shade::c_Ink, 0.55f + 0.45f * p_Hover), m_Em * c_Rounding, 0,
+            p_Area.m_Min, p_Area.m_Max, Paint(Shade::c_Ink, m_Greyed ? 0.3f : 0.55f + 0.45f * p_Hover), m_Em * c_Rounding, 0,
             std::max(1.f, std::round(m_Em * 0.07f))
         );
     }
@@ -203,7 +208,7 @@ namespace MenuAlt {
         // Hovering moves the colour towards the text's opposite, so the text only gets easier to read.
         const ImVec4 s_Away = m_Theme.m_OnAccent.x > 0.5f ? ImVec4(0.f, 0.f, 0.f, 1.f) : Shade::c_White;
         const ImVec4 s_On = Mix(m_Theme.m_Accent, s_Away, 0.14f * p_Anim.m_Hover);
-        const ImVec4 s_Off = Mix(Shade::c_MasterOff, Shade::c_White, 0.07f * p_Anim.m_Hover);
+        const ImVec4 s_Off = m_Greyed ? Shade::c_Lane : Mix(Shade::c_MasterOff, Shade::c_White, 0.07f * p_Anim.m_Hover);
         s_List->AddRectFilled(p_Area.m_Min, p_Area.m_Max, Paint(s_Off));
         s_List->AddRectFilled(p_Area.m_Min, ImVec2(s_Edge, p_Area.m_Max.y), Paint(s_On));
 
@@ -241,7 +246,7 @@ namespace MenuAlt {
             s_List->PopClipRect();
         };
         s_Draw(p_Area.m_Min.x, s_Edge, m_Theme.m_OnAccent);
-        s_Draw(s_Edge, p_Area.m_Max.x, Shade::c_White);
+        s_Draw(s_Edge, p_Area.m_Max.x, Faded(Shade::c_White, m_Greyed ? 0.55f : 1.f));
         FocusRing(p_Area, p_Value ? m_Theme.m_OnAccent : Shade::c_White);
 
         return s_Pressed;
@@ -258,8 +263,10 @@ namespace MenuAlt {
 
         const float s_Edge = std::round(p_Area.m_Min.x + p_Area.Width() * Ease(p_Anim.m_On));
         const float s_Rounding = m_Em * c_Rounding;
-        ImGui::GetWindowDrawList()->AddRectFilled(p_Area.m_Min, p_Area.m_Max, Paint(Shade::c_White, 0.45f + 0.55f * p_Anim.m_Hover), s_Rounding);
-        FillTo(p_Area, s_Edge, Paint(Mix(Shade::c_Ink, Shade::c_White, 0.14f * p_Anim.m_Hover)), s_Rounding);
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            p_Area.m_Min, p_Area.m_Max, Paint(Surface(Raised(p_Anim.m_Hover))), s_Rounding
+        );
+        FillTo(p_Area, s_Edge, Paint(Surface(Mix(Shade::c_Ink, Shade::c_White, 0.14f * p_Anim.m_Hover))), s_Rounding);
         Outline(p_Area, p_Anim.m_Hover);
         BarText(p_Area, s_Edge, Shade::c_White, Shade::c_Ink, p_Label, p_Value ? "On" : "Off");
         FocusRing(p_Area, p_Value ? Shade::c_White : Shade::c_Ink);
@@ -333,7 +340,7 @@ namespace MenuAlt {
             return s_Changed;
         }
 
-        // Where SliderBehavior puts its grab, so the edge is under the mouse.
+        // Where SliderBehavior puts its grab, so the edge is under the mouse. Empty at the least, full at the most.
         const float s_Track = p_Area.Width() - c_ImGuiGrabPadding * 2.f;
         const float s_Left = p_Area.m_Min.x + c_ImGuiGrabPadding;
         const float s_Progress = static_cast<float>(p_Value.m_Value - s_Min) / static_cast<float>(s_Max - s_Min);
@@ -341,19 +348,26 @@ namespace MenuAlt {
         ImDrawList* s_List = ImGui::GetWindowDrawList();
         const float s_Rounding = m_Em * c_Rounding;
 
-        s_List->AddRectFilled(p_Area.m_Min, p_Area.m_Max, Paint(Mix(Shade::c_Track, Shade::c_White, 0.35f * p_Anim.m_Hover)), s_Rounding);
+        s_List->AddRectFilled(p_Area.m_Min, p_Area.m_Max, Paint(Surface(Mix(Shade::c_Track, Shade::c_White, 0.35f * p_Anim.m_Hover))), s_Rounding);
 
         const int s_Cells = std::is_same_v<T, int> ? static_cast<int>(s_Max - s_Min) + 1 : 0;
 
         if (s_Cells > 0 && s_Cells <= c_MaxCells) {
             s_Edge = s_Left + s_Track * static_cast<float>(p_Value.m_Value - s_Min + 1) / static_cast<float>(s_Cells);
         }
+        else if (s_Progress <= 0.f) {
+            s_Edge = p_Area.m_Min.x;
+        }
 
-        FillTo(p_Area, std::round(s_Edge), Paint(Mix(Shade::c_Fill, Shade::c_Ink, 0.25f * p_Anim.m_Hover)), s_Rounding);
+        if (s_Progress >= 1.f) {
+            s_Edge = p_Area.m_Max.x;
+        }
+
+        FillTo(p_Area, std::round(s_Edge), Paint(Surface(Mix(Shade::c_Fill, Shade::c_Ink, 0.25f * p_Anim.m_Hover))), s_Rounding);
 
         for (int i = 1; i < s_Cells && s_Cells <= c_MaxCells; ++i) {
             const float s_X = std::round(s_Left + s_Track * static_cast<float>(i) / static_cast<float>(s_Cells));
-            s_List->AddRectFilled(ImVec2(s_X, p_Area.m_Max.y - m_Em * 0.4f), ImVec2(s_X + 1.f, p_Area.m_Max.y), Paint(Shade::c_Ink, 0.7f));
+            s_List->AddRectFilled(ImVec2(s_X, p_Area.m_Max.y - m_Em * 0.4f), ImVec2(s_X + 1.f, p_Area.m_Max.y), Paint(Shade::c_Ink, m_Greyed ? 0.3f : 0.7f));
         }
 
         char s_Text[32];
@@ -415,8 +429,8 @@ namespace MenuAlt {
         const Area s_Chosen {
             ImVec2(std::round(s_X + s_Half * s_Position), p_Area.m_Min.y), ImVec2(std::round(s_X + s_Half * (s_Position + 1.f)), p_Area.m_Max.y)
         };
-        s_List->AddRectFilled(s_Both.m_Min, s_Both.m_Max, Paint(Shade::c_White, 0.45f + 0.55f * p_Anim.m_Hover), s_Rounding);
-        s_List->AddRectFilled(s_Chosen.m_Min, s_Chosen.m_Max, Paint(Shade::c_Ink), s_Rounding);
+        s_List->AddRectFilled(s_Both.m_Min, s_Both.m_Max, Paint(Surface(Raised(p_Anim.m_Hover))), s_Rounding);
+        s_List->AddRectFilled(s_Chosen.m_Min, s_Chosen.m_Max, Paint(Surface(Shade::c_Ink)), s_Rounding);
         Outline(s_Both, p_Anim.m_Hover);
 
         for (int i = 0; i < 2; ++i) {
@@ -424,7 +438,7 @@ namespace MenuAlt {
             const auto s_Draw = [&](float p_From, float p_To, const ImVec4& p_Colour) {
                 if (p_To > p_From) {
                     s_List->PushClipRect(ImVec2(p_From, p_Area.m_Min.y), ImVec2(p_To, p_Area.m_Max.y), true);
-                    Text(ImVec2(s_TextX, p_Area.m_Min.y), p_Area.Height(), Paint(p_Colour), p_Options[i]);
+                    Text(ImVec2(s_TextX, p_Area.m_Min.y), p_Area.Height(), Paint(OnSurface(p_Colour)), p_Options[i]);
                     s_List->PopClipRect();
                 }
             };
@@ -442,7 +456,7 @@ namespace MenuAlt {
             );
         }
 
-        Text(p_Area.m_Min, p_Area.Height(), Paint(Shade::c_Ink), p_Label);
+        Text(p_Area.m_Min, p_Area.Height(), Paint(OnSurface(Shade::c_Ink)), p_Label);
 
         return s_Changed;
     }
@@ -459,8 +473,8 @@ namespace MenuAlt {
         char s_Hex[16];
         const auto s_Byte = [](float p_Value) { return static_cast<int>(std::clamp(p_Value, 0.f, 1.f) * 255.f + 0.5f); };
         snprintf(s_Hex, sizeof(s_Hex), "#%02X%02X%02X", s_Byte(p_Rgba[0]), s_Byte(p_Rgba[1]), s_Byte(p_Rgba[2]));
-        ImGui::GetWindowDrawList()->AddRectFilled(p_Area.m_Min, p_Area.m_Max, Paint(Shade::c_Track), s_Rounding);
-        FillTo(p_Area, s_Edge, Paint(Opaque(p_Rgba)), s_Rounding);
+        ImGui::GetWindowDrawList()->AddRectFilled(p_Area.m_Min, p_Area.m_Max, Paint(Surface(Shade::c_Track)), s_Rounding);
+        FillTo(p_Area, s_Edge, Paint(Surface(Opaque(p_Rgba))), s_Rounding);
         Outline(p_Area, p_Anim.m_Hover);
         BarText(p_Area, s_Edge, ReadableOn(p_Rgba), Shade::c_Ink, p_Label, s_Hex);
         FocusRing(p_Area, ReadableOn(p_Rgba));
@@ -499,8 +513,7 @@ namespace MenuAlt {
         Animate(p_Anim, ImGui::IsItemActive() ? 1.f : 0.f, ImGui::IsItemHovered());
 
         ImGui::GetWindowDrawList()->AddRectFilled(
-            p_Area.m_Min, p_Area.m_Max, Paint(Mix(Shade::c_White, Shade::c_Track, p_Anim.m_On), 0.45f + 0.55f * p_Anim.m_Hover),
-            m_Em * c_Rounding
+            p_Area.m_Min, p_Area.m_Max, Paint(Mix(Raised(p_Anim.m_Hover), Shade::c_Track, p_Anim.m_On)), m_Em * c_Rounding
         );
         Outline(p_Area, p_Anim.m_Hover);
         Text(

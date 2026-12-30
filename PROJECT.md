@@ -349,3 +349,5 @@ clone on the PC. No license file yet.
 102. 2026-12-29: chams in the menu installed on the user's word. `AimAssist.dll` `0D40BF82...6013`, `GlowProbe.dll` moved to `Retail\mods-disabled`, `[glowprobe]` out of `mods.ini`. Backups `.bak-chamsmenu` of the DLL, `aimassist.ini` and `mods.ini`. Rollback in `docs/reviews/chams-menu-impl.md`. Not run in the game yet.
 
 103. 2026-12-29: user tested the chams in the menu: they work perfectly. Next feature: Active track (tracers coloured by whether the head is open; Off / Aimed / Everyone). Spec `docs/specs/active-track.md`. Agent 2 needed (new game ray call in AimAssist).
+
+104. 2026-12-29: used handoff prompts deleted again on the user's word. Kept: `agent-0.md` and `agent-1-active-track.md` (not run yet). Older entries that name a prompt: it is in git history.

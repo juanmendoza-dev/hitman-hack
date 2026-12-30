@@ -1,6 +1,6 @@
 # Chams in the menu: implementation notes
 
-2026-12-29. Task: `docs/handoff-prompts/agent-1-chams-menu.md`. For Agent 2: `git diff bd44d64..chams-menu-work -M -- Mods tools`.
+2026-12-29. Task: `docs/handoff-prompts/agent-1-chams-menu.md`. For Agent 2: `git diff -M bd44d64..a4bb55b -- Mods tools`.
 **Built and tested off the game. Not installed, never run in the game. Agent 2 should review it before install.**
 
 ## Summary
@@ -10,15 +10,15 @@
 - Off at every start. The two colours are saved.
 - The split is drawn as before: same hook, same three drawings, same checks before hooking.
 - **Found on the way and fixed:** reloading AimAssist in the mod menu used the deleted plugin object. That bug is in the installed build too, see "Unload and reload".
-- **Open: the SDK's mod list.** See the next part.
+- One change in the SDK clone, see the next part.
 
-## Needs an OK: one line in the SDK clone
+## The SDK's mod list
 
-`CMakeLists.txt` in the SDK clone lists `GlowProbe`. With its folder gone, `build-aim.bat` stops while configuring. The task says to ask before an SDK change, so **the clone is untouched and this branch isn't landed.**
+`CMakeLists.txt` in the SDK clone listed `GlowProbe`, so `build-aim.bat` stopped once the folder was gone. The task says to ask before an SDK change. The user said yes on 2026-12-29.
 
-What I'd change: skip `GlowProbe` when its folder isn't there. The worktree `hitman hacks-ui-alt` still has the folder and builds with the same clone, so removing the name would drop the mod there. Then commit it in the clone, never push it, and make `sdk/aimassist.patch` new.
-
-Until then the build was checked with a scratch folder: this branch's `Mods`, plus the old `Mods/GlowProbe` only so that the list is satisfied.
+- It now takes `GlowProbe` out of the list when `Mods/GlowProbe` isn't there. The worktree `hitman hacks-ui-alt` still has the folder and builds it as before.
+- Committed in the clone as `fbfbcd96`, not pushed. `sdk/aimassist.patch` is new. `ZHMModSDK.dll` is unchanged.
+- Built both ways, with and without the folder: BUILD OK.
 
 ## How the switch works
 
@@ -89,7 +89,7 @@ Why nothing is put back on unload: that isn't the game's thread, and the level m
 
 ## Tests
 
-- **Build:** BUILD OK with the real SDK, from the scratch folder. Only the two known warnings (Rust `binrw`, `/Ob1` with `/Ob2`).
+- **`build-aim.bat`:** BUILD OK. Only the two known warnings (Rust `binrw`, `/Ob1` with `/Ob2`).
 - **Lab:** 53 of 53 passed at `60836df`, the source of the DLL below.
 - **`glow`,** 212 checks, 155 before, none dropped: `AimAssist.dll` on the game's own exe code in a made-up level. Run once more on the very DLL below. New: the real menu's switch and picker, the pause, loading, a hook that fails, live colours, reload.
 - **`mod-menu`,** 66 checks, 54 before: switch and colours, the ini on release, bad ini values.
@@ -123,7 +123,7 @@ Why nothing is put back on unload: that isn't the game's thread, and the level m
 | Allocations per frame | none. Saving allocates, on release only. The log may, every 2 seconds while on |
 | Threads | menu (drawing thread) to game thread: atomics, and one lock held for a copy of 8 numbers. No game call under it. A cleared level pauses the drawing from any thread |
 | Online features | none |
-| Files | `Mods/AimAssist/Src/*`, `Mods/GlowProbe` (gone), `tools/{glow,lab,menu-preview,perf}/*`, `docs/specs/chams.md`, this file, `PROJECT.md` |
+| Files | `Mods/AimAssist/Src/*`, `Mods/GlowProbe` (gone), `tools/{glow,lab,menu-preview,perf}/*`, `docs/specs/chams.md`, `sdk/aimassist.patch`, this file, `PROJECT.md`. In the SDK clone `CMakeLists.txt` |
 
 **For Agent 2, look here first:** `ChamsSwitch::OnPlayUpdate`, `OnClearScene` and the end of `PutOn` (order of the flags), `GlowLooks::Recolor`, and the first lines of `~AimAssist`.
 
@@ -131,7 +131,7 @@ Why nothing is put back on unload: that isn't the game's thread, and the level m
 
 New DLL: `C:\Users\superCookie\projects\hitman-aim\menu-builds\0d40bf82\AimAssist.dll`
 SHA-256: `0D40BF82915DC010C2AC1AC7295D2CD51712E10A05C98C7050276BDEA0406013`
-Source: `Mods` at `60836df`. Keep the installed `ZHMModSDK.dll`.
+Source: `Mods` at `60836df`, built before the SDK's mod list was changed, with the old `Mods/GlowProbe` beside it for that list. Keep the installed `ZHMModSDK.dll`.
 
 Game closed, all in one PowerShell window.
 

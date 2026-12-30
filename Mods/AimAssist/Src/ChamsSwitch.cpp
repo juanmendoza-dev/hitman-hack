@@ -19,7 +19,7 @@ namespace {
     // The second one is for keyboards without a number pad. Neither the game's key list, the SDK nor our other mods have them.
     constexpr std::array<int, 2> c_Keys { VK_ADD, VK_F2 };
 
-    static_assert(GlowLooks::c_FadeNear >= Chams::c_Range);
+    static_assert(GlowLooks::c_FadeNear >= Chams::c_MaxRange);
 
     constexpr int c_SettleUpdates = 15; // in a row with the scene playing, after it was cleared
     constexpr std::chrono::seconds c_MessageTime(4);
@@ -241,7 +241,7 @@ void ChamsSwitch::OnPlayUpdate(const SGameUpdateEvent&) {
 
     if (m_IsOn || m_Chams.HasMarks()) {
         m_Npcs.Read();
-        m_Chams.Update(m_Npcs, m_IsOn, s_Now);
+        m_Chams.Update(m_Npcs, m_IsOn, m_Range, s_Now);
         m_Npcs.Clear();
 
         if (!m_IsOn && !m_Chams.HasMarks()) {
@@ -366,8 +366,8 @@ void ChamsSwitch::LogState() const {
     const SplitDraw::Counts s = SplitDraw::GetCounts();
     const SplitDraw::DepthFacts d = SplitDraw::GetDepthFacts();
 
-    Logger::Info("[Chams] NPCs: {} in range, {} marked, {} refused, {} up in the renderer, {} put away with ours. {}", c.m_InRange, c.m_Marked,
-        c.m_Refused, c.m_Drawn, c.m_Away, OrOk(FindWarning()));
+    Logger::Info("[Chams] range {:.0f} m, NPCs: {} in range, {} marked, {} refused, {} up in the renderer, {} put away with ours. {}",
+        m_Range.load(), c.m_InRange, c.m_Marked, c.m_Refused, c.m_Drawn, c.m_Away, OrOk(FindWarning()));
     Logger::Info("[Chams] drawing: {} NPCs in view, {} split, {} shapes ({} loose) in {} drawings, at most {:.2f} ms", s.m_Bodies, s.m_Drawn, s.m_Shapes,
         s.m_Loose, s.m_Drawings, s.m_WorstTime);
     Logger::Info("[Chams] picture {} x {}, depth {} x {} before upscaling, upscaler {} ({}), shifted up to {:.2f} x {:.2f} pixels", d.m_Size[0],

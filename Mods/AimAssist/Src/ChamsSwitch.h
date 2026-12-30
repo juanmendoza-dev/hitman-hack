@@ -51,6 +51,9 @@ public:
         m_HasNewColors = true;
     }
 
+    // Any thread. In metres from the camera, from Chams::c_MinRange to c_MaxRange. The next update goes by it.
+    void SetRange(float p_Range) { m_Range = p_Range; }
+
     struct MenuState {
         bool m_CanTick = false;
         bool m_IsTicked = false;
@@ -116,6 +119,7 @@ private:
     std::atomic<int> m_SettleUpdates { 0 }; // left until the level is touched
     std::atomic<bool> m_IsSignOn { false };
     std::atomic<bool> m_HasNewColors { false };
+    std::atomic<float> m_Range { Chams::c_DefaultRange };
 
     std::mutex m_ColorsMutex; // held for a copy only
     Colors m_Colors;

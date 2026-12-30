@@ -982,6 +982,162 @@ namespace {
         Off();
     }
 
+    void SetRange(float p_Range) { g_Mod->m_Chams.SetRange(p_Range); }
+
+    // The game's two calls tell the renderer each time, and an NPC gets one at most in an update.
+    size_t CountCalls(int p_Updates) {
+        size_t s_Calls = 0;
+        for (; p_Updates > 0; --p_Updates) {
+            ForgetMarks();
+            Frame();
+            s_Calls += std::count_if(g_Models.begin(), g_Models.end(), [](const Model& m) { return IsMarkedChanged(m.Index()); });
+        }
+        return s_Calls;
+    }
+    size_t CountLogged(const char* p_Text) {
+        return std::count_if(g_Log.begin(), g_Log.end(), [&](const std::string& s) { return s.find(p_Text) != std::string::npos; });
+    }
+
+    // Four NPCs at 8 to 14 m, twenty at 15 m, and here 25 more: 18.5, 21.5, 24.5 and so on to 90.5 m.
+    void TestRangeSetting() {
+        const size_t s_First = g_Models.size() - 25;
+        for (int i = 0; i < 25; ++i) Place(s_First + i, 3.f * i, 18.5f + 3.f * i);
+        const auto s_Before = CopyModels();
+        SetRange(20.f);
+        Expect(CountCalls(30) == 0 && AreModelsBack(s_Before), "a range set while chams are off touches nothing");
+        SetRange(100.f);
+        On();
+        Expect(CountOn() == 49, "at 100 m all 49 are marked, as without the setting");
+
+        const auto s_All = CopyModels();
+        SetRange(20.f);
+        Expect(CopyModels() == s_All, "a shorter range writes nothing itself, that isn't the game's thread");
+        Expect(CountCalls(1) == 22 && CountOn() == 27, "the next update takes it off those out of range, with one call for each");
+        Expect(IsMarked(s_First) && IsMarked(s_First + 2) && !g_Models[s_First + 3].IsOn(), "with 5 m of slack: at 24.5 m it stays, at 27.5 m it goes");
+        DrawPicture();
+        Expect(CountSplit() == 27 && IsBare(s_First + 3) && IsBare(s_First + 24), "only the near ones are drawn, the others look as the game wants");
+        g_Ticks += g_TicksPerSecond * 3;
+        g_Log.clear();
+        Run(1);
+        Expect(IsLogged("range 20 m, NPCs: 27 in range, 27 marked, 0 refused"), "the log has the range");
+        size_t s_Calls = 0;
+        for (int i = 0; i < 60; ++i) { SetRange(20.f); s_Calls += CountCalls(1); }
+        Expect(s_Calls == 0, "a slider that is held still makes no call");
+        SetRange(50.f);
+        Expect(CountCalls(1) == 8 && CountOn() == 35, "a longer range marks the others in the next update, without a wait");
+
+        SetRange(20.f);
+        Place(0, 0.f, 24.f);
+        Run(5);
+        Expect(IsMarked(0), "an NPC that walks out keeps it to 25 m");
+        Place(0, 0.f, 26.f);
+        Run(5);
+        Expect(!g_Models[0].IsOn() && g_Models[0].Type() == 5, "and loses it after that");
+        Place(0, 0.f, 21.f);
+        Run(5);
+        Expect(!g_Models[0].IsOn(), "it comes back inside the range only");
+        Place(0, 0.f, 8.f);
+        SetRange(100.f);
+        Run(1);
+
+        // From one end to the other and back, 1 m in each update.
+        size_t s_Down = 0, s_Up = 0;
+        g_Log.clear();
+        for (int m = 99; m >= 5; --m) { SetRange(static_cast<float>(m)); s_Down += CountCalls(1); }
+        Expect(s_Down == 48 && CountOn() == 1 && IsMarked(0), "dragged down to 5 m: one call for each NPC on the way");
+        for (int m = 6; m <= 100; ++m) { SetRange(static_cast<float>(m)); s_Up += CountCalls(1); }
+        Expect(s_Up == 48 && CountOn() == 49, "and back up: one again");
+        Expect(CountLogged("left alone") == 0 && CountLogged("[Chams]") <= 4 * 2, "the log only gets its lines of every 2 seconds");
+
+        // An NPC that we can't mark, while the slider goes back and forth over it.
+        g_Models[s_First].GameSets(28);
+        g_Log.clear();
+        for (int i = 0; i < 100; ++i) { SetRange(i % 2 ? 100.f : 10.f); Run(1); }
+        Expect(CountLogged("left alone") == 1, "an NPC with the game's own type is in the log once, not at every pass");
+        Expect(g_Models[s_First].Type() == 28, "and keeps the game's type");
+        g_Models[s_First].GameClears();
+        Run(3);
+        Expect(IsMarked(s_First), "it is marked when the game is done with it");
+        g_Models[s_First].GameSets(28);
+        Wait(1.5);
+        Expect(CountLogged("left alone") == 2, "a new reason is in the log again");
+        g_Models[s_First].GameClears();
+        Wait(1.5);
+
+        // Put away by the game while it is marked, and the range gets shorter meanwhile.
+        auto& s_Active = Globals::ActorManager->m_activatedActors;
+        std::swap(s_Active.data()[s_First + 24], s_Active.data()[s_Active.m_nSize - 1]);
+        --s_Active.m_nSize;
+        SetRange(20.f);
+        Run(5);
+        const bool s_IsLeft = g_Models[s_First + 24].IsOn();
+        ++s_Active.m_nSize;
+        std::swap(s_Active.data()[s_First + 24], s_Active.data()[s_Active.m_nSize - 1]);
+        Run(1);
+        Expect(s_IsLeft && !g_Models[s_First + 24].IsOn(), "an NPC that comes back out of range loses its mark at once");
+
+        Off();
+        Expect(CountOn() == 0 && AreModelsBack(s_Before), "off: every NPC as before");
+        On();
+        Expect(CountOn() == 25, "on again: the range is still 20 m");
+        Off();
+        SetRange(100.f);
+        for (int i = 0; i < 25; ++i) Place(s_First + i, 180.f, 300.f);
+    }
+
+    // Nobody or one NPC in range is no reason for a warning.
+    void TestFewInRange() {
+        const auto s_IsQuiet = [] {
+            Run(2);
+            return !Shows("Chams:");
+        };
+        Place(0, 0.f, 12.f);
+        SetRange(5.f);
+        On();
+        Expect(CountOn() == 0 && Shows("Chams on") && !Shows("Chams:"), "switched on with nobody in range: on, without a warning");
+        DrawPicture();
+        Expect(g_Drawings.size() == 1 && AreOwnDrawn() && s_IsQuiet(), "the drawing is the game's alone, and still no warning");
+        g_Near.clear();
+        PutList(0xC0, g_Near);
+        CallDraw();
+        Expect(g_Drawings.size() == 1 && s_IsQuiet(), "nor when nothing at all glows");
+        At<uint64_t>(g_Lists.data(), 0xD0) = 1ull << 62;
+        CallDraw();
+        Expect(g_Drawings.size() == 1 && s_IsQuiet(), "nor with the empty list in its other form");
+
+        Place(0, 0.f, 4.f);
+        Run(1);
+        DrawPicture();
+        Expect(CountOn() == 1 && CountSplit() == 1 && IsSplit(0) && g_Drawings.size() == 3 && s_IsQuiet(), "one NPC in range: it alone is split, without a warning");
+        At<Shape>(g_Lists.data(), 0xC0) = { 3, static_cast<int32_t>(g_Models[0].Index()), 4 };
+        At<uint64_t>(g_Lists.data(), 0xD0) = 1ull << 62 | 1;
+        CallDraw();
+        Expect(g_Drawings.size() == 3 && g_Drawings[1].m_Near.size() == 1 && g_Drawings[1].m_Marks == 1 && AreNodesBack() && s_IsQuiet(), "also when it is all there is in the list");
+
+        // A warning of the crowd doesn't outlive the crowd.
+        SetRange(100.f);
+        Run(1);
+        PutPicture();
+        g_Near.assign(4000, { 0, static_cast<int32_t>(g_Models[1].Index()), 0 });
+        PutList(0xC0, g_Near);
+        g_Far.assign(200, { 0, static_cast<int32_t>(g_Models[1].Index()), 0 });
+        PutList(0xD8, g_Far);
+        g_IsWithoutMarks = true;
+        CallDraw();
+        g_IsWithoutMarks = false;
+        g_Far.clear();
+        Run(1);
+        const bool s_HasWarned = Shows("Chams: too many shapes");
+        SetRange(5.f);
+        Run(1);
+        DrawPicture();
+        Expect(s_HasWarned && s_IsQuiet(), "too many shapes at 100 m: a shorter range takes the warning away");
+        Off();
+        SetRange(100.f);
+        Place(0, 0.f, 8.f);
+        Expect(CountOn() == 0, "off");
+    }
+
     void TestLeavesAlone() {
         LookAt(0.f);
         const Model& m = g_Models[0];
@@ -1629,6 +1785,8 @@ extern "C" __declspec(dllexport) int RunGlow(int argc, char** argv) {
     TestLog();
     TestCrowd();
     TestRange();
+    TestRangeSetting();
+    TestFewInRange();
     TestLeavesAlone();
     TestStaysOn();
     TestModelGone();

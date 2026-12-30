@@ -351,3 +351,5 @@ clone on the PC. No license file yet.
 103. 2026-12-29: user tested the chams in the menu: they work perfectly. Next feature: Active track (tracers coloured by whether the head is open; Off / Aimed / Everyone). Spec `docs/specs/active-track.md`. Agent 2 needed (new game ray call in AimAssist).
 
 104. 2026-12-29: used handoff prompts deleted again on the user's word. Kept: `agent-0.md` and `agent-1-active-track.md` (not run yet). Older entries that name a prompt: it is in git history.
+
+105. 2026-12-29: Active track built (notes `docs/reviews/active-track-impl.md`). Open = one game ray to the head on layer 13 (`ACTOR_VISIBILITY`), plus our own check for other NPCs' bodies, because that ray passes people. The recorder's `RayCaster` is compiled into both mods. No SDK change, no hook, no write to the game. Everyone costs about 0.2 ms a frame with 101 NPCs. Lab 58 of 58. Build `5ce2e257` in `projects\hitman-aim\menu-builds`, not installed, never run in the game. Unproven: glass, fences, the black planter. Next: Agent 2 reviews, then install on the user's word.

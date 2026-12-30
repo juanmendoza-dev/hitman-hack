@@ -13,7 +13,7 @@ namespace Perf {
 
         constexpr std::array<const char*, static_cast<size_t>(Step::Count)> c_StepNames {
             "game frame, total", "- look input", "- nudge test", "- keys", "- aimbot", "- actor type check",
-            "- actor pass (ESP)", "- ESP frame copy", "- skeleton reads", "spin, frame step", "3D drawing, total",
+            "- actor pass (ESP)", "- active track", "- ESP frame copy", "- skeleton reads", "spin, frame step", "3D drawing, total",
             "- boxes and tracers", "- skeletons", "- markers", "menu window", "spin, 47's pose",
         };
 

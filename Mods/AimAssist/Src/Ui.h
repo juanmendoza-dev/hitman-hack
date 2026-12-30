@@ -5,6 +5,7 @@
 #include "ChamsSwitch.h"
 #include "Menu.h"
 #include "Recoil.h"
+#include "SightTracker.h"
 #include "Spin.h"
 
 // The one AimAssist window (spec docs/specs/menu-redesign.md): what the mod keeps for the menu. Render thread only.
@@ -46,6 +47,7 @@ struct UiState {
     float m_SpinSpeed = Spin::c_DefaultSpeed; // section "spin"
     float m_LookDownAngle = Spin::c_DefaultLookDown; // section "spin"
     bool m_Tracers = false; // section "esp"
+    ActiveTrack m_ActiveTrack = ActiveTrack::Off; // section "esp"
     int m_Recoil = Recoil::c_NormalSlider; // section "recoil"
     Recoil::Mode m_RecoilMode = Recoil::Mode::AlwaysHit; // section "recoil"
     ChamsSwitch::Colors m_ChamsColors; // section "chams"

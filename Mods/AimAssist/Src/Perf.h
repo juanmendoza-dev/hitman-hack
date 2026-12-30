@@ -20,6 +20,7 @@ namespace Perf {
         Aimbot,
         TypeCheck,
         CollectActors,
+        Sights,
         EspFrame,
         Skeleton,
         SpinFrame,

@@ -15,6 +15,11 @@
 #include <functional>
 #include <map>
 
+#include <Glacier/ZModule.h>
+#include <Glacier/ZScene.h>
+
+#include "../recorder/fake_rays.h"
+
 namespace {
     int g_Failed = 0;
 
@@ -183,6 +188,7 @@ namespace {
         Npc& s_Npc = *new Npc;
         s_Npc.Build(p_Posture, 200.f);
         MakeEntity(s_Npc, g_EntityType);
+        reinterpret_cast<ZActor*>(s_Npc.m_Mem)->m_nActorRuntimeId = static_cast<int>(g_People.size()); // as in the game, used again in the next level
         *reinterpret_cast<void**>(static_cast<IActor*>(reinterpret_cast<ZActor*>(s_Npc.m_Mem))) = s_Table.data();
         MoveTo(s_Npc, p_Foot);
         auto& s_Active = Globals::ActorManager->m_activatedActors;
@@ -297,14 +303,15 @@ namespace {
 
     // ---- What is drawn ----
 
-    struct Line { SVector3 a, b; };
+    using Color = std::array<float, 4>;
+    struct Line { SVector3 a, b; Color m_Color {}; };
 
     std::vector<Line> Lines() {
         std::vector<Line> s_Out;
         for (size_t i = 0; i + 1 < g_LineCount; i += 2) {
             const float* a = g_Lines[i].m_Values;
             const float* b = g_Lines[i + 1].m_Values;
-            s_Out.push_back({ { a[0], a[1], a[2] }, { b[0], b[1], b[2] } });
+            s_Out.push_back({ { a[0], a[1], a[2] }, { b[0], b[1], b[2] }, { a[3], a[4], a[5], a[6] } });
         }
         return s_Out;
     }
@@ -697,6 +704,271 @@ namespace {
         Expect(Lines().empty(), "dead: no line");
     }
 
+    // ---- Active track ----
+
+    std::vector<Solid> SolidPeople() {
+        std::vector<Solid> s_Solids;
+        for (const Npc* s_Npc : g_People) {
+            const SVector3 f = s_Npc->m_World.Trans;
+            s_Solids.push_back({ { f.x - 0.3f, f.y - 0.3f, f.z }, { f.x + 0.3f, f.y + 0.3f, f.z + 1.9f }, 13, 0 });
+        }
+        return s_Solids;
+    }
+
+    constexpr uint32_t c_Wall = 1, c_Glass = 7; // STATIC, STATIC_TRANSPARENT
+
+    // A post on the view line to someone's head, 60 % of the way there.
+    Solid Between(const Npc& p_Npc, uint32_t p_Collidable) {
+        const SVector3 f = p_Npc.m_World.Trans, c = c_CameraPosition;
+        const float x = c.x + (f.x - c.x) * 0.6f, y = c.y + (f.y - c.y) * 0.6f;
+        return { { x - 0.1f, y - 0.1f, 0.f }, { x + 0.1f, y + 0.1f, 3.f }, p_Collidable, 0 };
+    }
+
+    // The box colour is like neither of the chams' two. Their opacity is for the glow, so the lines must not take it.
+    constexpr Color c_BoxColor { 1.f, 1.f, 1.f, 0.8f }, c_SeenColor { 0.f, 1.f, 0.f, 0.8f }, c_HiddenColor { 1.f, 0.f, 0.f, 0.8f };
+
+    const char* NameOf(const Color& p_Color) {
+        return p_Color == c_BoxColor ? "box" : p_Color == c_SeenColor ? "seen" : p_Color == c_HiddenColor ? "hidden" : "another";
+    }
+
+    ZEntitySceneContext* g_Scene = nullptr;
+
+    // ESP, tracers and active track on, in a level that has been playing for a while.
+    void StartTracking(ActiveTrack p_Track) {
+        MakeCollision();
+        g_Scene = static_cast<ZEntitySceneContext*>(std::calloc(1, sizeof(ZEntitySceneContext)));
+        g_Scene->m_LoadingStage = ESceneLoadingStage::eLoading_ScenePlaying;
+        Globals::Hitman5Module = static_cast<ZHitman5Module*>(std::calloc(1, sizeof(ZHitman5Module)));
+        Globals::Hitman5Module->m_pEntitySceneContext = g_Scene;
+        std::copy(c_BoxColor.begin(), c_BoxColor.end(), g_Mod->m_EspColor);
+        g_Mod->m_Ui.m_ChamsColors = { { 0.f, 1.f, 0.f, 0.1f }, { 1.f, 0.f, 0.f, 0.2f } };
+        g_Mod->m_EspEnabled = true;
+        g_Mod->m_Ui.m_Tracers = true;
+        g_Mod->m_Ui.m_ActiveTrack = p_Track;
+        Run(0.5f);
+    }
+
+    // The lines from the bottom middle of the screen to someone's feet.
+    std::vector<Line> TracersTo(const Npc& p_Npc) {
+        const auto Near = [](const SVector2& a, const SVector2& b) { return std::hypot(a.x - b.x, a.y - b.y) < 4.f; };
+        std::vector<Line> s_Lines = Lines();
+        std::erase_if(s_Lines, [&](const Line& l) {
+            return !Near(Pixel(l.a), { g_Width / 2.f, c_Height * 0.9975f }) || !Near(Pixel(l.b), Pixel(p_Npc.m_World.Trans));
+        });
+        return s_Lines;
+    }
+
+    bool HasLine(const Npc& p_Npc, const Color& p_Color, size_t p_Count = 1) {
+        const auto s_Lines = TracersTo(p_Npc);
+        return s_Lines.size() == p_Count && std::all_of(s_Lines.begin(), s_Lines.end(), [&](const Line& l) { return l.m_Color == p_Color; });
+    }
+
+    void ExpectLine(const Npc& p_Npc, const Color& p_Color, const char* p_What, size_t p_Count = 1) {
+        const auto s_Lines = TracersTo(p_Npc);
+        Expect(HasLine(p_Npc, p_Color, p_Count), "%s: %s colour (%zu lines, %s)", p_What, NameOf(p_Color), s_Lines.size(),
+            s_Lines.empty() ? "none" : NameOf(s_Lines[0].m_Color));
+    }
+
+    void TrackAimed() {
+        Npc& s_Npc = Add(Spot(9.f, 12.f));
+        Npc& s_Other = Add(Spot(-14.f, 14.f));
+        StartTracking(ActiveTrack::Aimed);
+        ExpectLine(s_Npc, c_BoxColor, "nobody locked");
+        Expect(g_Rays == 0, "and no ray is cast");
+        LockOn(s_Npc);
+        ExpectLine(s_Npc, c_SeenColor, "locked, in the open");
+        ExpectLine(s_Other, c_BoxColor, "somebody else in the open");
+
+        const auto With = [&](const Solid& p_Solid) { g_Solids = { p_Solid }; Frame(); };
+        With(Between(s_Npc, c_Wall));
+        ExpectLine(s_Npc, c_HiddenColor, "behind a wall, one frame later");
+        With(Between(s_Npc, c_Glass));
+        ExpectLine(s_Npc, c_SeenColor, "behind glass");
+        Solid s_Low = Between(s_Npc, c_Wall);
+        s_Low.m_High.z = 1.4f;
+        With(s_Low);
+        ExpectLine(s_Npc, c_SeenColor, "only the body is covered");
+        g_Solids.clear();
+
+        const auto Put = [&](Npc& p_Who, float p_Side, float p_Distance) { MoveTo(p_Who, Spot(p_Side, p_Distance)); Frame(); };
+        Put(s_Other, 9.f, 6.f);
+        ExpectLine(s_Npc, c_HiddenColor, "somebody stands in the way");
+        Put(s_Other, 14.f, 6.f);
+        ExpectLine(s_Npc, c_SeenColor, "he is half a metre beside the line");
+        Put(s_Other, 9.f, 12.4f);
+        ExpectLine(s_Npc, c_SeenColor, "he is right behind");
+        Put(s_Other, -14.f, 14.f);
+        Npc& s_Seated = Add(Spot(9.f, 6.f), Posture::Seated);
+        Frame();
+        ExpectLine(s_Npc, c_SeenColor, "somebody sits in front");
+        BreakBones(s_Seated, true);
+        Frame();
+        ExpectLine(s_Npc, c_HiddenColor, "whose height can't be read: no guess");
+        MoveTo(s_Seated, Spot(-20.f, 14.f));
+
+        BreakBones(s_Npc, true);
+        Frame();
+        ExpectLine(s_Npc, c_BoxColor, "the head can't be read");
+        BreakBones(s_Npc, false);
+        Frame();
+        ExpectLine(s_Npc, c_SeenColor, "it can again");
+
+        MoveTo(s_Seated, Spot(180.f, 20.f));
+        MoveTo(s_Other, Spot(-4.f, 14.f)); // the next target is looked for in 15 degrees around the crosshair
+        g_Solids = { Between(s_Other, c_Wall) };
+        Kill(s_Npc);
+        Frame();
+        ExpectLine(s_Other, c_BoxColor, "the locked one dies, the next isn't locked yet");
+        Run(1.f);
+        ExpectOn(Head(s_Other), "then the next one is");
+        ExpectLine(s_Other, c_HiddenColor, "and gets his own colour");
+        g_AimHeld = false;
+        Run(0.05f);
+        ExpectLine(s_Other, c_BoxColor, "button let go");
+        Expect(g_Held == 0 && g_BadInputs == 0, "every ray had clean input, and nothing of a hit is kept");
+    }
+
+    // A crowd on an arc, every other one behind a post.
+    struct Crowd {
+        std::vector<Npc*> m_Npcs;
+        size_t m_First = 0; // the first one behind a post
+
+        bool IsCovered(size_t i) const { return i % 2 == m_First; }
+        void PutPosts() {
+            g_Solids.clear();
+            for (size_t i = 0; i < m_Npcs.size(); ++i) if (IsCovered(i)) g_Solids.push_back(Between(*m_Npcs[i], c_Wall));
+        }
+        size_t CountRight() const {
+            size_t s_Right = 0;
+            for (size_t i = 0; i < m_Npcs.size(); ++i) s_Right += HasLine(*m_Npcs[i], IsCovered(i) ? c_HiddenColor : c_SeenColor);
+            return s_Right;
+        }
+    };
+
+    void TrackEveryone() {
+        Crowd s_Crowd;
+        for (int i = 0; i < 24; ++i) s_Crowd.m_Npcs.push_back(&Add(Spot(i < 13 ? 1.5f + 3.f * i : -4.5f - 3.f * (i - 13), 12.f)));
+        const size_t s_Count = s_Crowd.m_Npcs.size();
+        s_Crowd.PutPosts();
+        StartTracking(ActiveTrack::Everyone);
+        Expect(s_Crowd.CountRight() == s_Count, "a crowd: %zu of %zu lines in the right colour", s_Crowd.CountRight(), s_Count);
+
+        for (const float s_Fps : { 30.f, 60.f, 165.f }) {
+            g_Fps = s_Fps;
+            Run(0.2f);
+            s_Crowd.m_First = 1 - s_Crowd.m_First;
+            s_Crowd.PutPosts();
+            int s_Before = g_Rays, s_Most = 0;
+            const int s_Updates = static_cast<int>(0.1f * s_Fps + 0.01f);
+            for (int i = 0; i < s_Updates; ++i) {
+                Frame();
+                s_Most = std::max(s_Most, g_Rays - s_Before);
+                s_Before = g_Rays;
+            }
+            Expect(s_Crowd.CountRight() == s_Count, "%.0f fps: all posts moved, 0.1 s later %zu of %zu are right", s_Fps, s_Crowd.CountRight(), s_Count);
+            const int s_Budget = (static_cast<int>(s_Count) + s_Updates - 2) / (s_Updates - 1);
+            Expect(s_Most > 0 && s_Most <= s_Budget, "%.0f fps: at most %d rays an update (%d allowed)", s_Fps, s_Most, s_Budget);
+        }
+
+        g_Fps = 60.f;
+        Npc& s_Locked = *s_Crowd.m_Npcs[0];
+        TickAimbot();
+        g_AimHeld = true;
+        Run(1.f);
+        ExpectOn(Head(s_Locked), "one of them is locked");
+        s_Crowd.m_First = 1;
+        s_Crowd.PutPosts();
+        Frame();
+        ExpectLine(s_Locked, c_SeenColor, "his line is thicker and right one frame later", 3);
+        const auto s_Lines = TracersTo(s_Locked);
+        const auto Gap = [&](size_t i, bool p_IsEnd) {
+            const SVector2 a = Pixel(p_IsEnd ? s_Lines[i].b : s_Lines[i].a), b = Pixel(p_IsEnd ? s_Lines[i + 1].b : s_Lines[i + 1].a);
+            return std::hypot(a.x - b.x, a.y - b.y);
+        };
+        bool s_IsEven = s_Lines.size() == 3;
+        for (size_t i = 0; s_IsEven && i < 2; ++i) s_IsEven = std::fabs(Gap(i, false) - 1.f) < 0.05f && std::fabs(Gap(i, true) - 1.f) < 0.05f;
+        Expect(s_IsEven, "three lines, one pixel apart at both ends");
+        ExpectLine(*s_Crowd.m_Npcs[1], c_HiddenColor, "his neighbour's isn't thicker");
+        Expect(g_Held == 0 && g_BadInputs == 0, "every ray had clean input, and nothing of a hit is kept");
+    }
+
+    // More people than there are lines, and the locked one is the farthest.
+    void TrackCrowd() {
+        for (int i = 0; i < 130; ++i) Add(Spot(120.f + 0.9f * i, 8.f + 0.1f * (i % 30)));
+        Npc& s_Far = Add(Spot(3.f, 45.f));
+        StartTracking(ActiveTrack::Everyone);
+        Expect(TracersTo(s_Far).empty(), "130 people nearer: no line to the farthest");
+        TickAimbot();
+        g_AimHeld = true;
+        Run(1.f);
+        ExpectOn(Head(s_Far), "locked all the same");
+        ExpectLine(s_Far, c_SeenColor, "then he has one", 3);
+        Expect(Lines().size() <= 4 + 100 + 3, "and no more than one line over the limit (%zu)", Lines().size());
+    }
+
+    void TrackLevel() {
+        Npc& s_Npc = Add(Spot(9.f, 12.f));
+        StartTracking(ActiveTrack::Everyone);
+        ExpectLine(s_Npc, c_SeenColor, "before");
+
+        // The next level has somebody else with the same number, behind a wall.
+        Hooks::ZEntitySceneContext_ClearScene->Call(nullptr, true);
+        g_People.clear();
+        Npc& s_New = Add(Spot(-6.f, 10.f));
+        g_Solids = { Between(s_New, c_Wall) };
+        const int s_Before = g_Rays + g_ZeroRays;
+        bool s_IsQuiet = true;
+        for (int i = 0; i < 14; ++i) { Frame(); s_IsQuiet = s_IsQuiet && HasLine(s_New, c_BoxColor); }
+        Expect(s_IsQuiet && g_Rays + g_ZeroRays == s_Before, "level cleared: box colour and no rays for 14 updates");
+        g_Scene->m_LoadingStage = static_cast<ESceneLoadingStage>(3);
+        Run(0.5f);
+        Expect(g_Rays + g_ZeroRays == s_Before, "nor while the next one loads");
+        g_Scene->m_LoadingStage = ESceneLoadingStage::eLoading_ScenePlaying;
+        Run(0.5f);
+        ExpectLine(s_New, c_HiddenColor, "it plays");
+
+        g_CollisionPointer = nullptr;
+        Frame();
+        ExpectLine(s_New, c_BoxColor, "no collision manager, no crash");
+        g_CollisionPointer = reinterpret_cast<ZCollisionManager*>(g_Collision);
+        Frame();
+        ExpectLine(s_New, c_HiddenColor, "it is back");
+        auto** s_Slot = *reinterpret_cast<uint8_t***>(g_Collision) + 20;
+        *s_Slot += 16;
+        const int s_Known = g_Rays + g_ZeroRays;
+        Run(0.2f);
+        ExpectLine(s_New, c_BoxColor, "a ray function that isn't the known one");
+        Expect(g_Rays + g_ZeroRays == s_Known, "is never called");
+        *s_Slot -= 16;
+        g_HasCamera = false;
+        Run(0.1f);
+        g_HasCamera = true;
+        Frame();
+        ExpectLine(s_New, c_HiddenColor, "the camera was gone and is back");
+    }
+
+    void TrackOff() {
+        Npc& s_Npc = Add(Spot(9.f, 12.f));
+        const auto CountRays = [] { const int s_Before = g_Rays + g_ZeroRays; Run(0.2f); return g_Rays + g_ZeroRays - s_Before; };
+        StartTracking(ActiveTrack::Off);
+        ExpectLine(s_Npc, c_BoxColor, "off");
+        Expect(CountRays() == 0, "off: no rays");
+        g_Mod->m_Ui.m_ActiveTrack = ActiveTrack::Everyone;
+        Run(0.2f);
+        ExpectLine(s_Npc, c_SeenColor, "everyone");
+        g_Mod->m_Ui.m_ActiveTrack = ActiveTrack::Off;
+        Draw();
+        ExpectLine(s_Npc, c_BoxColor, "off again, at once");
+        g_Mod->m_Ui.m_ActiveTrack = ActiveTrack::Everyone;
+        g_Mod->m_Ui.m_Tracers = false;
+        Run(0.1f);
+        Expect(CountRays() == 0, "tracers off: no rays");
+        g_Mod->m_Ui.m_Tracers = true;
+        g_Mod->m_EspEnabled = false;
+        Run(0.1f);
+        Expect(CountRays() == 0, "ESP off: no rays");
+    }
+
     struct Scenario {
         const char* m_Name;
         void (*m_Run)();
@@ -729,6 +1001,11 @@ namespace {
         { "esp-pause", &EspPause },
         { "skeletons", &Skeletons },
         { "tracers", &Tracers },
+        { "track-aimed", &TrackAimed },
+        { "track-everyone", &TrackEveryone },
+        { "track-crowd", &TrackCrowd },
+        { "track-level", &TrackLevel },
+        { "track-off", &TrackOff },
     };
 
     bool StartGame(const char* p_Mod, const std::string& p_Gain) {

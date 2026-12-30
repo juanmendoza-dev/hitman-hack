@@ -143,6 +143,7 @@ SCENARIOS = {
     "dead-skipped": 2, "no-target": 4, "head-read-fails": 8, "pause": 7, "level-change": 7, "panic-key": 5, "menu-opens": 7,
     "no-camera": 9, "stored-gain": 5, "stored-gain-wrong": 5, "stored-gain-old-build": 5, "stored-gain-garbage": 5,
     "scope-zoom": 3, "boxes": 7, "esp-pause": 4, "skeletons": 9, "tracers": 10,
+    "track-aimed": 22, "track-everyone": 13, "track-crowd": 5, "track-level": 10, "track-off": 7,
 }
 
 # replay.py on parts of the recordings: name -> recording, first and last frame, arguments, checks

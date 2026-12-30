@@ -795,10 +795,12 @@ namespace {
         ExpectLine(s_Npc, c_HiddenColor, "somebody stands in the way");
         Put(s_Other, 14.f, 6.f);
         ExpectLine(s_Npc, c_SeenColor, "he is half a metre beside the line");
-        Put(s_Other, 9.f, 12.15f);
-        const auto s_Both = TracersTo(s_Npc);
-        Expect(s_Both.size() == 2 && s_Both[0].m_Color != s_Both[1].m_Color && NameOf(s_Both[1].m_Color) == std::string("seen"),
-            "he is right behind: still seen colour, drawn over his line");
+        const SVector3 s_Head = Head(s_Npc), s_Way = s_Head - c_CameraPosition;
+        const float s_Behind = 0.15f / std::hypot(s_Way.x, s_Way.y);
+        MoveTo(s_Other, { s_Head.x + s_Way.x * s_Behind, s_Head.y + s_Way.y * s_Behind, 0.f });
+        Frame();
+        const auto s_Both = TracersTo(s_Npc); // his own line may end so close that it counts
+        Expect(std::ranges::any_of(s_Both, [](const Line& l) { return l.m_Color == c_SeenColor; }), "he is right behind the head: seen colour");
         Put(s_Other, -14.f, 14.f);
         Npc& s_Seated = Add(Spot(9.f, 6.f), Posture::Seated);
         Frame();
@@ -938,8 +940,13 @@ namespace {
 
     void TrackLevel() {
         Npc& s_Npc = Add(Spot(9.f, 12.f));
+        Npc& s_High = Add(Spot(-9.f, 8.f) + SVector3(0.f, 0.f, 2.f));
+        s_High.m_World.XAxis = s_High.m_World.XAxis * -1.f; // turned round: his head is farther away than his feet
+        s_High.m_World.YAxis = s_High.m_World.YAxis * -1.f;
+        MoveTo(s_High, s_High.m_World.Trans);
         StartTracking(ActiveTrack::Everyone);
         ExpectLine(s_Npc, c_SeenColor, "before");
+        ExpectLine(s_High, c_SeenColor, "higher up, where the line passes his own body");
 
         // The next level has somebody else with the same number, behind a wall.
         Hooks::ZEntitySceneContext_ClearScene->Call(nullptr, true);

@@ -282,6 +282,7 @@ BUGS = [
         "return !p_Bones.TryGetHeadBone(p_Actor.m_Id, p_Actor.m_World, s_Head, s_Why) || ",
         "return p_Bones.TryGetHeadBone(p_Actor.m_Id, p_Actor.m_World, s_Head, s_Why) && "),
     Bug("track-behind", "somebody right behind the head is in the way", "SightTracker.cpp", "c_LineEnd = 0.25f;", "c_LineEnd = 0.f;"),
+    Bug("track-own-body", "an NPC's own body is in the way", "SightTracker.cpp", "if (i != p_Target && IsInTheWay(", "if (IsInTheWay("),
     Bug("track-starves", "the same NPCs are asked every update", "SightTracker.cpp",
         "return m_Entries[a].m_AskedAt < m_Entries[b].m_AskedAt;", "return false;"),
     Bug("track-slow", "everybody is asked twice a second only", "SightTracker.cpp", "c_RefreshSeconds = 0.085f;", "c_RefreshSeconds = 0.5f;"),

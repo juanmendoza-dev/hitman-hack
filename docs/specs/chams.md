@@ -11,8 +11,8 @@
 
 ## Where
 
-Still in the separate `GlowProbe` mod. Menu colours and the move into AimAssist come after the look is confirmed in the
-game: the current `main` build of AimAssist has never run there, and mixing the two would hide which one broke.
+In `Mods/AimAssist` since 2026-12-29, with a switch and two colours in the menu (`docs/reviews/chams-menu-impl.md`). Before
+that it was the separate mod `GlowProbe`.
 
 ## Done when
 

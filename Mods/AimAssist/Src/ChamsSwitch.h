@@ -42,18 +42,13 @@ public:
     struct Colors {
         GlowLooks::Color m_Seen { 0.f, 1.f, 0.f, 1.f };
         GlowLooks::Color m_Hidden { 1.f, 0.f, 0.f, 1.f };
-
-        bool operator==(const Colors&) const = default;
     };
 
-    // Any thread. Each part has to be from 0 to 1.
+    // Any thread. Each part has to be from 0 to 1. The same colours again write nothing.
     void SetColors(const Colors& p_Colors) {
         std::scoped_lock s_Lock(m_ColorsMutex);
-
-        if (p_Colors != m_Colors) {
-            m_Colors = p_Colors;
-            m_HasNewColors = true;
-        }
+        m_Colors = p_Colors;
+        m_HasNewColors = true;
     }
 
     struct MenuState {
@@ -120,7 +115,7 @@ private:
     std::atomic<bool> m_IsCleared { false };
     std::atomic<int> m_SettleUpdates { 0 }; // left until the level is touched
     std::atomic<bool> m_IsSignOn { false };
-    std::atomic<bool> m_HasNewColors { false }; // set after they are, so none are missed
+    std::atomic<bool> m_HasNewColors { false };
 
     std::mutex m_ColorsMutex; // held for a copy only
     Colors m_Colors;

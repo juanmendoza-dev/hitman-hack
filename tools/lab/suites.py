@@ -202,8 +202,8 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               PassLines("ALL PASSED")),
         Suite("recorder-scene", "recorder_scene", [python, "-I", str(tools / "recorder/scene_test.py"), "bench.exe", "recording.py"], 68,
               PassLines("ALL PASSED")),
-        Suite("menu", "menu", ["menu_preview.exe", "--test"], 168251, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
-        Suite("mod-menu", "mod_menu", ["bench.exe", "AimAssist.dll"], 78, PassLines("ALL PASSED")),
+        Suite("menu", "menu", ["menu_preview.exe", "--test"], 179369, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
+        Suite("mod-menu", "mod_menu", ["bench.exe", "AimAssist.dll"], 99, PassLines("ALL PASSED")),
         Suite("patterns", "none", [python, "-I", str(tools / "verify_patterns.py"), exe, sdk], 267,
               Patterns(exe_sha, KNOWN_MISSING, KNOWN_AMBIGUOUS), 120, needs_exe=True),
         Suite("dll-faults", "bench", ["bench.exe", "AimAssist.dll", "300", "100", "faults"], 1,
@@ -214,5 +214,5 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               PassLines("ALL PASSED"), 120),
         *replay_suites(python, tools, clips, whole_clips),
         *score_suites(python, tools, clips),
-        Suite("glow", "glow", ["glow.exe", exe], 212, PassLines("ALL PASSED"), 120, needs_exe=True),
+        Suite("glow", "glow", ["glow.exe", exe], 242, PassLines("ALL PASSED"), 120, needs_exe=True),
     ]

@@ -16,7 +16,10 @@ class Chams {
 public:
     using Clock = std::chrono::steady_clock;
 
-    static constexpr float c_Range = 100.f; // metres from the camera
+    // Metres from the camera.
+    static constexpr float c_MinRange = 5.f;
+    static constexpr float c_MaxRange = 100.f;
+    static constexpr float c_DefaultRange = c_MaxRange;
 
     struct Counts {
         size_t m_InRange = 0; // living NPCs: what we want to mark
@@ -38,8 +41,8 @@ public:
 
     const char* Init(uintptr_t p_ModuleBase);
 
-    // Once per update while it is on, and after that until nothing of ours is left on an NPC.
-    void Update(const NpcList& p_Npcs, bool p_IsOn, Clock::time_point p_Now);
+    // Once per update while it is on, and after that until nothing of ours is left on an NPC. p_Range: in metres from the camera.
+    void Update(const NpcList& p_Npcs, bool p_IsOn, float p_Range, Clock::time_point p_Now);
 
     // The level took the NPCs and our types with it.
     void Forget() { m_RecordCount = 0; }

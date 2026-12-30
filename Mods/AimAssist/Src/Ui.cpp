@@ -40,6 +40,12 @@ void UiState::SetChamsColors(const float p_Seen[4], const float p_Hidden[4]) {
     }
 }
 
+// At load, when the slider moves and at reset. What isn't a number becomes the default.
+void AimAssist::SetChamsRange(float p_Range) {
+    m_Ui.m_ChamsRange = ClampFinite(p_Range, Chams::c_MinRange, Chams::c_MaxRange, Chams::c_DefaultRange);
+    m_Chams.SetRange(m_Ui.m_ChamsRange);
+}
+
 // Init, once. Values out of range (a hand-edited ini) fall back to the default or the nearest limit.
 void AimAssist::LoadUiSettings() {
     const float s_Accent[3] = {
@@ -91,9 +97,10 @@ void AimAssist::LoadUiSettings() {
 
     m_Ui.SetChamsColors(s_Seen, s_Hidden);
     m_Chams.SetColors(m_Ui.m_ChamsColors);
+    SetChamsRange(static_cast<float>(GetSettingDouble(c_ChamsSection, "range", Chams::c_DefaultRange)));
     m_Ui.m_Saved = UiSaved { { m_Ui.m_Accent[0], m_Ui.m_Accent[1], m_Ui.m_Accent[2] }, m_Ui.m_Opacity, m_Ui.m_Scale,
                              m_Ui.m_Tab, m_Ui.m_SpinSpeed, m_Ui.m_LookDownAngle, m_Ui.m_Tracers, m_Ui.m_Recoil,
-                             m_Ui.m_RecoilMode, m_Ui.m_ChamsColors, m_Ui.m_ActiveTrack };
+                             m_Ui.m_RecoilMode, m_Ui.m_ChamsColors, m_Ui.m_ActiveTrack, m_Ui.m_ChamsRange };
 }
 
 // Render thread, once a changed value is let go of. Each SetSetting* rewrites mods/AimAssist.ini, so only the values
@@ -157,6 +164,11 @@ void AimAssist::SaveUiSettings() {
 
     SaveColor(c_ChamsSection, c_SeenKeys, s_Ui.m_ChamsColors.m_Seen, s_Saved.m_ChamsColors.m_Seen);
     SaveColor(c_ChamsSection, c_HiddenKeys, s_Ui.m_ChamsColors.m_Hidden, s_Saved.m_ChamsColors.m_Hidden);
+
+    if (s_Saved.m_ChamsRange != s_Ui.m_ChamsRange) {
+        SetSettingDouble(c_ChamsSection, "range", s_Ui.m_ChamsRange);
+        s_Saved.m_ChamsRange = s_Ui.m_ChamsRange;
+    }
 
     s_Ui.m_Dirty = false;
 }
@@ -318,6 +330,7 @@ void AimAssist::ApplyMiscPage(const Menu::Model& p_Model) {
         s_Ui.m_Scale = c_UiDefaultScale;
         s_Ui.m_Tracers = false;
         s_Ui.m_ActiveTrack = ActiveTrack::Off;
+        SetChamsRange(Chams::c_DefaultRange);
         s_Ui.m_Dirty = true;
     }
 }

@@ -70,6 +70,7 @@ struct FakeGame {
         m_Model.m_Scale = { 1.f, 0.75f, 1.5f };
         m_Model.m_Tracers = false;
         m_Model.m_ActiveTrack = 0;
+        m_Model.m_ChamsRange = { 100.f, 5.f, 100.f };
     }
 
     // Before Menu::Draw: the texts and disabled states, as the game would set them.

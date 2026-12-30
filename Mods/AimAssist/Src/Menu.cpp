@@ -33,7 +33,7 @@ namespace Menu {
         constexpr float c_ValueWidth = 4.9f;
         constexpr float c_SlideDistance = 0.5f;
         constexpr float c_WindowWidth = 68.f; // with the figure
-        constexpr float c_WindowHeight = 31.f;
+        constexpr float c_WindowHeight = 33.f;
         constexpr float c_FigureWidth = 16.5f; // of its panel
         constexpr float c_PanelGap = 0.7f;
         constexpr float c_ColumnGap = 0.9f;
@@ -661,6 +661,10 @@ namespace Menu {
             Colour(Control::ChamsSeen, "Colour seen", m_Model.m_ChamsSeen);
             Tooltip("Where nothing is in front. It is drawn over the hidden colour, which shows through with less opacity.");
             Colour(Control::ChamsHidden, "Colour hidden", m_Model.m_ChamsHidden);
+            Slider(
+                Control::ChamsRange, "Range##chams", m_Model.m_ChamsRange, "%.0f m",
+                "How far from the camera NPCs are coloured. Max distance doesn't change it."
+            );
             ImGui::EndDisabled();
         }
 
@@ -697,7 +701,7 @@ namespace Menu {
                 ImVec2(s_Reset.Left(), s_Reset.m_Pos.y), s_Reset.m_Height, Painter::White(c_LabelAlpha), "Defaults"
             );
             Report(Control::ResetUi, m_Painter.Button(s_Reset, s_Reset.Right(), "Reset UI settings", Anim(Control::ResetUi)));
-            Tooltip("Colour, opacity, scale, tracers and active track go back to their defaults.");
+            Tooltip("Colour, opacity, scale, tracers, active track and the chams' range go back to their defaults.");
         }
 
         void Frame::KeyRows() {

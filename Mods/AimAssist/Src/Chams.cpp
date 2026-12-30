@@ -19,7 +19,7 @@ bool Chams::HasMarks() const {
     return std::ranges::any_of(Records(), &Record::m_HasOurs);
 }
 
-void Chams::Update(const NpcList& p_Npcs, bool p_IsOn, Clock::time_point p_Now) {
+void Chams::Update(const NpcList& p_Npcs, bool p_IsOn, float p_Range, Clock::time_point p_Now) {
     const NpcSight* const s_Aimed = p_Npcs.FindAimed();
     size_t s_Next = 0;
     m_Now = p_Now;
@@ -40,7 +40,7 @@ void Chams::Update(const NpcList& p_Npcs, bool p_IsOn, Clock::time_point p_Now) 
         s_Record->m_IsHere = true;
         s_Next = s_Record - m_Records.data() + 1;
 
-        const float s_Range = c_Range + (s_Record->m_HasOurs ? c_KeepMargin : 0.f);
+        const float s_Range = p_Range + (s_Record->m_HasOurs ? c_KeepMargin : 0.f);
         const bool s_IsInRange = s_Npc.m_IsAlive && s_Npc.m_Distance <= s_Range; // false for a NaN
         Mark(s_Npc, *s_Record, p_IsOn && s_IsInRange);
 
@@ -75,6 +75,11 @@ Chams::Record* Chams::FindOrAdd(const NpcKey& p_Key, size_t p_Start) {
 }
 
 void Chams::Mark(const NpcSight& p_Npc, Record& p_Record, bool p_IsWanted) {
+    // The last refusal is kept: the log has it once, however often the NPC comes into the range.
+    if (!p_IsWanted && !p_Record.m_HasOurs) {
+        return;
+    }
+
     uint8_t s_GameType = 0;
     const char* const s_Refusal = Apply(p_Npc, p_Record, p_IsWanted, s_GameType);
 
@@ -104,10 +109,6 @@ void Chams::Note(const NpcSight& p_Npc, const Record& p_Record, bool p_IsAimed) 
 // Makes the NPC's override what it should be. The game is only called when that is a change. Null when it worked,
 // otherwise why not. p_GameType: the game's own override, when that is why.
 const char* Chams::Apply(const NpcSight& p_Npc, Record& p_Record, bool p_IsWanted, uint8_t& p_GameType) {
-    if (!p_IsWanted && !p_Record.m_HasOurs) {
-        return nullptr;
-    }
-
     if (p_Npc.m_Model == 0) {
         return "it has no model";
     }

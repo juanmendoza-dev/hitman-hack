@@ -779,6 +779,7 @@ private:
     // Ui.cpp: the one window.
     void LoadUiSettings();
     void SaveUiSettings();
+    void SetChamsRange(float p_Range);
     void SaveColor(
         std::string_view p_Section, const std::string_view (&p_Keys)[4], const GlowLooks::Color& p_Color,
         GlowLooks::Color& p_Saved

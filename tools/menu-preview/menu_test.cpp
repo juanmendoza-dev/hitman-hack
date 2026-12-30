@@ -365,8 +365,18 @@ namespace {
         TestToggle(p_Session, Control::Chams, "Chams", m.m_Chams);
         TestColour(p_Session, Control::ChamsSeen, "Colour seen", m.m_ChamsSeen);
         TestColour(p_Session, Control::ChamsHidden, "Colour hidden", m.m_ChamsHidden);
+        TestSlider(p_Session, Control::ChamsRange, "Range##chams", m.m_ChamsRange);
         const ImVec2 s_Seen = Center(p_Session.ItemInId("Colour seen", "##ColorButton"));
+        const ImVec2 s_Range = Center(p_Session.Item("Range##chams", true));
+        // The range goes by the chams alone, not by the ESP.
+        m.m_Esp = false;
+        p_Session.Frame(2);
+        p_Session.m_Seen = 0;
+        p_Session.Click(s_Range);
+        CHECK(p_Session.m_Seen == Bit(Control::ChamsRange), "chams range without ESP reported %llx", p_Session.m_Seen);
+        m.m_Esp = true;
         m.m_Chams = false;
+        TestGreyed(p_Session, s_Range, "chams range");
         TestGreyed(p_Session, s_Seen, "chams colour");
         CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "greyed chams colour opened its picker");
         const ImVec2 s_Switch = Center(p_Session.Item("Chams"));
@@ -436,6 +446,7 @@ namespace {
                 !s.HasItemInId("Colour seen", "##ColorButton") && !s.HasItemInId("Colour hidden", "##ColorButton"),
                 "a chams colour without chams"
             );
+            CHECK(!s.HasItemInId("Range##chams", "##value"), "a chams range without chams");
             CHECK(ChamsOnFigure(s) == 0.f, "chams on the figure without chams");
         }
 

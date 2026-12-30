@@ -43,7 +43,7 @@ namespace {
             { "look down angle", Text(m.m_Ui.m_LookDownAngle) }, { "accent", Text(m.m_Ui.m_Accent, 3) },
             { "opacity", Text(m.m_Ui.m_Opacity) }, { "scale", Text(m.m_Ui.m_Scale) }, { "tab", Text(static_cast<int>(m.m_Ui.m_Tab)) },
             { "chams", Text(m.m_Chams.m_IsWanted) }, { "seen", Text(m.m_Chams.m_Colors.m_Seen.data(), 4) },
-            { "hidden", Text(m.m_Chams.m_Colors.m_Hidden.data(), 4) },
+            { "hidden", Text(m.m_Chams.m_Colors.m_Hidden.data(), 4) }, { "chams range", Text(m.m_Chams.m_Range) },
         };
         for (const auto& [s_Key, s_Value] : g_Ini) s_All["ini " + s_Key] = Text(std::atof(s_Value.c_str()) + (s_Value == "true"));
         return s_All;
@@ -192,6 +192,32 @@ namespace {
         ExpectChanges("closed", "");
     }
 
+    // Moved with the keyboard: every step counts at once, the ini waits for the release.
+    void HeldRange() {
+        Use(In("Range##chams", "##value"));
+        bool s_IsEveryStep = true;
+        for (int i = 0; i < 5; ++i) {
+            Press(ImGuiKey_LeftArrow);
+            const std::string s_Step = Changes();
+            s_IsEveryStep = s_IsEveryStep && s_Step.starts_with("chams range ") && !s_Step.contains(",");
+        }
+        Expect(s_IsEveryStep, "chams range held: the chams get every step, the ini none");
+        Press(ImGuiKey_Escape);
+        const std::string s_Released = Changes();
+        Expect(s_Released.starts_with("ini chams/range ") && !s_Released.contains(","), "released: %s", s_Released.c_str());
+    }
+
+    // Nothing but the start may be needed for a saved range to work.
+    void LoadRange(const char* p_Ini, float p_Expected) {
+        g_Ini.erase("chams/range");
+        if (p_Ini) g_Ini["chams/range"] = p_Ini;
+        const auto s_Ini = g_Ini;
+        g_Mod->Init();
+        const float s_Range = g_Mod->m_Chams.m_Range;
+        MenuFrame(3);
+        Expect(s_Range == p_Expected && g_Mod->m_Chams.m_Range == p_Expected && g_Ini == s_Ini, "chams range saved as %s: %g m", p_Ini ? p_Ini : "nothing", s_Range);
+    }
+
     // Loads an ini that somebody has written by hand.
     void LoadColours(const char* p_What, const std::array<const char*, 8>& p_Ini, const std::string& p_Seen, const std::string& p_Hidden) {
         constexpr const char* c_Names[] { "seen_r", "seen_g", "seen_b", "seen_a", "hidden_r", "hidden_g", "hidden_b", "hidden_a" };
@@ -238,6 +264,12 @@ namespace {
         Colour("Colour seen", "ini chams/seen_b, ini chams/seen_g, ini chams/seen_r, seen");
         Colour("Colour hidden", "hidden, ini chams/hidden_b, ini chams/hidden_g, ini chams/hidden_r");
         HeldColour();
+        Slider("Range##chams", "20", "chams range 20, ini chams/range 20");
+        Slider("Range##chams", "1", "chams range 5, ini chams/range 5");
+        Slider("Range##chams", "999", "chams range 100, ini chams/range 100");
+        Slider("Range##chams", "nan", "");
+        HeldRange();
+        Slider("Range##chams", "35", "chams range 35, ini chams/range 35");
         Button("Chams", "chams 0");
         Button("Tracers", "ini esp/tracers 1, tracers 1");
         Pick("Active track", "Aimed", "active track 1, ini esp/active_track 1");
@@ -265,7 +297,7 @@ namespace {
         const std::string s_Released = Changes();
         Expect(!ImGui::IsAnyItemActive() && s_Released.starts_with("ini ui/opacity ") && !s_Released.contains(","), "released: %s", s_Released.c_str());
 
-        Button("Reset UI settings", "active track 0, ini esp/active_track 0, ini esp/tracers 0, ini ui/opacity 0.95, ini ui/scale 1, opacity 0.95, scale 1, tracers 0");
+        Button("Reset UI settings", "active track 0, chams range 100, ini chams/range 100, ini esp/active_track 0, ini esp/tracers 0, ini ui/opacity 0.95, ini ui/scale 1, opacity 0.95, scale 1, tracers 0");
     }
 }
 
@@ -320,6 +352,12 @@ extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     LoadColours("saved", { "0.25", "0.5", "0.75", "0.4", "0", "0", "1", "0" }, "0.25/0.5/0.75/0.4", "0/0/1/0");
     LoadColours("not numbers", { "nan", "nan", "inf", "-inf", "red", "", "nan", "inf" }, "0/1/0/1", "1/0/0/1");
     LoadColours("out of range", { "-1", "7", "1e30", "-0.1", "0.5", "1.01", "255", "2" }, "0/1/1/0", "0.5/1/1/1");
+    LoadRange(nullptr, 100.f);
+    LoadRange("20", 20.f);
+    LoadRange("62.5", 62.5f);
+    for (const char* s_Bad : { "nan", "inf", "-inf", "1e300", "red", "" }) LoadRange(s_Bad, 100.f);
+    for (const char* s_Bad : { "4.9", "0", "-20" }) LoadRange(s_Bad, 5.f);
+    for (const char* s_Bad : { "100.1", "1e30" }) LoadRange(s_Bad, 100.f);
     LoadActiveTrack("1", ActiveTrack::Aimed);
     LoadActiveTrack("2", ActiveTrack::Everyone);
     for (const char* s_Bad : { "0", "3", "-1", "258", "4294967298", "red" }) LoadActiveTrack(s_Bad, ActiveTrack::Off);

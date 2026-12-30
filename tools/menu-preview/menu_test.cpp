@@ -369,7 +369,15 @@ namespace {
         m.m_Chams = false;
         TestGreyed(p_Session, s_Seen, "chams colour");
         CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "greyed chams colour opened its picker");
-        m.m_Chams = true;
+        const ImVec2 s_Switch = Center(p_Session.Item("Chams"));
+        p_Session.m_Game.m_Chams = 3;
+        TestGreyed(p_Session, s_Switch, "chams on the wrong build");
+        p_Session.m_Game.m_Chams = 2;
+        p_Session.Frame(2);
+        p_Session.Click(s_Switch);
+        CHECK(m.m_Chams, "chams that failed can be tried again");
+        p_Session.m_Game.m_Chams = 0;
+        p_Session.Frame(2);
     }
 
     void TestEspTab(bool p_HasChams) {
@@ -584,6 +592,7 @@ namespace {
             m.m_Aimbot = m.m_Esp = m.m_Skeleton = m.m_Spin = m.m_LookDown = true;
             s.m_Game.m_Problem = 1;
             s.m_Game.m_Spin = 2;
+            s.m_Game.m_Chams = 2;
             s.m_Game.m_RecoilSliderBroken = s.m_Game.m_RecoilModesBroken = true;
 
             for (const Tab s_Tab : { Tab::Aimbot, Tab::Esp, Tab::Misc }) {

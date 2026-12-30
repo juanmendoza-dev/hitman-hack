@@ -1,6 +1,6 @@
-"""Builds GlowProbe.dll and runs it in a made-up level on the game's own code (scene.cpp).
+"""Builds AimAssist.dll and runs its chams in a made-up level on the game's own code (scene.cpp).
 
-    python glow_test.py [--sdk <SDK clone>] [--exe <copy of HITMAN3.exe 3.300.1.0>] [--dll <a built GlowProbe.dll>]
+    python glow_test.py [--sdk <SDK clone>] [--exe <copy of HITMAN3.exe 3.300.1.0>] [--dll <a built AimAssist.dll>]
 
 The lab runs the same test as its suite "glow". This is for that one alone, and with --dll for a finished build. Exit code
 0: all passed. The programs and their output are in tools/glow/out.
@@ -29,9 +29,8 @@ def main() -> int:
 
     sdk, exe = arguments.sdk.resolve(), arguments.exe.resolve()
     out = lab.fresh(HERE / "out")
-    lab.copy_source(sdk, out / "src")  # the stand-in for the SDK uses parts of AimAssist and the recorder
+    lab.copy_source(sdk, out / "src")
     lab.copy_recorder(Path(lab.RECORDER), out / "src/Recorder")
-    lab.copy_glow(out / "src/GlowProbe")
     builder = Builder(sdk, out / "src", out, compiler_environment())
     if arguments.dll:
         dll = arguments.dll.resolve()

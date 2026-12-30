@@ -29,6 +29,7 @@ namespace {
     // ---- The property table ----
 
     constexpr size_t c_PropertyCount = 6;
+    constexpr size_t c_ColorCount = 2; // the first ones: body and outline
     constexpr uintptr_t c_EntryStride = 0x38;
     constexpr uintptr_t c_EntryId = 0x8;
     constexpr uintptr_t c_EntryOffset = 0x18;
@@ -192,7 +193,7 @@ const char* GlowLooks::Read(uint8_t p_Type, GlowLook& p_Look) const {
     return s_IsRead ? nullptr : "the glow settings can't be read";
 }
 
-const char* GlowLooks::Write(uint8_t p_Type, const GlowLook& p_Look) const {
+const char* GlowLooks::Write(uint8_t p_Type, const GlowLook& p_Look, size_t p_Properties) const {
     uintptr_t s_Settings = 0;
 
     if (const char* s_Problem = FindSettings(s_Settings)) {
@@ -205,7 +206,7 @@ const char* GlowLooks::Write(uint8_t p_Type, const GlowLook& p_Look) const {
 
     const TypeInfo& s_Type = c_TypeInfos[*IndexOf(p_Type)];
 
-    for (size_t i = 0; i < c_PropertyCount; ++i) {
+    for (size_t i = 0; i < p_Properties; ++i) {
         const auto s_Set = reinterpret_cast<Setter_t>(m_ModuleBase + s_Type.m_Setters + i * c_SetterStride);
         s_Set(s_Settings + s_Type.m_Offset + c_InLook[i], reinterpret_cast<const uint8_t*>(&p_Look) + c_InLook[i]);
     }
@@ -233,6 +234,38 @@ const char* GlowLooks::Paint(uint8_t p_Type, const Color& p_Body, const Color& p
     return Change(p_Type, s_Ours);
 }
 
+const char* GlowLooks::Recolor(uint8_t p_Type, const Color& p_Color) {
+    if (!IsPainted(p_Type)) {
+        return nullptr;
+    }
+
+    GlowLook& s_Ours = m_Painted[*IndexOf(p_Type)].m_Ours;
+    GlowLook s_New = s_Ours;
+    s_New.m_Color = s_New.m_OutlineColor = p_Color;
+
+    if (s_New == s_Ours) {
+        return nullptr;
+    }
+
+    GlowLook s_Now;
+
+    if (const char* s_Problem = Read(p_Type, s_Now)) {
+        return s_Problem;
+    }
+
+    if (s_Now != s_Ours) {
+        return nullptr;
+    }
+
+    const char* const s_Problem = Write(p_Type, s_New, c_ColorCount);
+
+    if (!s_Problem) {
+        s_Ours = s_New;
+    }
+
+    return s_Problem;
+}
+
 const char* GlowLooks::Hide(uint8_t p_Type) {
     GlowLook s_Ours;
     s_Ours.m_FadeSpeed = c_FadeSpeed;
@@ -255,7 +288,7 @@ const char* GlowLooks::Change(uint8_t p_Type, const GlowLook& p_Look) {
         return s_Problem;
     }
 
-    const char* s_Problem = Write(p_Type, p_Look);
+    const char* s_Problem = Write(p_Type, p_Look, c_PropertyCount);
 
     if (!s_Problem) {
         m_Painted[*s_Index] = { true, false, s_Old, p_Look };
@@ -282,7 +315,7 @@ const char* GlowLooks::PutBack(uint8_t p_Type) {
 
     // Another look after a level change is the new level's own.
     if (!s_Painted.m_IsFromOldLevel || s_Now == s_Painted.m_Ours) {
-        s_Problem = Write(p_Type, WithoutOurs(s_Now, s_Painted.m_Ours, s_Painted.m_Old));
+        s_Problem = Write(p_Type, WithoutOurs(s_Now, s_Painted.m_Ours, s_Painted.m_Old), c_PropertyCount);
     }
 
     s_Painted.m_IsOn = s_Problem != nullptr;

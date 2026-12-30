@@ -98,7 +98,9 @@ namespace Menu {
         Ranged<int> m_SkeletonThickness;
         Ranged<float> m_SkeletonRange;
         bool m_HasChams = false; // off: no chams rows, and none on the figure
+        bool m_CanTickChams = true;
         bool m_Chams = false;
+        const char* m_ChamsNote = ""; // why it can't be used or isn't on yet
         float m_ChamsSeen[4] = {};
         float m_ChamsHidden[4] = {};
 

@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 
-// Two colours on one body: red where something is in front of it, green where nothing is.
+// Two colours on one body: the hidden one where something is in front of it, the seen one where nothing is.
 //
 // The game draws all glows of a view in one call. This hooks it. The game's own call runs first, and our NPCs take no part
 // in it. Then the same drawing is called again with only our NPCs in it: once in red, the whole shape and through walls,

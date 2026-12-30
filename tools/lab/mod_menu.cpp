@@ -7,12 +7,11 @@
 #define SCENARIOS_ENTRY RunScenario
 #include "scenarios.cpp"
 
-#include <imgui_internal.h>
+#include "menu_driver.h"
 
 #include <thread>
 
 namespace {
-    ImFont* g_Font = nullptr;
     std::map<std::string, std::string> g_Before;
 
     std::string Text(double p_Value) {
@@ -42,6 +41,8 @@ namespace {
             { "bone range", Text(m.m_SkeletonRange) }, { "spin speed", Text(m.m_Ui.m_SpinSpeed) },
             { "look down angle", Text(m.m_Ui.m_LookDownAngle) }, { "accent", Text(m.m_Ui.m_Accent, 3) },
             { "opacity", Text(m.m_Ui.m_Opacity) }, { "scale", Text(m.m_Ui.m_Scale) }, { "tab", Text(static_cast<int>(m.m_Ui.m_Tab)) },
+            { "chams", Text(m.m_Chams.m_IsWanted) }, { "seen", Text(m.m_Chams.m_Colors.m_Seen.data(), 4) },
+            { "hidden", Text(m.m_Chams.m_Colors.m_Hidden.data(), 4) },
         };
         for (const auto& [s_Key, s_Value] : g_Ini) s_All["ini " + s_Key] = Text(std::atof(s_Value.c_str()) + (s_Value == "true"));
         return s_All;
@@ -62,52 +63,6 @@ namespace {
         const std::string s_Changes = Changes();
         Expect(s_Changes == p_Expected, "%s: %s", p_What, s_Changes == p_Expected ? (s_Changes.empty() ? "no change" : s_Changes.c_str())
             : ("\"" + s_Changes + "\", expected \"" + p_Expected + "\"").c_str());
-    }
-
-    void MenuFrame(int p_Count = 1) {
-        for (; p_Count > 0; --p_Count) {
-            ImGui::NewFrame();
-            g_Mod->OnDrawUI(true);
-            ImGui::Render();
-            for (ImTextureData* s_Texture : ImGui::GetPlatformIO().Textures) {
-                s_Texture->SetTexID(1);
-                s_Texture->SetStatus(s_Texture->Status == ImTextureStatus_WantDestroy ? ImTextureStatus_Destroyed : ImTextureStatus_OK);
-            }
-        }
-    }
-
-    ImGuiID Root() { return ImGui::FindWindowByName("###AimAssistWindow")->ID; }
-
-    ImGuiID Page() {
-        for (const ImGuiWindow* s_Window : ImGui::GetCurrentContext()->Windows)
-            if (s_Window->ParentWindow && s_Window->ParentWindow->ID == Root() && s_Window->WasActive) return s_Window->ID;
-        return 0;
-    }
-
-    ImGuiID In(const char* p_Scope, const char* p_Label) { return ImHashStr(p_Label, 0, ImHashStr(p_Scope, 0, Page())); }
-
-    // As the keyboard does it. Works on greyed sliders too, which a user can't reach.
-    void Use(ImGuiID p_Item, ImGuiActivateFlags p_Flags = 0) {
-        ImGui::ActivateItemByID(p_Item);
-        ImGui::GetCurrentContext()->NavNextActivateFlags = p_Flags;
-        ImGui::GetCurrentContext()->NavInputSource = ImGuiInputSource_Keyboard;
-        MenuFrame(3);
-    }
-
-    void Press(ImGuiKey p_Key) {
-        for (const bool s_Down : { true, false }) {
-            ImGui::GetIO().AddKeyEvent(p_Key, s_Down);
-            MenuFrame(2);
-        }
-    }
-
-    void Click(const ImVec2& p_Position) {
-        ImGui::GetIO().AddMousePosEvent(p_Position.x, p_Position.y);
-        MenuFrame(2);
-        for (const bool s_Down : { true, false }) {
-            ImGui::GetIO().AddMouseButtonEvent(0, s_Down);
-            MenuFrame(2);
-        }
     }
 
     void Tab(const char* p_Label, const std::string& p_Expected) {
@@ -145,18 +100,14 @@ namespace {
 
     // One click into the picker. Which colour that gives is ImGui's business, so only the names are compared.
     void Colour(const char* p_Label, const std::string& p_Names) {
-        Use(In(p_Label, "##ColorButton"));
-        MenuFrame(5);
-        const auto& s_Popups = ImGui::GetCurrentContext()->OpenPopupStack;
-        if (s_Popups.Size != 1 || !s_Popups[0].Window) return Expect(false, "%s: no picker", p_Label);
-        const ImRect s_Picker = s_Popups[0].Window->Rect();
-        Click(ImVec2(s_Picker.Min.x + s_Picker.GetWidth() * 0.3f, s_Picker.Min.y + s_Picker.GetHeight() * 0.35f));
-        Press(ImGuiKey_Escape);
-        MenuFrame(5);
+        const ImVec2 s_Shade = OpenPicker(p_Label);
+        if (s_Shade.x == 0.f) return Expect(false, "%s: no picker", p_Label);
+        Click(s_Shade);
+        ClosePicker();
         std::string s_Names, s_Changes = Changes() + ", ";
         for (size_t s_At = 0, s_End; (s_End = s_Changes.find(", ", s_At)) != std::string::npos; s_At = s_End + 2)
             s_Names += (s_Names.empty() ? "" : ", ") + s_Changes.substr(s_At, s_Changes.rfind(' ', s_End - 1) - s_At);
-        Expect(s_Names == p_Names && s_Popups.Size == 0, "%s: %s", p_Label, s_Names.c_str());
+        Expect(s_Names == p_Names && ImGui::GetCurrentContext()->OpenPopupStack.Size == 0, "%s: %s", p_Label, s_Names.c_str());
     }
 
     // The panic key and the game thread change values while the menu is being drawn. Drawing must not put the old ones back.
@@ -211,6 +162,46 @@ namespace {
         g_Mod->m_AimKeyBound = true;
     }
 
+    // Dragged in the picker: every step counts at once, the ini waits for the release.
+    void HeldColour() {
+        ImVec2 s_Mouse = OpenPicker("Colour seen");
+        ImGui::GetIO().AddMousePosEvent(s_Mouse.x, s_Mouse.y);
+        MenuFrame(2);
+        ImGui::GetIO().AddMouseButtonEvent(0, true);
+        MenuFrame(2);
+        Changes();
+        bool s_IsEveryStep = true;
+        for (int i = 0; i < 5; ++i) {
+            ImGui::GetIO().AddMousePosEvent(s_Mouse.x += 5.f, s_Mouse.y);
+            MenuFrame(2);
+            const std::string s_Step = Changes();
+            s_IsEveryStep = s_IsEveryStep && s_Step.starts_with("seen ") && !s_Step.contains("ini");
+        }
+        Expect(s_IsEveryStep, "colour dragged: the chams get every step, the ini none");
+        ImGui::GetIO().AddMouseButtonEvent(0, false);
+        MenuFrame(2);
+        const std::string s_Released = Changes();
+        Expect(s_Released.starts_with("ini chams/seen_") && !s_Released.contains("hidden") && !s_Released.contains(" seen "), "released: %s", s_Released.c_str());
+        ClosePicker();
+        ExpectChanges("closed", "");
+    }
+
+    // Loads an ini that somebody has written by hand.
+    void LoadColours(const char* p_What, const std::array<const char*, 8>& p_Ini, const std::string& p_Seen, const std::string& p_Hidden) {
+        constexpr const char* c_Names[] { "seen_r", "seen_g", "seen_b", "seen_a", "hidden_r", "hidden_g", "hidden_b", "hidden_a" };
+        for (int i = 0; i < 8; ++i) {
+            if (p_Ini[i]) g_Ini[std::string("chams/") + c_Names[i]] = p_Ini[i];
+            else g_Ini.erase(std::string("chams/") + c_Names[i]);
+        }
+        const auto s_Ini = g_Ini;
+        g_Mod->Init(); // reads them
+        const std::string s_Seen = Text(g_Mod->m_Chams.m_Colors.m_Seen.data(), 4), s_Hidden = Text(g_Mod->m_Chams.m_Colors.m_Hidden.data(), 4);
+        MenuFrame(3);
+        Expect(s_Seen == p_Seen && s_Hidden == p_Hidden && g_Ini == s_Ini, "%s: seen %s, hidden %s", p_What, s_Seen.c_str(), s_Hidden.c_str());
+    }
+
+    const char* OrNone(const char* p_Text) { return p_Text ? p_Text : "no problem"; }
+
     void VisualsPage() {
         Button("Tracers", "");
         Button("ESP", "esp 1");
@@ -221,7 +212,15 @@ namespace {
         Colour("Colour##skeleton", "bone colour");
         Slider("Thickness##skeleton", "3", "thickness 3");
         Slider("Range##skeleton", "55", "bone range 55");
+        // The game's code isn't here, so chams can't be used and the switch is greyed.
+        Expect(g_Mod->m_Chams.m_Problem.load() != nullptr, "chams can't be used: %s", OrNone(g_Mod->m_Chams.m_Problem));
         Button("Chams", "");
+        g_Mod->m_Chams.m_Problem = nullptr; // as in the game, where what is wanted is up to the next update
+        Button("Chams", "chams 1");
+        Colour("Colour seen", "ini chams/seen_b, ini chams/seen_g, ini chams/seen_r, seen");
+        Colour("Colour hidden", "hidden, ini chams/hidden_b, ini chams/hidden_g, ini chams/hidden_r");
+        HeldColour();
+        Button("Chams", "chams 0");
         Button("Tracers", "ini esp/tracers 1, tracers 1");
     }
 
@@ -252,22 +251,7 @@ namespace {
 extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     if (argc < 2 || !StartGame(argv[1], "")) return 1;
 
-    ImGui::CreateContext();
-    ImGuiIO& s_IO = ImGui::GetIO();
-    s_IO.IniFilename = nullptr;
-    s_IO.DisplaySize = ImVec2(1920.f, 1080.f);
-    s_IO.DeltaTime = 1.f / 60.f;
-    s_IO.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-    s_IO.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
-    s_IO.FontGlobalScale = 0.6f;
-    ImFontConfig s_Config;
-    s_Config.SizePixels = 28.f;
-    g_Font = s_IO.Fonts->AddFontDefaultVector(&s_Config);
-    constexpr auto c_Font = +[](void*) { return g_Font; };
-    g_Sdk.Set([](IModSDK* p) { p->GetImGuiRegularFont(); }, c_Font);
-    g_Sdk.Set([](IModSDK* p) { p->GetImGuiMediumFont(); }, c_Font);
-    g_Sdk.Set([](IModSDK* p) { p->GetImGuiBoldFont(); }, c_Font);
-    g_Sdk.Set([](IModSDK* p) { p->GetImGuiBlackFont(); }, c_Font);
+    SetUpMenu();
 
     static const ZString s_Empty(std::string_view(""));
     g_Sdk.Set([](IModSDK* p) { p->SetPluginSettingInt(nullptr, s_Empty, s_Empty, 0); },
@@ -283,6 +267,15 @@ extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
             g_Ini[Key(p_Section, p_Name)] = p_Value ? "true" : "false";
         });
 
+    // Like the SDK: text that is no number gives the default.
+    g_Sdk.Set([](IModSDK* p) { p->GetPluginSettingDouble(nullptr, s_Empty, s_Empty, 0.0); },
+        +[](void*, void*, const ZString& p_Section, const ZString& p_Name, double p_Default) {
+            const auto s_Entry = g_Ini.find(Key(p_Section, p_Name));
+            if (s_Entry == g_Ini.end()) return p_Default;
+            try { return std::stod(s_Entry->second); }
+            catch (const std::exception&) { return p_Default; }
+        });
+
     Changes();
     MenuFrame(30);
     ExpectChanges("opened", "");
@@ -294,6 +287,10 @@ extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     Tab("Misc", "ini ui/tab 2, tab 2");
     MiscPage();
     PanicWhileDrawing();
+    LoadColours("colours never saved", {}, "0/1/0/1", "1/0/0/1");
+    LoadColours("saved", { "0.25", "0.5", "0.75", "0.4", "0", "0", "1", "0" }, "0.25/0.5/0.75/0.4", "0/0/1/0");
+    LoadColours("not numbers", { "nan", "nan", "inf", "-inf", "red", "", "nan", "inf" }, "0/1/0/1", "1/0/0/1");
+    LoadColours("out of range", { "-1", "7", "1e30", "-0.1", "0.5", "1.01", "255", "2" }, "0/1/1/0", "0.5/1/1/1");
     g_Mod->OnDrawUI(false);
     Expect(!g_Mod->m_UiHasFocus && !g_Mod->m_ShowAimbotWindow, "closed");
 

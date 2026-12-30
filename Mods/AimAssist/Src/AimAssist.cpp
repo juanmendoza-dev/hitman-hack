@@ -2028,11 +2028,17 @@ namespace {
     }
 }
 
+DEFINE_ZHM_PLUGIN(AimAssist);
+
 AimAssist::~AimAssist() {
+    // The hooks keep this DLL loaded, so the next load finds the same variable: it has to make a new object.
+    g_AimAssist_Instance = nullptr;
+
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->UnregisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
     Spin::Stop();
     Recoil::Stop();
+    m_Chams.Stop();
 
     // The SDK has already removed our detours (ModLoader::UnloadMod clears them before deleting the plugin).
     ClearLookOutput();
@@ -2048,6 +2054,7 @@ void AimAssist::Init() {
     m_Bones.Init(s_ModuleBase);
     Spin::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
     Recoil::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
+    m_Chams.CreateHookEarly(s_ModuleBase);
 
     Hooks::ZInputAction_Analog->AddDetour(this, &AimAssist::ZInputAction_Analog);
     Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &AimAssist::OnClearScene);
@@ -2061,8 +2068,10 @@ void AimAssist::OnEngineInitialized() {
     );
     LoadStoredGain();
     LoadStoredURef();
-    Spin::Start(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)), m_Bones.IsRightBuild());
+    const auto s_ModuleBase = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    Spin::Start(s_ModuleBase, m_Bones.IsRightBuild());
     Recoil::Start();
+    m_Chams.Start(s_ModuleBase);
 
     const ZMemberDelegate<AimAssist, void(const SGameUpdateEvent&)> s_Delegate(this, &AimAssist::OnFrameUpdate);
     Globals::GameLoopManager->RegisterFrameUpdate(s_Delegate, 1, EUpdateMode::eUpdatePlayMode);
@@ -2385,14 +2394,20 @@ void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
 }
 
 // Render thread, the Visuals page. The settings live in atomics and behind m_EspMutex because the game and render threads
-// read them. No chams here: m_HasChams stays off.
-void AimAssist::FillVisualsPage(Menu::Model& p_Model) {
+// read them.
+void AimAssist::FillVisualsPage(Menu::Model& p_Model, const ChamsSwitch::MenuState& p_Chams) {
     p_Model.m_Esp = m_EspEnabled.load();
     p_Model.m_Tracers = m_Ui.m_Tracers;
     p_Model.m_EspDistance = { m_EspMaxDistance.load(), c_EspMinDistance, c_EspMaxDistanceLimit };
     p_Model.m_Skeleton = m_SkeletonEnabled.load();
     p_Model.m_SkeletonThickness = { m_SkeletonThickness.load(), 1, c_SkeletonMaxThickness };
     p_Model.m_SkeletonRange = { m_SkeletonRange.load(), c_SkeletonMinRange, c_SkeletonMaxRange };
+    p_Model.m_HasChams = true;
+    p_Model.m_CanTickChams = p_Chams.m_CanTick;
+    p_Model.m_Chams = p_Chams.m_IsTicked;
+    p_Model.m_ChamsNote = p_Chams.m_Note;
+    std::ranges::copy(m_Ui.m_ChamsColors.m_Seen, p_Model.m_ChamsSeen);
+    std::ranges::copy(m_Ui.m_ChamsColors.m_Hidden, p_Model.m_ChamsHidden);
 
     std::scoped_lock s_Lock(m_EspMutex);
     std::ranges::copy(m_EspColor, p_Model.m_BoxColour);
@@ -2427,6 +2442,17 @@ void AimAssist::ApplyVisualsPage(const Menu::Model& p_Model) {
     if (p_Model.Changed(Control::SkeletonColour)) {
         std::scoped_lock s_Lock(m_EspMutex);
         std::ranges::copy(p_Model.m_SkeletonColour, m_SkeletonColor);
+    }
+
+    // Not kept here: it can fail or a key can change it, and the next frame reads it again.
+    if (p_Model.Changed(Control::Chams)) {
+        m_Chams.Tick(p_Model.m_Chams);
+    }
+
+    if (p_Model.Changed(Control::ChamsSeen) || p_Model.Changed(Control::ChamsHidden)) {
+        m_Ui.SetChamsColors(p_Model.m_ChamsSeen, p_Model.m_ChamsHidden);
+        m_Chams.SetColors(m_Ui.m_ChamsColors);
+        m_Ui.m_Dirty = true;
     }
 }
 
@@ -2480,6 +2506,8 @@ void AimAssist::OnDraw3D(IRenderer* p_Renderer) {
         DrawNudgeMarker(p_Renderer);
         DrawAimbotMarker(p_Renderer);
     }
+
+    m_Chams.DrawSign(p_Renderer);
 
     if (!m_ShowWindow.load()) {
         return;
@@ -2639,6 +2667,7 @@ bool AimAssist::IsLookOwnerEnabled(LookOwner p_Owner) const {
 
 // Thread unknown. Atomics only: the output goes to 0 at once and the game thread ends any run on its next update.
 DEFINE_PLUGIN_DETOUR(AimAssist, void, OnClearScene, ZEntitySceneContext* th, bool p_FullyUnloadScene) {
+    m_Chams.OnClearScene();
     ClearLookOutput();
     Recoil::ClearLock();
     m_SceneClearRequested.store(true);
@@ -3444,8 +3473,6 @@ void AimAssist::DrawNudgeMarker(IRenderer* p_Renderer) {
         DrawScreenText(p_Renderer, "x", *s_Screen, c_TargetMarkerColor, TextAlignment::Middle);
     }
 }
-
-DEFINE_ZHM_PLUGIN(AimAssist);
 
 // Game thread, every frame update. Mirrors UpdateNudge: stops first; a press only starts with the toggle already on
 // and the SDK UI not focused. A new scene stops a press but keeps the cached gain: its key (the two look names, the

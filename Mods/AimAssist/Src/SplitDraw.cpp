@@ -237,7 +237,7 @@ const char* SplitDraw::CreateHook(uintptr_t p_ModuleBase) {
     const MH_STATUS s_Result = MH_CreateHook(DrawAddress(), reinterpret_cast<void*>(&OnDraw), reinterpret_cast<void**>(&g_Original));
 
     if (s_Result != MH_OK) {
-        Logger::Error("[GlowProbe] MH_CreateHook failed: {}", MH_StatusToString(s_Result));
+        Logger::Error("[Chams] MH_CreateHook failed: {}", MH_StatusToString(s_Result));
         g_Original = nullptr;
         return "the hook can't be made";
     }
@@ -259,7 +259,7 @@ const char* SplitDraw::Start() {
         const MH_STATUS s_Result = MH_EnableHook(DrawAddress());
 
         if (s_Result != MH_OK || !TryRead(g_ModuleBase + c_Draw, g_HookedEntry)) {
-            Logger::Error("[GlowProbe] MH_EnableHook failed: {}", MH_StatusToString(s_Result));
+            Logger::Error("[Chams] MH_EnableHook failed: {}", MH_StatusToString(s_Result));
             return "the hook can't be switched on";
         }
     }

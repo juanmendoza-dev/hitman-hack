@@ -14,6 +14,7 @@ struct FakeGame {
     bool m_AimKeyBound = true;
     int m_Problem = 0;
     int m_Spin = 0;
+    int m_Chams = 0;
     bool m_RecoilSliderBroken = false;
     bool m_RecoilModesBroken = false;
     char m_Fps[16] = "144 fps";
@@ -23,6 +24,11 @@ struct FakeGame {
     };
     static constexpr const char* c_Spins[] = {
         "Works", "Waiting for 47", "Pose can't be read", "MinHook failed", "Wrong game version",
+    };
+    static constexpr const char* c_Chams[] = { "Work", "Waiting (pause, loading)", "Failed, can try again", "Wrong game version" };
+    static constexpr const char* c_ChamsNotes[] = {
+        "", "waiting for the game to go on", "not working, tick to try again: the game's glow drawing is not the known one",
+        "unavailable: another game build",
     };
 
     FakeGame() {
@@ -102,6 +108,8 @@ struct FakeGame {
         m.m_SpinNote = SpinNote(m.m_Spin, "on, but not spinning: the pose couldn't be read", c_Unavailable, c_HookFailed);
         m.m_LookDownNote =
             SpinNote(m.m_LookDown, "on, but not looking down: the pose couldn't be read", c_Unavailable, c_HookFailed);
+        m.m_CanTickChams = m_Chams != 3;
+        m.m_ChamsNote = c_ChamsNotes[m_Chams];
         m.m_RecoilProblem = m_RecoilSliderBroken ? "not applied: this gun's recoil data looks wrong (see the log)" : "";
         m.m_RecoilModeProblem = m_RecoilModesBroken ? "unavailable: the weapon hooks failed (see the log)" : "";
         m.m_Fps = m_Fps;

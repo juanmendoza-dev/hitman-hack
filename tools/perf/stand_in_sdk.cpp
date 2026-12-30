@@ -81,7 +81,9 @@ namespace {
 
         explicit FakeHook(R (*p_Original)(A...)) { this->m_OriginalFunc = reinterpret_cast<void*>(p_Original); }
 
-        void RemoveDetoursWithContext(void*) override {}
+        void RemoveDetoursWithContext(void* p_Context) override {
+            std::erase_if(m_Detours, [&](const HookBase::Detour* d) { return d && d->Context == p_Context; });
+        }
         void RemoveAllDetours() override {}
         void AddDetourInternal(void* p_Context, void* p_Detour) override {
             m_Detours.insert(m_Detours.end() - 1, new HookBase::Detour { p_Context, p_Detour });

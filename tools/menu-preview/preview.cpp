@@ -149,6 +149,7 @@ namespace {
                 p_Game.m_Model.m_Tab = p_Tab;
                 p_Game.m_Problem = 1;
                 p_Game.m_Spin = 2;
+                p_Game.m_Chams = 2;
                 p_Game.m_RecoilSliderBroken = p_Game.m_RecoilModesBroken = true;
             };
         };
@@ -201,6 +202,7 @@ namespace {
             { "misc-off", 2560, 1080, s_Tab(Tab::Misc, false) },
             { "aimbot-problems", 2560, 1080, s_Problems(Tab::Aimbot) },
             { "misc-problems", 2560, 1080, s_Problems(Tab::Misc) },
+            { "esp-problems", 2560, 1080, s_Problems(Tab::Esp) },
             { "aimbot-key-failed", 2560, 1080, [](FakeGame& p_Game) { p_Game.m_AimKeyBound = false; } },
             { "misc-wrong-build", 2560, 1080, [](FakeGame& p_Game) {
                 p_Game.m_Model.m_Tab = Tab::Misc;
@@ -387,7 +389,8 @@ namespace {
         StateCombo("Spin / look down", p_Game.m_Spin, FakeGame::c_Spins);
         ImGui::Checkbox("Recoil slider problem", &p_Game.m_RecoilSliderBroken);
         ImGui::Checkbox("Recoil modes unavailable", &p_Game.m_RecoilModesBroken);
-        ImGui::Checkbox("Has chams (not in the game yet)", &p_Game.m_Model.m_HasChams);
+        ImGui::Checkbox("Has chams", &p_Game.m_Model.m_HasChams);
+        StateCombo("Chams", p_Game.m_Chams, FakeGame::c_Chams);
         ImGui::TextDisabled("The aimbot problem shows while Aimbot is on.");
         ImGui::SeparatorText("Cost of the menu");
         ImGui::Text("%.0f us per frame, %d vertices", p_Settings.m_DrawMicroseconds, p_Settings.m_Vertices);

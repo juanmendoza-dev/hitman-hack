@@ -17,6 +17,7 @@
 #include "Glacier/ZMath.h"
 
 #include "BoneRead.h"
+#include "ChamsSwitch.h"
 #include "SkeletonEsp.h"
 #include "Ui.h"
 
@@ -769,6 +770,10 @@ private:
     // Ui.cpp: the one window.
     void LoadUiSettings();
     void SaveUiSettings();
+    void SaveColor(
+        std::string_view p_Section, const std::string_view (&p_Keys)[4], const GlowLooks::Color& p_Color,
+        GlowLooks::Color& p_Saved
+    );
     void DrawWindow(bool p_HasFocus);
     void RefreshMenuTexts();
     // Fill: the current values into the menu's model, every frame. Apply: only what the user just changed. The Aimbot and
@@ -777,7 +782,7 @@ private:
     void ApplyAimbotPage(const Menu::Model& p_Model);
     void FillRecoil(Menu::Model& p_Model);
     void ApplyRecoil(const Menu::Model& p_Model);
-    void FillVisualsPage(Menu::Model& p_Model);
+    void FillVisualsPage(Menu::Model& p_Model, const ChamsSwitch::MenuState& p_Chams);
     void ApplyVisualsPage(const Menu::Model& p_Model);
     void FillMiscPage(Menu::Model& p_Model, const Spin::BoxState& p_Spin, const Spin::BoxState& p_LookDown);
     void ApplyMiscPage(const Menu::Model& p_Model);
@@ -931,6 +936,8 @@ private:
 
     // Reactivity readout, game thread only.
     ReactLog m_ReactLog;
+
+    ChamsSwitch m_Chams;
 
     // Render thread only.
     UiState m_Ui;

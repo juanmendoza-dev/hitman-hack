@@ -38,9 +38,10 @@ SETTINGS = """<?xml version="1.0" encoding="utf-8"?>
   <EnableDynamicManagedInstrumentation>False</EnableDynamicManagedInstrumentation>
 </CodeCoverage></Configuration>
 """
-STAND_INS = {"bench": "mod", "scenarios": "mod", "replay": "mod", "recorder_scene": "recorder_mod"}  # these run a DLL, which another target builds
+STAND_INS = {"bench": "mod", "scenarios": "mod", "replay": "mod", "mod_menu": "mod", "glow": "mod",
+             "recorder_scene": "recorder_mod"}  # these run a DLL, which another target builds
 BINARIES = {"mod": "AimAssist.dll", "recorder_mod": "Recorder.dll", "menu": "menu_preview.exe"}  # the rest: test.exe
-NO_MOD_CODE = {"none", "glow"}  # targets of suites that run none of the measured code
+NO_MOD_CODE = {"none"}  # targets of suites that run none of the measured code
 OPTIMISING = {"/O2", "/Ob1", "/Ob2", "/GL", "/LTCG", "/OPT:REF", "/OPT:ICF", "/INCREMENTAL"}
 LINKING = ["/DEBUG", "/PROFILE", "/OPT:NOREF", "/OPT:NOICF"]  # /PROFILE: the tool needs it. Unused and equal functions stay
 SLOWER = 5  # times a suite's usual timeout
@@ -58,7 +59,7 @@ class CoverageBuilder(Builder):
 
     def run(self, folder: Path, program: str, *arguments) -> str:
         arguments = list(map(str, arguments))
-        if folder.name not in STAND_INS and program in ("cl.exe", "link.exe"):
+        if folder.name not in {*STAND_INS, "glow_host"} and program in ("cl.exe", "link.exe"):
             arguments = [a for a in arguments if a not in OPTIMISING]
             if program == "cl.exe":
                 arguments = ["/Od", "/Ob0", "/Zi", *arguments]
@@ -89,8 +90,12 @@ class CoverageBuilder(Builder):
         super().build_menu(folder)
         self.add_counters(folder)
 
-    def build_stand_in(self, folder: Path, source: Path):
-        super().build_stand_in(folder, source)
+    def build_stand_in(self, folder: Path, source: Path, real_imgui: bool = False):
+        super().build_stand_in(folder, source, real_imgui)
+        self.copy_counter_runtime(folder)
+
+    def build_glow(self, folder: Path):
+        super().build_glow(folder)
         self.copy_counter_runtime(folder)
 
     def build_recorder_scene(self, folder: Path):

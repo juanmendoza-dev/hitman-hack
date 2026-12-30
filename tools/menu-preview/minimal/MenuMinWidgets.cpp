@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <type_traits>
 
+#include <imgui_internal.h>
+
 namespace MenuMin {
     namespace {
         constexpr float c_SwitchSeconds = 0.2f;
@@ -213,12 +215,16 @@ namespace MenuMin {
     }
 
     void Painter::Icon(const ImVec2& p_Center, const char* p_Icon, const ImVec4& p_Colour, float p_Scale) const {
-        // The SDK puts the icons a little low, for text beside them.
-        const float s_Size = m_Em * p_Scale;
-        Text(
-            ImVec2(p_Center.x - TextWidth(p_Icon, nullptr, p_Scale) * 0.5f, p_Center.y - s_Size * 0.56f), s_Size, p_Colour, p_Icon, nullptr,
-            p_Scale
+        // By the glyph's own outline: the SDK shifts the icons to suit text beside them.
+        unsigned int s_Char = 0;
+        ImTextCharFromUtf8(&s_Char, p_Icon, nullptr);
+        ImGui::PushFont(nullptr, ImGui::GetStyle().FontSizeBase * p_Scale);
+        const ImFontGlyph* s_Glyph = ImGui::GetFontBaked()->FindGlyph(static_cast<ImWchar>(s_Char));
+        const ImVec2 s_Pos(
+            std::round(p_Center.x - (s_Glyph->X0 + s_Glyph->X1) * 0.5f), std::round(p_Center.y - (s_Glyph->Y0 + s_Glyph->Y1) * 0.5f)
         );
+        ImGui::GetWindowDrawList()->AddText(s_Pos, Paint(p_Colour), p_Icon);
+        ImGui::PopFont();
     }
 
     // ---- What opens beside the window ----

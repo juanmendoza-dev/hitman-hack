@@ -17,7 +17,7 @@ static_assert(SightTracker::c_MaxTracked == c_EspMaxTracers + 1);
 
 namespace {
     constexpr uint32_t c_ActorVisibility = 13; // ERayLayer
-    // Everyone is asked again within this and a frame, so about 100 ms.
+    // Everyone is asked again within this and a frame, so about 100 ms. After a longer frame all are asked at once.
     constexpr float c_RefreshSeconds = 0.085f;
     constexpr int c_SettleUpdates = 15; // after a level change, as the chams
     constexpr auto c_LogGap = std::chrono::milliseconds(500);
@@ -105,7 +105,6 @@ namespace {
 }
 
 void SightTracker::OnSceneCleared() {
-    Forget();
     m_SettleUpdates = c_SettleUpdates;
 }
 

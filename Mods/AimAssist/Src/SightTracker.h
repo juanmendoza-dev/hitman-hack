@@ -46,8 +46,9 @@ public:
     // Fills in m_Sight of the tracked actors.
     void Update(const Request& p_Request, ActorFrame& p_Actors, BoneReader& p_Bones);
 
-    // After a pause: the results are old.
+    // While Update isn't called: the results get old.
     void Forget() { m_Count = 0; }
+    // No rays until the next level has settled.
     void OnSceneCleared();
 
 private:

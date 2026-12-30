@@ -16,6 +16,7 @@ namespace {
     alignas(16) uint8_t g_Collision[0x1000];
     ZCollisionManager* g_CollisionPointer = reinterpret_cast<ZCollisionManager*>(g_Collision);
     int g_Rays = 0, g_ZeroRays = 0, g_Held = 0, g_BadInputs = 0;
+    double g_RayTime = 0.; // microseconds in here, which aren't the game's
     uint32_t* LayerMasks() { return reinterpret_cast<uint32_t*>(g_Collision + 0x1E0); }
 
     // Slab test; the fraction of the way where the ray enters the box, 2 when it misses.
@@ -32,7 +33,7 @@ namespace {
         return s_In <= s_Out ? s_In : 2.f;
     }
 
-    bool FakeRay(void* p_Manager, const uint8_t* p_Input, uint8_t* p_Output) {
+    bool CastFakeRay(void* p_Manager, const uint8_t* p_Input, uint8_t* p_Output) {
         const auto* a = reinterpret_cast<const float*>(p_Input);
         const auto* b = a + 4;
         const auto s_Layer = *reinterpret_cast<const uint32_t*>(p_Input + 0x20);
@@ -68,6 +69,13 @@ namespace {
         s_Reference = 1;
         ++g_Held;
         return true;
+    }
+
+    bool FakeRay(void* p_Manager, const uint8_t* p_Input, uint8_t* p_Output) {
+        const double s_Start = Now();
+        const bool s_IsHit = CastFakeRay(p_Manager, p_Input, p_Output);
+        g_RayTime += Now() - s_Start;
+        return s_IsHit;
     }
 
     void MakeCollision() {

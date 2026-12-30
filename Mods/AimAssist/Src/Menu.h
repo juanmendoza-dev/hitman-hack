@@ -36,6 +36,7 @@ namespace Menu {
         RecoilMode,
         Esp,
         Tracers,
+        ActiveTrack,
         EspDistance,
         BoxColour,
         Skeleton,
@@ -53,7 +54,7 @@ namespace Menu {
         ResetAccent, // a button: the caller puts the default back
         Opacity,
         Scale,
-        ResetUi, // a button: accent, opacity, scale and tracers
+        ResetUi, // a button: accent, opacity, scale, tracers and active track
         Count,
     };
 
@@ -91,6 +92,7 @@ namespace Menu {
 
         bool m_Esp = false;
         bool m_Tracers = false;
+        int m_ActiveTrack = 0; // 0 = off, 1 = aimed, 2 = everyone
         Ranged<float> m_EspDistance;
         float m_BoxColour[4] = {};
         bool m_Skeleton = false;

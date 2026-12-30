@@ -143,7 +143,7 @@ SCENARIOS = {
     "dead-skipped": 2, "no-target": 4, "head-read-fails": 8, "pause": 7, "level-change": 7, "panic-key": 5, "menu-opens": 7,
     "no-camera": 9, "stored-gain": 5, "stored-gain-wrong": 5, "stored-gain-old-build": 5, "stored-gain-garbage": 5,
     "scope-zoom": 3, "boxes": 7, "esp-pause": 4, "skeletons": 9, "tracers": 10,
-    "track-aimed": 22, "track-everyone": 13, "track-crowd": 5, "track-level": 10, "track-off": 7,
+    "track-aimed": 22, "track-everyone": 14, "track-crowd": 5, "track-level": 10, "track-off": 8,
 }
 
 # replay.py on parts of the recordings: name -> recording, first and last frame, arguments, checks
@@ -202,8 +202,8 @@ def all_suites(exe: str, exe_sha: str, sdk: str, python: str, tools: Path, clips
               PassLines("ALL PASSED")),
         Suite("recorder-scene", "recorder_scene", [python, "-I", str(tools / "recorder/scene_test.py"), "bench.exe", "recording.py"], 68,
               PassLines("ALL PASSED")),
-        Suite("menu", "menu", ["menu_preview.exe", "--test"], 165176, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
-        Suite("mod-menu", "mod_menu", ["bench.exe", "AimAssist.dll"], 66, PassLines("ALL PASSED")),
+        Suite("menu", "menu", ["menu_preview.exe", "--test"], 168251, Summary(r"(\d+) checks, (\d+) failed", first_is_total=True)),
+        Suite("mod-menu", "mod_menu", ["bench.exe", "AimAssist.dll"], 78, PassLines("ALL PASSED")),
         Suite("patterns", "none", [python, "-I", str(tools / "verify_patterns.py"), exe, sdk], 267,
               Patterns(exe_sha, KNOWN_MISSING, KNOWN_AMBIGUOUS), 120, needs_exe=True),
         Suite("dll-faults", "bench", ["bench.exe", "AimAssist.dll", "300", "100", "faults"], 1,

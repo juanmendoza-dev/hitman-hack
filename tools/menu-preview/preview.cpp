@@ -181,6 +181,7 @@ namespace {
 
                 if (p_Tab != Tab::Aimbot) {
                     m.m_Esp = m.m_Skeleton = m.m_Chams = m.m_Tracers = true;
+                    m.m_ActiveTrack = 2;
                     m.m_BoxColour[1] = m.m_BoxColour[2] = 0.25f;
                 }
             } };

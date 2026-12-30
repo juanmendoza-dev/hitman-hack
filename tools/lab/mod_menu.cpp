@@ -35,7 +35,8 @@ namespace {
             { "strength", Text(m.m_AimbotStrength) }, { "lead", Text(m.m_AimbotLead) }, { "hard lock", Text(m.m_AimbotHardLock) },
             { "auto switch", Text(m.m_AimbotAutoSwitch) }, { "delay", Text(m.m_AimbotRetargetDelay) },
             { "recoil", Text(m.m_Ui.m_Recoil) }, { "recoil mode", Text(static_cast<int>(m.m_Ui.m_RecoilMode)) },
-            { "esp", Text(m.m_EspEnabled) }, { "tracers", Text(m.m_Ui.m_Tracers) }, { "distance", Text(m.m_EspMaxDistance) },
+            { "esp", Text(m.m_EspEnabled) }, { "tracers", Text(m.m_Ui.m_Tracers) },
+            { "active track", Text(static_cast<int>(m.m_Ui.m_ActiveTrack)) }, { "distance", Text(m.m_EspMaxDistance) },
             { "box colour", Text(m.m_EspColor, 4) }, { "skeleton", Text(m.m_SkeletonEnabled) },
             { "bone colour", Text(m.m_SkeletonColor, 4) }, { "thickness", Text(m.m_SkeletonThickness) },
             { "bone range", Text(m.m_SkeletonRange) }, { "spin speed", Text(m.m_Ui.m_SpinSpeed) },
@@ -74,6 +75,11 @@ namespace {
     void Button(const char* p_Label, const std::string& p_Expected) {
         Use(ImHashStr(p_Label, 0, Page()));
         ExpectChanges(p_Label, p_Expected);
+    }
+
+    void Pick(const char* p_Label, const char* p_Option, const std::string& p_Expected) {
+        Use(In(p_Label, p_Option));
+        ExpectChanges((std::string(p_Label) + ", " + p_Option).c_str(), p_Expected);
     }
 
     void Toggle(const char* p_Label, const std::string& p_First, const std::string& p_Second) {
@@ -200,12 +206,24 @@ namespace {
         Expect(s_Seen == p_Seen && s_Hidden == p_Hidden && g_Ini == s_Ini, "%s: seen %s, hidden %s", p_What, s_Seen.c_str(), s_Hidden.c_str());
     }
 
+    // Nothing but the start may be needed for a saved picker to work.
+    void LoadActiveTrack(const char* p_Ini, ActiveTrack p_Expected) {
+        g_Ini["esp/active_track"] = p_Ini;
+        g_Ini["esp/tracers"] = "true";
+        g_Mod->Init();
+        g_Mod->m_Ui.m_Tracers = true;
+        Draw();
+        Expect(g_Mod->m_Ui.m_ActiveTrack == p_Expected && g_Mod->m_ActiveTrack.load() == p_Expected && g_Ini["esp/active_track"] == p_Ini,
+            "active track saved as %s: %d", p_Ini, static_cast<int>(g_Mod->m_ActiveTrack.load()));
+    }
+
     const char* OrNone(const char* p_Text) { return p_Text ? p_Text : "no problem"; }
 
     void VisualsPage() {
         Button("Tracers", "");
         Button("ESP", "esp 1");
         Toggle("Tracers", "ini esp/tracers 1, tracers 1", "ini esp/tracers 0, tracers 0");
+        Pick("Active track", "Everyone", "");
         Slider("Max distance", "90", "distance 90");
         Colour("Box colour", "box colour");
         Button("Skeleton ESP", "skeleton 1");
@@ -222,6 +240,9 @@ namespace {
         HeldColour();
         Button("Chams", "chams 0");
         Button("Tracers", "ini esp/tracers 1, tracers 1");
+        Pick("Active track", "Aimed", "active track 1, ini esp/active_track 1");
+        Pick("Active track", "Off", "active track 0, ini esp/active_track 0");
+        Pick("Active track", "Everyone", "active track 2, ini esp/active_track 2");
     }
 
     void MiscPage() {
@@ -244,7 +265,7 @@ namespace {
         const std::string s_Released = Changes();
         Expect(!ImGui::IsAnyItemActive() && s_Released.starts_with("ini ui/opacity ") && !s_Released.contains(","), "released: %s", s_Released.c_str());
 
-        Button("Reset UI settings", "ini esp/tracers 0, ini ui/opacity 0.95, ini ui/scale 1, opacity 0.95, scale 1, tracers 0");
+        Button("Reset UI settings", "active track 0, ini esp/active_track 0, ini esp/tracers 0, ini ui/opacity 0.95, ini ui/scale 1, opacity 0.95, scale 1, tracers 0");
     }
 }
 
@@ -276,6 +297,14 @@ extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
             catch (const std::exception&) { return p_Default; }
         });
 
+    g_Sdk.Set([](IModSDK* p) { p->GetPluginSettingInt(nullptr, s_Empty, s_Empty, 0); },
+        +[](void*, void*, const ZString& p_Section, const ZString& p_Name, int64 p_Default) -> int64 {
+            const auto s_Entry = g_Ini.find(Key(p_Section, p_Name));
+            if (s_Entry == g_Ini.end()) return p_Default;
+            try { return std::stoll(s_Entry->second); }
+            catch (const std::exception&) { return p_Default; }
+        });
+
     Changes();
     MenuFrame(30);
     ExpectChanges("opened", "");
@@ -291,6 +320,9 @@ extern "C" __declspec(dllexport) int RunBench(int argc, char** argv) {
     LoadColours("saved", { "0.25", "0.5", "0.75", "0.4", "0", "0", "1", "0" }, "0.25/0.5/0.75/0.4", "0/0/1/0");
     LoadColours("not numbers", { "nan", "nan", "inf", "-inf", "red", "", "nan", "inf" }, "0/1/0/1", "1/0/0/1");
     LoadColours("out of range", { "-1", "7", "1e30", "-0.1", "0.5", "1.01", "255", "2" }, "0/1/1/0", "0.5/1/1/1");
+    LoadActiveTrack("1", ActiveTrack::Aimed);
+    LoadActiveTrack("2", ActiveTrack::Everyone);
+    for (const char* s_Bad : { "0", "3", "-1", "258", "4294967298", "red" }) LoadActiveTrack(s_Bad, ActiveTrack::Off);
     g_Mod->OnDrawUI(false);
     Expect(!g_Mod->m_UiHasFocus && !g_Mod->m_ShowAimbotWindow, "closed");
 

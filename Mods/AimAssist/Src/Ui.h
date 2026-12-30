@@ -30,6 +30,7 @@ struct UiSaved {
     int m_Recoil = Recoil::c_NormalSlider;
     Recoil::Mode m_RecoilMode = Recoil::Mode::AlwaysHit;
     ChamsSwitch::Colors m_ChamsColors;
+    ActiveTrack m_ActiveTrack = ActiveTrack::Off;
 };
 
 // What stops the aimbot from working. String literals, "" = nothing.

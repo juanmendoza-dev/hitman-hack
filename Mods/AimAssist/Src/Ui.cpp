@@ -16,6 +16,11 @@ namespace {
     float ClampFinite(float p_Value, float p_Min, float p_Max, float p_Default) {
         return std::isfinite(p_Value) ? std::clamp(p_Value, p_Min, p_Max) : p_Default;
     }
+
+    ActiveTrack ToActiveTrack(int64 p_Saved) {
+        const bool s_IsKnown = p_Saved >= 0 && p_Saved <= static_cast<int64>(ActiveTrack::Everyone);
+        return s_IsKnown ? static_cast<ActiveTrack>(p_Saved) : ActiveTrack::Off;
+    }
 }
 
 // At load, when the picker changes and at reset, never per frame. The menu keeps what it draws readable itself.
@@ -67,6 +72,7 @@ void AimAssist::LoadUiSettings() {
     );
     Spin::SetLookDownAngle(m_Ui.m_LookDownAngle);
     m_Ui.m_Tracers = GetSettingBool("esp", "tracers", false);
+    m_Ui.m_ActiveTrack = ToActiveTrack(GetSettingInt("esp", "active_track", 0));
     m_Ui.m_Recoil = static_cast<int>(std::clamp<int64>(
         GetSettingInt("recoil", "amount", Recoil::c_NormalSlider), Recoil::c_MinSlider, Recoil::c_MaxSlider
     ));
@@ -87,7 +93,7 @@ void AimAssist::LoadUiSettings() {
     m_Chams.SetColors(m_Ui.m_ChamsColors);
     m_Ui.m_Saved = UiSaved { { m_Ui.m_Accent[0], m_Ui.m_Accent[1], m_Ui.m_Accent[2] }, m_Ui.m_Opacity, m_Ui.m_Scale,
                              m_Ui.m_Tab, m_Ui.m_SpinSpeed, m_Ui.m_LookDownAngle, m_Ui.m_Tracers, m_Ui.m_Recoil,
-                             m_Ui.m_RecoilMode, m_Ui.m_ChamsColors };
+                             m_Ui.m_RecoilMode, m_Ui.m_ChamsColors, m_Ui.m_ActiveTrack };
 }
 
 // Render thread, once a changed value is let go of. Each SetSetting* rewrites mods/AimAssist.ini, so only the values
@@ -132,6 +138,11 @@ void AimAssist::SaveUiSettings() {
     if (s_Saved.m_Tracers != s_Ui.m_Tracers) {
         SetSettingBool("esp", "tracers", s_Ui.m_Tracers);
         s_Saved.m_Tracers = s_Ui.m_Tracers;
+    }
+
+    if (s_Saved.m_ActiveTrack != s_Ui.m_ActiveTrack) {
+        SetSettingInt("esp", "active_track", static_cast<int64>(s_Ui.m_ActiveTrack));
+        s_Saved.m_ActiveTrack = s_Ui.m_ActiveTrack;
     }
 
     if (s_Saved.m_Recoil != s_Ui.m_Recoil) {
@@ -306,6 +317,7 @@ void AimAssist::ApplyMiscPage(const Menu::Model& p_Model) {
         s_Ui.m_Opacity = c_UiDefaultOpacity;
         s_Ui.m_Scale = c_UiDefaultScale;
         s_Ui.m_Tracers = false;
+        s_Ui.m_ActiveTrack = ActiveTrack::Off;
         s_Ui.m_Dirty = true;
     }
 }

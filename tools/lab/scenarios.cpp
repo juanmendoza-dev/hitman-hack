@@ -795,8 +795,10 @@ namespace {
         ExpectLine(s_Npc, c_HiddenColor, "somebody stands in the way");
         Put(s_Other, 14.f, 6.f);
         ExpectLine(s_Npc, c_SeenColor, "he is half a metre beside the line");
-        Put(s_Other, 9.f, 12.4f);
-        ExpectLine(s_Npc, c_SeenColor, "he is right behind");
+        Put(s_Other, 9.f, 12.15f);
+        const auto s_Both = TracersTo(s_Npc);
+        Expect(s_Both.size() == 2 && s_Both[0].m_Color != s_Both[1].m_Color && NameOf(s_Both[1].m_Color) == std::string("seen"),
+            "he is right behind: still seen colour, drawn over his line");
         Put(s_Other, -14.f, 14.f);
         Npc& s_Seated = Add(Spot(9.f, 6.f), Posture::Seated);
         Frame();
@@ -870,6 +872,12 @@ namespace {
             Expect(s_Most > 0 && s_Most <= s_Budget, "%.0f fps: at most %d rays an update (%d allowed)", s_Fps, s_Most, s_Budget);
         }
 
+        for (int i = 0; i < 30; ++i) PausedFrame();
+        s_Crowd.m_First = 1 - s_Crowd.m_First;
+        s_Crowd.PutPosts();
+        Frame();
+        Expect(s_Crowd.CountRight() == s_Count, "all posts moved in a pause: %zu of %zu are right in the first frame", s_Crowd.CountRight(), s_Count);
+
         g_Fps = 60.f;
         Npc& s_Locked = *s_Crowd.m_Npcs[0];
         TickAimbot();
@@ -888,8 +896,23 @@ namespace {
         bool s_IsEven = s_Lines.size() == 3;
         for (size_t i = 0; s_IsEven && i < 2; ++i) s_IsEven = std::fabs(Gap(i, false) - 1.f) < 0.05f && std::fabs(Gap(i, true) - 1.f) < 0.05f;
         Expect(s_IsEven, "three lines, one pixel apart at both ends");
+        Run(0.1f);
         ExpectLine(*s_Crowd.m_Npcs[1], c_HiddenColor, "his neighbour's isn't thicker");
         Expect(g_Held == 0 && g_BadInputs == 0, "every ray had clean input, and nothing of a hit is kept");
+    }
+
+    // Median microseconds of one game update, without the made-up rays.
+    double UpdateCost() {
+        std::vector<double> s_Costs(600);
+        for (double& s_Cost : s_Costs) {
+            Tick(1.f / g_Fps);
+            SGameUpdateEvent s_Event {};
+            const double s_Rays = g_RayTime, s_Start = Now();
+            for (auto& s_Update : g_FrameUpdates) s_Update(s_Event);
+            s_Cost = Now() - s_Start - (g_RayTime - s_Rays);
+        }
+        std::ranges::nth_element(s_Costs, s_Costs.begin() + 300);
+        return s_Costs[300];
     }
 
     // More people than there are lines, and the locked one is the farthest.
@@ -904,6 +927,13 @@ namespace {
         ExpectOn(Head(s_Far), "locked all the same");
         ExpectLine(s_Far, c_SeenColor, "then he has one", 3);
         Expect(Lines().size() <= 4 + 100 + 3, "and no more than one line over the limit (%zu)", Lines().size());
+
+        const int s_Before = g_Rays;
+        const double s_With = UpdateCost();
+        const double s_Rays = (g_Rays - s_Before) / 600.;
+        g_Mod->m_Ui.m_ActiveTrack = ActiveTrack::Off;
+        Draw();
+        printf("      one update at 60 fps: %.1f us with everyone tracked, %.1f us without, and %.1f rays\n", s_With, UpdateCost(), s_Rays);
     }
 
     void TrackLevel() {
@@ -964,9 +994,21 @@ namespace {
         Run(0.1f);
         Expect(CountRays() == 0, "tracers off: no rays");
         g_Mod->m_Ui.m_Tracers = true;
+        Run(0.2f);
         g_Mod->m_EspEnabled = false;
         Run(0.1f);
         Expect(CountRays() == 0, "ESP off: no rays");
+
+        // Two people, so only one of them is asked in the first update.
+        Npc& s_Second = Add(Spot(-9.f, 12.f));
+        g_Mod->m_EspEnabled = true;
+        Run(0.2f);
+        g_Mod->m_EspEnabled = false;
+        Run(0.1f);
+        g_Solids = { Between(s_Npc, c_Wall), Between(s_Second, c_Wall) };
+        g_Mod->m_EspEnabled = true;
+        Frame();
+        Expect(!HasLine(s_Npc, c_SeenColor) && !HasLine(s_Second, c_SeenColor), "ESP on again: nobody has the colour from before");
     }
 
     struct Scenario {

@@ -2201,6 +2201,9 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
         UpdateSights(s_Frame);
         UpdateEspFrame(s_EspMaxDistance);
     }
+    else {
+        m_Sight.Forget();
+    }
 
     UpdateSkeletonEsp(s_EspEnabled, s_Frame.m_SceneCleared);
 
@@ -2242,11 +2245,6 @@ uintptr_t AimAssist::FindLockedActor() const {
 // Game thread, right after CollectActors: its actors are this frame's.
 void AimAssist::UpdateSights(const FrameInput& p_Frame) {
     const Perf::Scope s_Timer(Perf::Step::Sights);
-
-    if (p_Frame.m_FrameGap) {
-        m_Sight.Forget();
-    }
-
     m_Sight.Update({ m_ActiveTrack.load(), FindLockedActor(), p_Frame.m_Now, p_Frame.m_FrameSeconds }, m_ActorFrame, m_Bones);
 }
 
@@ -2498,6 +2496,7 @@ void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
 void AimAssist::FillVisualsPage(Menu::Model& p_Model, const ChamsSwitch::MenuState& p_Chams) {
     p_Model.m_Esp = m_EspEnabled.load();
     p_Model.m_Tracers = m_Ui.m_Tracers;
+    p_Model.m_ActiveTrack = static_cast<int>(m_Ui.m_ActiveTrack);
     p_Model.m_EspDistance = { m_EspMaxDistance.load(), c_EspMinDistance, c_EspMaxDistanceLimit };
     p_Model.m_Skeleton = m_SkeletonEnabled.load();
     p_Model.m_SkeletonThickness = { m_SkeletonThickness.load(), 1, c_SkeletonMaxThickness };
@@ -2521,6 +2520,11 @@ void AimAssist::ApplyVisualsPage(const Menu::Model& p_Model) {
 
     if (p_Model.Changed(Control::Tracers)) {
         m_Ui.m_Tracers = p_Model.m_Tracers;
+        m_Ui.m_Dirty = true;
+    }
+
+    if (p_Model.Changed(Control::ActiveTrack)) {
+        m_Ui.m_ActiveTrack = static_cast<ActiveTrack>(p_Model.m_ActiveTrack);
         m_Ui.m_Dirty = true;
     }
 

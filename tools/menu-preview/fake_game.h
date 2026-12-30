@@ -69,6 +69,7 @@ struct FakeGame {
         m_Model.m_Opacity = { 0.95f, 0.5f, 1.f };
         m_Model.m_Scale = { 1.f, 0.75f, 1.5f };
         m_Model.m_Tracers = false;
+        m_Model.m_ActiveTrack = 0;
     }
 
     // Before Menu::Draw: the texts and disabled states, as the game would set them.

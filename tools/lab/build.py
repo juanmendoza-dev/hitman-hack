@@ -134,8 +134,10 @@ class Builder:
         compile_with, link_with = self.ninja_block()
         shipped = REPO / "Mods/AimAssist/CMakeLists.txt"
         swap = lambda flags, kind: [f for f in flags.split() if f not in self.mod_options(kind, shipped)] + self.mod_options(kind, self.options)
-        files = self.changed_files(folder, sorted(self.source.glob("*.cpp")))
-        self.compile_mod(folder, compile_with["DEFINES"].split(), swap(compile_with["FLAGS"], "compile"), [self.source], files)
+        recorder = self.source / "Recorder"  # the ray is the recorder's file. Commits from before that don't need it
+        rays = [path for path in [recorder / "RayCaster.cpp"] if path.exists()]
+        files = self.changed_files(folder, sorted(self.source.glob("*.cpp")) + rays)
+        self.compile_mod(folder, compile_with["DEFINES"].split(), swap(compile_with["FLAGS"], "compile"), [self.source, recorder], files)
         self.link_mod(folder, "AimAssist.dll", swap(link_with["LINK_FLAGS"], "link"), link_with["LINK_LIBRARIES"].split())
 
     def changed_files(self, folder: Path, files: list[Path]) -> list[Path]:

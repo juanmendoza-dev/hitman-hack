@@ -334,48 +334,51 @@ namespace Menu {
     }
 
     bool Painter::Segmented(
-        const Row& p_Row, const char* p_Label, const char* const (&p_Options)[2], const char* const (&p_Tooltips)[2],
-        int& p_Selected, ControlAnim& p_Anim
+        const Row& p_Row, const char* p_Label, std::initializer_list<const char*> p_Options,
+        std::initializer_list<const char*> p_Tooltips, int& p_Selected, ControlAnim& p_Anim
     ) const {
         const float s_Height = std::round(m_Em * 1.5f);
         const float s_Left = p_Row.ControlX();
-        const float s_Half = std::floor((p_Row.Right() - s_Left) * 0.5f);
+        const int s_Count = static_cast<int>(p_Options.size());
+        const float s_Part = std::floor((p_Row.Right() - s_Left) / static_cast<float>(s_Count));
         const ImVec2 s_Pos(std::floor(s_Left), std::floor(p_Row.m_Pos.y + (p_Row.m_Height - s_Height) * 0.5f));
         bool s_Changed = false;
-        bool s_Hovered[2];
+        bool s_OtherHovered = false;
 
         ImGui::PushID(p_Label);
 
-        for (int i = 0; i < 2; ++i) {
-            ImGui::SetCursorScreenPos(ImVec2(s_Pos.x + s_Half * static_cast<float>(i), s_Pos.y));
+        for (int i = 0; i < s_Count; ++i) {
+            ImGui::SetCursorScreenPos(ImVec2(s_Pos.x + s_Part * static_cast<float>(i), s_Pos.y));
 
-            if (ImGui::InvisibleButton(p_Options[i], ImVec2(s_Half, s_Height), ImGuiButtonFlags_EnableNav)) {
+            if (ImGui::InvisibleButton(p_Options.begin()[i], ImVec2(s_Part, s_Height), ImGuiButtonFlags_EnableNav)) {
                 s_Changed = p_Selected != i;
                 p_Selected = i;
             }
 
-            ImGui::SetItemTooltip("%s", p_Tooltips[i]);
-            s_Hovered[i] = ImGui::IsItemHovered();
+            ImGui::SetItemTooltip("%s", p_Tooltips.begin()[i]);
+            s_OtherHovered |= i != p_Selected && ImGui::IsItemHovered();
         }
 
         ImGui::PopID();
-        Animate(p_Anim, static_cast<float>(p_Selected), s_Hovered[1 - p_Selected]);
+        const float s_Last = static_cast<float>(s_Count - 1);
+        Animate(p_Anim, static_cast<float>(p_Selected) / s_Last, s_OtherHovered);
         RowPane(p_Row, 0.f);
 
         ImDrawList* s_List = ImGui::GetWindowDrawList();
         const float s_Rounding = s_Height * 0.5f;
-        const float s_Position = Ease(p_Anim.m_On);
-        const float s_X = std::round(s_Pos.x + s_Half * s_Position);
-        s_List->AddRectFilled(s_Pos, ImVec2(s_Pos.x + s_Half * 2.f, s_Pos.y + s_Height), White(0.09f), s_Rounding);
-        s_List->AddRectFilled(ImVec2(s_X, s_Pos.y), ImVec2(s_X + s_Half, s_Pos.y + s_Height), Accent(1.f), s_Rounding);
-        s_List->AddRect(ImVec2(s_X, s_Pos.y), ImVec2(s_X + s_Half, s_Pos.y + s_Height), White(0.16f), s_Rounding);
+        const float s_Position = Ease(p_Anim.m_On) * s_Last;
+        const float s_X = std::round(s_Pos.x + s_Part * s_Position);
+        s_List->AddRectFilled(s_Pos, ImVec2(s_Pos.x + s_Part * static_cast<float>(s_Count), s_Pos.y + s_Height), White(0.09f), s_Rounding);
+        s_List->AddRectFilled(ImVec2(s_X, s_Pos.y), ImVec2(s_X + s_Part, s_Pos.y + s_Height), Accent(1.f), s_Rounding);
+        s_List->AddRect(ImVec2(s_X, s_Pos.y), ImVec2(s_X + s_Part, s_Pos.y + s_Height), White(0.16f), s_Rounding);
 
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < s_Count; ++i) {
+            const char* const s_Option = p_Options.begin()[i];
             const float s_Covered = 1.f - std::fabs(s_Position - static_cast<float>(i));
-            const float s_Center = s_Pos.x + s_Half * (static_cast<float>(i) + 0.5f);
+            const float s_Center = s_Pos.x + s_Part * (static_cast<float>(i) + 0.5f);
             Label(
-                ImVec2(s_Center - ImGui::CalcTextSize(p_Options[i]).x * 0.5f, s_Pos.y), s_Height,
-                White(std::lerp(c_ValueAlpha, 1.f, std::max(s_Covered, p_Anim.m_Hover))), p_Options[i]
+                ImVec2(s_Center - ImGui::CalcTextSize(s_Option).x * 0.5f, s_Pos.y), s_Height,
+                White(std::lerp(c_ValueAlpha, 1.f, std::max(s_Covered, p_Anim.m_Hover))), s_Option
             );
         }
 

@@ -1598,7 +1598,7 @@ namespace {
 
             p_Frame.m_Actors[p_Frame.m_Count++] = ActorSample {
                 s_Position, s_DistanceSquared, reinterpret_cast<uintptr_t>(s_Entry.m_pInterfaceRef),
-                s_Spatial->m_mTransform
+                s_Spatial->m_mTransform, s_Entry.m_pInterfaceRef->m_nActorRuntimeId
             };
         }
     }
@@ -1966,10 +1966,53 @@ namespace {
         return true;
     }
 
+    struct TracerLook {
+        ActiveTrack m_Track;
+        SVector4 m_Box;
+        SVector4 m_Seen;
+        SVector4 m_Hidden;
+
+        const SVector4& ColorOf(Sight p_Sight) const {
+            if (m_Track == ActiveTrack::Off || p_Sight == Sight::Unknown) {
+                return m_Box;
+            }
+
+            return p_Sight == Sight::Open ? m_Seen : m_Hidden;
+        }
+    };
+
+    // Three lines side by side, one pixel apart, as DrawLine3D's are 1 px wide. p_From is 1 m in front of the camera,
+    // p_To p_Depth metres.
+    void DrawThickTracer(
+        IRenderer* p_Renderer, const SVector3& p_From, const SVector3& p_To, float p_Depth, const RenderCameraAxes& p_Axes,
+        const SVector4& p_Color
+    ) {
+        SVector2 s_FromPixel;
+        SVector2 s_ToPixel;
+        SVector3 s_Across(0.f, 0.f, 0.f); // one pixel, 1 m in front of the camera
+
+        if (SDK()->WorldToScreen(p_From, s_FromPixel) && SDK()->WorldToScreen(p_To, s_ToPixel)) {
+            const float s_DeltaX = s_ToPixel.x - s_FromPixel.x;
+            const float s_DeltaY = s_ToPixel.y - s_FromPixel.y;
+            const float s_Length = std::hypot(s_DeltaX, s_DeltaY);
+            const auto s_Plane = MakeScreenPlane(p_From, s_FromPixel, p_Axes);
+
+            if (s_Plane && s_Length > 1.f) {
+                s_Across = p_Axes.m_Right * (-s_DeltaY / s_Length / s_Plane->m_PixelsPerMetreRight) +
+                    p_Axes.m_Up * (s_DeltaX / s_Length / s_Plane->m_PixelsPerMetreUp);
+            }
+        }
+
+        for (const float s_Side : { -1.f, 0.f, 1.f }) {
+            p_Renderer->DrawLine3D(p_From + s_Across * s_Side, p_To + s_Across * (s_Side * p_Depth), p_Color, p_Color);
+        }
+    }
+
     // Render thread. One line per NPC from the bottom centre of the screen: to the feet when they are on screen, else to
     // the screen edge on their side (TracerMath.h). A plain line to an NPC behind the camera would be clipped correctly
     // but leaves through the bottom of the screen right where it starts, so nothing would show.
-    void DrawTracers(IRenderer* p_Renderer, const EspFrame& p_Frame, const SVector4& p_Color) {
+    // With active track, the locked NPC always has one, and it is drawn over the others.
+    void DrawTracers(IRenderer* p_Renderer, const EspFrame& p_Frame, const TracerLook& p_Look) {
         const ZRenderManager* s_RenderManager = Globals::RenderManager;
 
         if (!s_RenderManager || !s_RenderManager->m_pDevice) {
@@ -2010,20 +2053,40 @@ namespace {
             );
         }
 
-        for (size_t i = 0; i < s_LineCount; ++i) {
-            const SVector3& s_Foot = p_Frame.m_FootPositions[s_Order[i]];
+        const auto s_DrawTo = [&](size_t p_Npc, bool p_IsThick) {
+            const SVector3& s_Foot = p_Frame.m_FootPositions[p_Npc];
             const SVector3 s_Offset = s_Foot - s_Position;
             const Tracer::End s_End = Tracer::FindEnd(
                 s_Offset.Dot(s_Right), s_Offset.Dot(s_Up), s_Offset.Dot(s_Forward), s_Offset.z, s_ScaleX, s_ScaleY
             );
 
             if (s_End.m_Kind == Tracer::EndKind::None) {
-                continue;
+                return;
             }
 
-            const SVector3 s_Target =
-                s_End.m_Kind == Tracer::EndKind::OnScreen ? s_Foot : s_ToWorld(s_End.m_X, s_End.m_Y);
-            p_Renderer->DrawLine3D(s_Start, s_Target, p_Color, p_Color);
+            const bool s_IsOnScreen = s_End.m_Kind == Tracer::EndKind::OnScreen;
+            const SVector3 s_Target = s_IsOnScreen ? s_Foot : s_ToWorld(s_End.m_X, s_End.m_Y);
+            const SVector4& s_Color = p_Look.ColorOf(p_Frame.m_Sights[p_Npc]);
+
+            if (p_IsThick) {
+                const float s_Depth = s_IsOnScreen ? s_Offset.Dot(s_Forward) : 1.f;
+                DrawThickTracer(p_Renderer, s_Start, s_Target, s_Depth, { s_Right, s_Up }, s_Color);
+            }
+            else {
+                p_Renderer->DrawLine3D(s_Start, s_Target, s_Color, s_Color);
+            }
+        };
+
+        const size_t s_Locked = p_Look.m_Track == ActiveTrack::Off ? c_EspMaxTargets : p_Frame.m_Locked;
+
+        for (size_t i = 0; i < s_LineCount; ++i) {
+            if (s_Order[i] != s_Locked) {
+                s_DrawTo(s_Order[i], false);
+            }
+        }
+
+        if (s_Locked < s_Count) {
+            s_DrawTo(s_Locked, p_Look.m_Track == ActiveTrack::Everyone);
         }
     }
 }
@@ -2055,6 +2118,7 @@ void AimAssist::Init() {
     Spin::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
     Recoil::CreateHooksEarly(s_ModuleBase, m_Bones.IsRightBuild());
     m_Chams.CreateHookEarly(s_ModuleBase);
+    m_Sight.Init(s_ModuleBase);
 
     Hooks::ZInputAction_Analog->AddDetour(this, &AimAssist::ZInputAction_Analog);
     Hooks::ZEntitySceneContext_ClearScene->AddDetour(this, &AimAssist::OnClearScene);
@@ -2121,6 +2185,10 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
     Recoil::LogFrame(IsAimbotActive(m_Aimbot.m_Status.m_Phase));
     UpdateActorTypeCheck();
 
+    if (s_Frame.m_SceneCleared) {
+        m_Sight.OnSceneCleared();
+    }
+
     const bool s_EspEnabled = m_EspEnabled.load();
     const float s_EspMaxDistance = m_EspMaxDistance.load();
 
@@ -2130,7 +2198,11 @@ void AimAssist::OnFrameUpdate(const SGameUpdateEvent&) {
             CollectActors(s_EspMaxDistance, m_ActorFrame);
         }
 
+        UpdateSights(s_Frame);
         UpdateEspFrame(s_EspMaxDistance);
+    }
+    else {
+        m_Sight.Forget();
     }
 
     UpdateSkeletonEsp(s_EspEnabled, s_Frame.m_SceneCleared);
@@ -2164,6 +2236,18 @@ bool AimAssist::UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now) {
     return s_FrameGap;
 }
 
+// Game thread. As ActorSample::m_Id, 0 with nobody locked.
+uintptr_t AimAssist::FindLockedActor() const {
+    const AimbotStatus& s_Status = m_Aimbot.m_Status;
+    return IsAimbotActive(s_Status.m_Phase) && s_Status.m_HasTarget ? m_Aimbot.m_TargetId : 0;
+}
+
+// Game thread, right after CollectActors: its actors are this frame's.
+void AimAssist::UpdateSights(const FrameInput& p_Frame) {
+    const Perf::Scope s_Timer(Perf::Step::Sights);
+    m_Sight.Update({ m_ActiveTrack.load(), FindLockedActor(), p_Frame.m_Now, p_Frame.m_FrameSeconds }, m_ActorFrame, m_Bones);
+}
+
 // Game thread. The ESP's part of this frame's actors: those within its own range, in the same order.
 void AimAssist::UpdateEspFrame(float p_MaxDistance) {
     const Perf::Scope s_Timer(Perf::Step::EspFrame);
@@ -2171,13 +2255,20 @@ void AimAssist::UpdateEspFrame(float p_MaxDistance) {
     EspFrame& s_Frame = m_EspFrame;
     s_Frame.m_Time = std::chrono::steady_clock::now();
     s_Frame.m_Count = 0;
+    s_Frame.m_Locked = c_EspMaxTargets;
 
     const float s_MaxDistanceSquared = p_MaxDistance * p_MaxDistance;
+    const uintptr_t s_LockedActor = FindLockedActor();
 
     for (size_t i = 0; i < m_ActorFrame.m_Count && s_Frame.m_Count < s_Frame.m_FootPositions.size(); ++i) {
         const ActorSample& s_Actor = m_ActorFrame.m_Actors[i];
 
         if (s_Actor.m_PlayerDistanceSquared <= s_MaxDistanceSquared) {
+            if (s_LockedActor && s_Actor.m_Id == s_LockedActor) {
+                s_Frame.m_Locked = s_Frame.m_Count;
+            }
+
+            s_Frame.m_Sights[s_Frame.m_Count] = s_Actor.m_Sight;
             s_Frame.m_DistancesSquared[s_Frame.m_Count] = s_Actor.m_PlayerDistanceSquared;
             s_Frame.m_FootPositions[s_Frame.m_Count++] = s_Actor.m_Foot;
         }
@@ -2232,6 +2323,8 @@ void AimAssist::OnDrawUI(bool p_HasFocus) {
 // ImGui draw lists would also hide with F11, and are faded to 30% alpha while the SDK panel is closed.
 void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
     const Perf::Scope s_Timer(Perf::Step::DrawBoxes);
+    m_ActiveTrack.store(m_Ui.m_Tracers ? m_Ui.m_ActiveTrack : ActiveTrack::Off);
+
     if (!m_EspEnabled.load()) {
         return;
     }
@@ -2257,7 +2350,12 @@ void AimAssist::DrawEspBoxes(IRenderer* p_Renderer) {
     }
 
     if (s_IsLive && m_Ui.m_Tracers) {
-        DrawTracers(p_Renderer, s_Frame, s_Color);
+        const auto& [s_Seen, s_Hidden] = m_Ui.m_ChamsColors;
+        // The chams' opacity is their glow's. At 0 the line would be gone.
+        DrawTracers(p_Renderer, s_Frame, {
+            m_Ui.m_ActiveTrack, s_Color, SVector4(s_Seen[0], s_Seen[1], s_Seen[2], s_Color.w),
+            SVector4(s_Hidden[0], s_Hidden[1], s_Hidden[2], s_Color.w)
+        });
     }
 
     m_EspTargetCount.store(s_IsLive ? s_Frame.m_Count : 0);
@@ -2398,6 +2496,7 @@ void AimAssist::UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared) {
 void AimAssist::FillVisualsPage(Menu::Model& p_Model, const ChamsSwitch::MenuState& p_Chams) {
     p_Model.m_Esp = m_EspEnabled.load();
     p_Model.m_Tracers = m_Ui.m_Tracers;
+    p_Model.m_ActiveTrack = static_cast<int>(m_Ui.m_ActiveTrack);
     p_Model.m_EspDistance = { m_EspMaxDistance.load(), c_EspMinDistance, c_EspMaxDistanceLimit };
     p_Model.m_Skeleton = m_SkeletonEnabled.load();
     p_Model.m_SkeletonThickness = { m_SkeletonThickness.load(), 1, c_SkeletonMaxThickness };
@@ -2421,6 +2520,11 @@ void AimAssist::ApplyVisualsPage(const Menu::Model& p_Model) {
 
     if (p_Model.Changed(Control::Tracers)) {
         m_Ui.m_Tracers = p_Model.m_Tracers;
+        m_Ui.m_Dirty = true;
+    }
+
+    if (p_Model.Changed(Control::ActiveTrack)) {
+        m_Ui.m_ActiveTrack = static_cast<ActiveTrack>(p_Model.m_ActiveTrack);
         m_Ui.m_Dirty = true;
     }
 

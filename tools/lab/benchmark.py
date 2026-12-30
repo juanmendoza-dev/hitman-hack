@@ -26,15 +26,23 @@ ROUNDS, NPCS, FRAMES = 5, 300, 50
 SLOWER, SMALLEST = 0.05, 2.0  # a difference under 5% or 2 microseconds isn't mentioned: two equal builds can be 1.5 apart
 
 
+def extract(commit: str, path: str, folder: Path) -> bool:
+    """Puts that part of the commit into the folder. False when the commit doesn't have it."""
+    archive = folder / "source.tar"
+    if subprocess.run(["git", "-C", str(REPO), "archive", "-o", str(archive), commit, path], capture_output=True).returncode:
+        return False
+    with tarfile.open(archive) as tar:
+        tar.extractall(folder, filter="data")
+    return True
+
+
 def commit_builder(sdk: Path, commit: str, folder: Path, environment) -> Builder:
     """A builder for the mod as it was in that commit: its source and compiler options, with the SDK's current headers."""
     folder.mkdir(parents=True)
-    archive = folder / "source.tar"
-    if subprocess.run(["git", "-C", str(REPO), "archive", "-o", str(archive), commit, "Mods/AimAssist"],
-                      capture_output=True).returncode:
+    if not extract(commit, "Mods/AimAssist", folder):
         raise BuildError(f"no commit {commit} in {REPO}")
-    with tarfile.open(archive) as tar:
-        tar.extractall(folder, filter="data")
+    if extract(commit, "Mods/Recorder", folder):  # the mod uses its ray, commits from before that have none
+        shutil.copytree(folder / "Mods/Recorder/Src", folder / "Mods/AimAssist/Src/Recorder")
     shutil.copytree(sdk / "ZHMModSDK/Include", folder / "ZHMModSDK/Include")
     mod = folder / "Mods/AimAssist"
     return Builder(sdk, mod / "Src", folder, environment, options=mod / "CMakeLists.txt", include=folder / "ZHMModSDK/Include")

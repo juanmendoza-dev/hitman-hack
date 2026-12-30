@@ -156,6 +156,21 @@ class RecorderSource(unittest.TestCase):
                 builder.need("recorder")
 
 
+class CommitSource(unittest.TestCase):
+    def has_ray_caster(self, commit):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "sdk/ZHMModSDK/Include").mkdir(parents=True)
+            builder = benchmark.commit_builder(Path(folder) / "sdk", commit, Path(folder) / "base", {})
+            self.assertTrue((builder.source / "AimAssist.cpp").exists())
+            return (builder.source / "Recorder/RayCaster.cpp").exists()
+
+    def test_brings_the_recorder(self):
+        self.assertTrue(self.has_ray_caster("HEAD"))
+
+    def test_commit_without_a_recorder(self):
+        self.assertFalse(self.has_ray_caster(benchmark.BASE))
+
+
 class Clips(unittest.TestCase):
     def test_no_clip_is_a_skip(self):
         suite = Suite("fake", "none", [sys.executable, "-c", GOOD], 2, PassLines("ALL PASSED"), clip=Path("C:/no/such/clip.hmrec"))

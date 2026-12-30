@@ -1,5 +1,7 @@
 #pragma once
 
+#include <initializer_list>
+
 #include <imgui.h>
 
 // The menu's own drawn controls. Only imgui.h, so tools/menu-preview compiles the same file. Every control sits on a real
@@ -69,8 +71,8 @@ namespace Menu {
             const Row& p_Row, const char* p_Label, int& p_Value, int p_Min, int p_Max, const char* p_Format, ControlAnim& p_Anim
         ) const;
         bool Segmented(
-            const Row& p_Row, const char* p_Label, const char* const (&p_Options)[2], const char* const (&p_Tooltips)[2],
-            int& p_Selected, ControlAnim& p_Anim
+            const Row& p_Row, const char* p_Label, std::initializer_list<const char*> p_Options,
+            std::initializer_list<const char*> p_Tooltips, int& p_Selected, ControlAnim& p_Anim
         ) const;
         bool Colour(const Row& p_Row, const char* p_Label, float* p_Rgba, bool p_HasAlpha) const;
         // p_Right is the button's right edge.

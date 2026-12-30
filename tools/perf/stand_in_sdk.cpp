@@ -62,6 +62,7 @@ ZInputActionManager* Globals::InputActionManager;
 int* Globals::InputActionManager_BindMem;
 int* Globals::InputActionManager_Seq;
 ZHitman5Module* Globals::Hitman5Module;
+ZCollisionManager** Globals::CollisionManager;
 const ZGuid ZGuid::Empty {};
 
 namespace {

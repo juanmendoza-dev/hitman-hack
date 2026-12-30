@@ -380,6 +380,32 @@ namespace {
         p_Session.Frame(2);
     }
 
+    constexpr const char* c_TrackOptions[] = { "Off", "Aimed", "Everyone" };
+
+    // Needs ESP and tracers on.
+    void TestActiveTrack(Session& p_Session) {
+        Menu::Model& m = p_Session.m_Game.m_Model;
+
+        for (const int i : { 1, 2, 0, 2 }) {
+            const ImVec2 s_Option = Center(p_Session.ItemInId("Active track", c_TrackOptions[i]));
+            p_Session.m_Seen = 0;
+            p_Session.Click(s_Option);
+            CHECK(m.m_ActiveTrack == i && p_Session.m_Seen == Bit(Control::ActiveTrack), "active track %s", c_TrackOptions[i]);
+            p_Session.m_Seen = 0;
+            p_Session.Click(s_Option);
+            CHECK(m.m_ActiveTrack == i && p_Session.m_Seen == 0, "%s again is no change", c_TrackOptions[i]);
+        }
+
+        const ImVec2 s_Aimed = Center(p_Session.ItemInId("Active track", "Aimed"));
+        m.m_Tracers = false;
+        TestGreyed(p_Session, s_Aimed, "active track without tracers");
+        m.m_Tracers = true;
+        m.m_Esp = false;
+        TestGreyed(p_Session, s_Aimed, "active track without ESP");
+        m.m_Esp = true;
+        CHECK(m.m_ActiveTrack == 2, "greyed active track changed");
+    }
+
     void TestEspTab(bool p_HasChams) {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
@@ -388,6 +414,9 @@ namespace {
         s.Show(Tab::Esp);
         TestToggle(s, Control::Esp, "ESP", m.m_Esp);
         TestToggle(s, Control::Tracers, "Tracers", m.m_Tracers);
+        m.m_Tracers = true;
+        s.Frame(2);
+        TestActiveTrack(s);
         TestToggle(s, Control::Skeleton, "Skeleton ESP", m.m_Skeleton);
         TestSlider(s, Control::EspDistance, "Max distance", m.m_EspDistance);
         TestSlider(s, Control::SkeletonThickness, "Thickness##skeleton", m.m_SkeletonThickness);
@@ -471,12 +500,13 @@ namespace {
 
         m.m_Accent[0] = 0.1f;
         m.m_Tracers = true;
+        m.m_ActiveTrack = 2;
         s.m_Seen = 0;
         s.Click(Center(s.Item("Reset colour")));
         CHECK(s.m_Seen == Bit(Control::ResetAccent) && m.m_Accent[0] == 0.85f && m.m_Tracers, "reset colour");
         m.m_Opacity.m_Value = 0.6f;
         s.Click(Center(s.Item("Reset UI settings")));
-        CHECK(m.m_Opacity.m_Value == 0.95f && !m.m_Tracers, "reset ui");
+        CHECK(m.m_Opacity.m_Value == 0.95f && !m.m_Tracers && m.m_ActiveTrack == 0, "reset ui");
     }
 
     void TestTabsAndKeyboard() {
@@ -611,6 +641,48 @@ namespace {
         }
     }
 
+    // Of the control under that point, to the pixel.
+    float WidthAt(Session& p_Session, const ImVec2& p_Pos) {
+        auto s_IsOn = [&, s_Id = ImGuiID { 0 }](float p_X) mutable {
+            ImGui::GetIO().AddMousePosEvent(p_X, p_Pos.y);
+            p_Session.Frame(2);
+            const ImGuiID s_Hovered = ImGui::GetCurrentContext()->HoveredId;
+            s_Id = s_Id ? s_Id : s_Hovered;
+            return s_Hovered != 0 && s_Hovered == s_Id;
+        };
+        float s_Left = p_Pos.x, s_Right = p_Pos.x;
+
+        while (s_IsOn(s_Left)) {
+            s_Left -= 1.f;
+        }
+
+        while (s_IsOn(s_Right)) {
+            s_Right += 1.f;
+        }
+
+        return s_Right - s_Left - 1.f;
+    }
+
+    // Every option has room for its text and the round ends. The layout grows with the text, so the smallest is the worst.
+    void TestPickerText() {
+        Session s(1280.f, 720.f);
+        s.m_Game.m_Model.m_Esp = s.m_Game.m_Model.m_Tracers = true;
+        s.m_Game.m_Model.m_Scale.m_Value = s.m_Game.m_Model.m_Scale.m_Min;
+        s.Show(Tab::Esp);
+
+        for (const char* s_Option : c_TrackOptions) {
+            const ImVec2 s_Pos = Center(s.ItemInId("Active track", s_Option));
+            s.MoveMouse(s_Pos);
+            const float s_Room = WidthAt(s, s_Pos);
+            ImFont* const s_Font = s.m_Game.m_Model.m_Fonts.m_Regular;
+            const float s_FontSize = s.m_State.m_AppliedScale * s_Font->LegacySize * ImGui::GetIO().FontGlobalScale;
+            const float s_Text = s_Font->CalcTextSizeA(s_FontSize, FLT_MAX, 0.f, s_Option).x;
+            printf("%s: %.1f px of text at %.1f px, %.0f px of room\n", s_Option, s_Text, s_FontSize, s_Room);
+            // At the height of the text the round ends cut in by 0.09 font sizes.
+            CHECK(s_Text > 0.f && s_Room >= s_Text + s_FontSize * 0.18f, "%s: %.0f px of text in %.0f px", s_Option, s_Text, s_Room);
+        }
+    }
+
     void TestAllocations(bool p_HasChams) {
         Session s;
         Menu::Model& m = s.m_Game.m_Model;
@@ -668,7 +740,7 @@ int RunMenuTests(std::string_view p_Only) {
         { "allocations", [] { TestAllocations(true); } }, { "allocations-no-chams", [] { TestAllocations(false); } },
         { "accent", TestAccentLimit }, { "tabs", TestTabsAndKeyboard }, { "tabkey", TestTabKey },
         { "aimbot", TestAimbotTab }, { "esp", [] { TestEspTab(true); } }, { "esp-no-chams", [] { TestEspTab(false); } },
-        { "misc", TestMiscTab }, { "antiaim", TestAntiAim },
+        { "misc", TestMiscTab }, { "antiaim", TestAntiAim }, { "picker-text", TestPickerText },
     };
 
     for (const auto& [s_Name, s_Test] : c_Tests) {

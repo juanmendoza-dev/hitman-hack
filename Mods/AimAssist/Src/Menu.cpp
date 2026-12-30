@@ -621,8 +621,19 @@ namespace Menu {
             ImGui::BeginDisabled(!m_Model.m_Esp);
             Toggle(
                 Control::Tracers, "Tracers", m_Model.m_Tracers,
-                "Lines from the bottom of the screen to each NPC, in the box colour."
+                "Lines from the bottom of the screen to each NPC, in the box colour unless Active track is on."
             );
+            ImGui::BeginDisabled(!m_Model.m_Tracers);
+            Report(Control::ActiveTrack, m_Painter.Segmented(
+                NextRow(), "Active track", { "Off", "Aimed", "Everyone" },
+                {
+                    "Every line in the box colour.",
+                    "The locked NPC's line shows whether the head is open: the chams' Colour seen, else Colour hidden.",
+                    "Every line shows whether the head is open: the chams' Colour seen, else Colour hidden. The locked NPC's is thicker.",
+                },
+                m_Model.m_ActiveTrack, Anim(Control::ActiveTrack)
+            ));
+            ImGui::EndDisabled();
             Slider(Control::EspDistance, "Max distance", m_Model.m_EspDistance, "%.0f m");
             Colour(Control::BoxColour, "Box colour", m_Model.m_BoxColour);
             ImGui::EndDisabled();
@@ -686,7 +697,7 @@ namespace Menu {
                 ImVec2(s_Reset.Left(), s_Reset.m_Pos.y), s_Reset.m_Height, Painter::White(c_LabelAlpha), "Defaults"
             );
             Report(Control::ResetUi, m_Painter.Button(s_Reset, s_Reset.Right(), "Reset UI settings", Anim(Control::ResetUi)));
-            Tooltip("Colour, opacity, scale and tracers go back to their defaults.");
+            Tooltip("Colour, opacity, scale, tracers and active track go back to their defaults.");
         }
 
         void Frame::KeyRows() {

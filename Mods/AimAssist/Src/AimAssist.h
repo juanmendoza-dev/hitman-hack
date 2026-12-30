@@ -18,6 +18,7 @@
 
 #include "BoneRead.h"
 #include "ChamsSwitch.h"
+#include "SightTracker.h"
 #include "SkeletonEsp.h"
 #include "Ui.h"
 
@@ -63,6 +64,8 @@ struct EspFrame {
     size_t m_Count = 0;
     std::array<SVector3, c_EspMaxTargets> m_FootPositions;
     std::array<float, c_EspMaxTargets> m_DistancesSquared; // to the player, same order
+    std::array<Sight, c_EspMaxTargets> m_Sights; // same order
+    size_t m_Locked = c_EspMaxTargets; // the aimbot's NPC, c_EspMaxTargets = nobody
 
     // Only the entries in use: the arrays hold 500 and a frame has a few dozen.
     void CopyFrom(const EspFrame& p_Other) {
@@ -70,6 +73,8 @@ struct EspFrame {
         m_Count = std::min(p_Other.m_Count, c_EspMaxTargets);
         std::copy_n(p_Other.m_FootPositions.begin(), m_Count, m_FootPositions.begin());
         std::copy_n(p_Other.m_DistancesSquared.begin(), m_Count, m_DistancesSquared.begin());
+        std::copy_n(p_Other.m_Sights.begin(), m_Count, m_Sights.begin());
+        m_Locked = p_Other.m_Locked;
     }
 };
 
@@ -80,6 +85,8 @@ struct ActorSample {
     float m_PlayerDistanceSquared = 0.f;
     uintptr_t m_Id = 0;
     SMatrix43 m_World; // the actor's m_mTransform this frame, for the head bone (m_Foot is its Trans)
+    int32_t m_RuntimeId = 0; // ZActor::m_nActorRuntimeId, its own while the level lasts
+    Sight m_Sight = Sight::Unknown; // from SightTracker
 };
 
 // Game thread only. Rebuilt every frame the ESP or the aimbot needs it.
@@ -681,6 +688,8 @@ private:
     void OnFrameUpdate(const SGameUpdateEvent& p_UpdateEvent);
     bool UpdateFrameTiming(std::chrono::steady_clock::time_point p_Now);
     ProbeSnapshot CopyLiveSnapshot();
+    uintptr_t FindLockedActor() const;
+    void UpdateSights(const FrameInput& p_Frame);
     void UpdateEspFrame(float p_MaxDistance);
     void DrawEspBoxes(IRenderer* p_Renderer);
     void UpdateSkeletonEsp(bool p_EspEnabled, bool p_SceneCleared);
@@ -855,6 +864,7 @@ private:
     std::atomic<uint32_t> m_ShootPresses = 0; // since the game started
     // From OnDrawUI. OnDrawUI doesn't run while F11 hides the SDK UI, so this can be stale; stale "true" only blocks.
     std::atomic<bool> m_UiHasFocus = false;
+    std::atomic<ActiveTrack> m_ActiveTrack = ActiveTrack::Off; // what the tracers on screen need
 
     std::atomic<bool> m_NudgeEnabled = false;
     // Aimbot. Off by default and never saved; the sliders are read once per press.
@@ -916,6 +926,7 @@ private:
     bool m_GainFileHasEntry = false; // the ini holds the cache's entry, or will once m_GainFileOp is done
     StoredURef m_StoredURef;
     BoneReader m_Bones;
+    SightTracker m_Sight;
     float m_BoneMicros = 0.f; // time inside TryGetHeadBone this frame
     bool m_AimbotWasEnabled = false;
     bool m_ShootHeld = false;
